@@ -183,7 +183,12 @@ export class NeoDeviceClient {
     const headers=new Headers({"content-type":"application/json","x-neo-device-id":this.deviceId});
     if(this.accessToken)headers.set("authorization","Bearer "+await this.accessToken());
     const response=await fetch(this.baseUrl+"/v1/devices",{method:"POST",headers,body:JSON.stringify({label,platform,public_key_jwk:this.identity.publicJwk,capabilities}),credentials:"same-origin"});
-    if(!response.ok) throw new Error("NEO device enrolment failed: "+response.status);
+    if(!response.ok){
+      const failure=await response.json().catch(()=>({})) as {error?:{code?:unknown;message?:unknown}};
+      const code=typeof failure.error?.code==="string"?failure.error.code:"unknown_error";
+      const detail=typeof failure.error?.message==="string"?failure.error.message:"The server rejected browser enrolment.";
+      throw new Error("NEO device enrolment failed: "+response.status+" ("+code+") — "+detail);
+    }
     const result=await response.json() as {session_type?:unknown};
     // Switch off the transient ID token only after the Worker confirms a cookie session.
     if(platform==="browser"&&result.session_type==="browser")this.accessToken=undefined;

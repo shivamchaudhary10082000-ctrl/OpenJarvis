@@ -52,7 +52,7 @@ jobs:
           baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
           assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
           assert "12/12 migrations pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the isolated rehearsal result"
-          assert "does not mean the 12 migrations have been applied to Cloudflare D1" in baseline, "Baseline document must distinguish rehearsal from remote application"
+          assert "It does **not** mean" in baseline and "the 12 migrations have been applied to Cloudflare D1" in baseline, "Baseline document must distinguish rehearsal from remote application"
           assert "APPLY_0001_0012" in gate, "Migration approval label is not aligned to 0012"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()

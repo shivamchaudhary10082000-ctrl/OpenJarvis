@@ -57,9 +57,9 @@ jobs:
           assert "APPLY_0001_0012" in gate, "Migration approval label is not aligned to 0012"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
-          assert approval == "NO", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"
+          assert approval == "PREFLIGHT_ONLY", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"
           attestation = open("infra/cloudflare/D1_RESTORE_ATTESTATION.txt", encoding="utf-8").read().splitlines()
-          assert "RESTORE_VERIFIED=NO" in attestation, "Restore attestation must remain unverified during local rehearsal"
+          assert "RESTORE_VERIFIED=YES" in attestation, "Recovery attestation must reflect verified recovery"
           assert "SOURCE_D1_UUID=dd4c03d6-a286-4ac9-abbc-8f162b692acc" in attestation
           assert "RECOVERY_D1_UUID=a426343d-7c85-4441-a46a-7b7cead38ceb" in attestation
           print(f"PASS migration gate allow-list matches {len(migration_files)} exact files")

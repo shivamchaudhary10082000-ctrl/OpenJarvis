@@ -103,6 +103,37 @@ jobs:
           echo "::error::NEO staging health check did not become ready."
           exit 1
 
+      - name: Verify browser assets, Google OIDC config, nonce issuance and auth boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://neo-api-disposable-staging.${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev"
+          curl --fail --silent --show-error "$base/" -o /tmp/neo-browser-index.html
+          grep -Fq "NEO — Personal AI" /tmp/neo-browser-index.html
+          curl --fail --silent --show-error "$base/v1/config" -o /tmp/neo-browser-config.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = JSON.parse(fs.readFileSync("/tmp/neo-browser-config.json", "utf8"));
+          if (config.google_web_client_id !== process.env.NEO_GOOGLE_WEB_CLIENT_ID) {
+            throw new Error("Live Worker Google Web client ID does not match the approved repository variable");
+          }
+          NODE
+          curl --fail --silent --show-error "$base/v1/auth/challenge" -o /tmp/neo-oidc-challenge.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const challenge = JSON.parse(fs.readFileSync("/tmp/neo-oidc-challenge.json", "utf8"));
+          const now = Math.floor(Date.now() / 1000);
+          if (typeof challenge.nonce !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(challenge.nonce)) {
+            throw new Error("Live OIDC challenge nonce is malformed");
+          }
+          if (!Number.isSafeInteger(challenge.expires_at) || challenge.expires_at <= now || challenge.expires_at > now + 610) {
+            throw new Error("Live OIDC challenge expiry is invalid");
+          }
+          NODE
+          status="$(curl --silent --show-error -o /tmp/neo-unauthenticated-devices.json -w '%{http_code}' "$base/v1/devices")"
+          test "$status" = "401" || { echo "::error::Unauthenticated device listing should fail closed with HTTP 401; received $status"; exit 1; }
+          echo "Browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance, and unauthenticated API rejection passed."
+
   migrate-disposable-d1:
     if: |
       github.event_name == 'push' &&

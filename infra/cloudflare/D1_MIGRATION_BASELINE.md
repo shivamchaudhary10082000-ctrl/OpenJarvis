@@ -7,10 +7,10 @@
 ## Decision
 
 - **Migration chain:** 12/12 migrations pass the isolated SQLite rehearsal.
-- **Remote migration state:** all 12 remain pending on the source D1.
-- **Migration approval:** `NO` (`infra/cloudflare/D1_MIGRATION_APPROVAL.txt`).
-- **Restore attestation:** `RESTORE_VERIFIED=NO` (`infra/cloudflare/D1_RESTORE_ATTESTATION.txt`).
-- **Remote schema writes:** none authorized or performed by this baseline.
+- **Remote migration state:** all 12 migrations were successfully applied to the disposable application staging D1 in workflow run `46281250413`.
+- **Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY` after successful initialization.
+- **Restore attestation:** `RESTORE_VERIFIED=YES` with exact encrypted backup artifact identity verified in the apply workflow.
+- **Remote schema writes:** only the approved 0001–0012 migration set was applied to the exact disposable staging D1 UUID; no other database was targeted.
 - **Production:** no merge to `main`, production deployment, or release.
 
 The phrase “12/12 pass” means the SQL files were executed in a temporary, isolated SQLite database. It does **not** mean the 12 migrations have been applied to Cloudflare D1.
@@ -73,19 +73,12 @@ Read-only source/recovery equivalence workflow run [46269676468](https://github.
 
 - Source: `neo-staging-db` / `dd4c03d6-a286-4ac9-abbc-8f162b692acc`
 - Recovery comparison target: `neo-staging-recovery-test` / `a426343d-7c85-4441-a46a-7b7cead38ceb`
-- Source application tables: none.
-- Source applied migration rows: 0.
-- Pending migration files: 12.
-- The recovery database matches the current uninitialized source state; it is not a migrated application database.
+- Application staging database `neo-staging-db` / `dd4c03d6-a286-4ac9-abbc-8f162b692acc`: all 12 migration ledger entries are now applied.
+- Recovery-only database `neo-staging-recovery-test` / `a426343d-7c85-4441-a46a-7b7cead38ceb` remains a separate restore-verification target and was not migrated.
+- Workflow run `46281250413` verified the final migration ledger plus seven critical tables, three critical triggers, and four browser-session indexes.
 
-## Authorization required before staging initialization
+## Post-initialization controls
 
-Do not change either gate based on this rehearsal alone. A future, separately authorized staging initialization must deliberately review:
+The one-time owner approval was used for workflow run `46281250413`. The workflow verified the exact staging database identity, exported a fresh pre-migration SQL backup to the ephemeral runner, verified the owner-local restore attestation and exact encrypted backup artifact SHA-256/source identity, applied the exact 12-file allow-list, and passed post-apply checks. The final remote migration listing showed all 12 entries applied and no migrations remaining.
 
-1. The empty-source baseline and the fact that no NEO user data is being restored.
-2. The exact 12-file migration allow-list and this successful isolated rehearsal.
-3. The disposable target identity and a fresh pre-migration backup / Time Travel bookmark.
-4. The expected initial account/device state and post-migration verification plan.
-5. Explicit owner approval to initialize only the named disposable staging D1.
-
-Until then, keep `D1_MIGRATION_APPROVAL.txt` at `NO` and `RESTORE_VERIFIED=NO`. Never treat the successful isolated SQLite rehearsal as permission to run `wrangler d1 migrations apply --remote`.
+The migration gate has been reset to `PREFLIGHT_ONLY` to prevent accidental repeat application. The recovery-only database was not migrated. No merge to `main`, production deployment, or real AI provider activation was performed.

@@ -165,6 +165,7 @@ async function refreshDeviceManagement() {
           if (!window.confirm(message)) return;
           revoke.disabled = true;
           const activeClient = client;
+          if (!activeClient) return;
           try {
             await activeClient.revokeDevice(device.device_id);
             if (isCurrent) {
@@ -277,6 +278,8 @@ async function initialiseGoogleSignIn() {
           void connect();
         },
       });
+      googleButton.replaceChildren();
+      googleTopButton.replaceChildren();
       api.renderButton(googleButton, { theme: "filled_black", size: "large", shape: "pill", text: "signin_with" });
       api.renderButton(googleTopButton, { theme: "outline", size: "medium", shape: "pill", text: "signin" });
     };

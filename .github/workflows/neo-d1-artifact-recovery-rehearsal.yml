@@ -8,6 +8,7 @@ on:
       - .github/workflows/neo-encrypted-d1-backup.yml
       - .github/workflows/neo-disposable-staging.yml
       - infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
+      - infra/cloudflare/worker/scripts/restore-d1-via-cloudflare-api.mjs
       - infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
       - infra/cloudflare/worker/scripts/prepare-d1-import.sh
       - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
@@ -20,6 +21,7 @@ on:
     paths:
       - .github/workflows/neo-d1-artifact-recovery-rehearsal.yml
       - infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
+      - infra/cloudflare/worker/scripts/restore-d1-via-cloudflare-api.mjs
       - infra/cloudflare/worker/scripts/prepare-d1-import.sh
       - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
       - .github/workflows/neo-encrypted-d1-backup.yml
@@ -44,6 +46,8 @@ jobs:
           api=infra/cloudflare/worker/scripts/restore-d1-via-cloudflare-api.mjs
           bash -n "$script"
           node --check "$api"
+          node "$api" --test-schema-normalization
+          grep -Fq "D1_SCHEMA_NORMALIZATION_TEST=PASS" "$api"
           bash -n infra/cloudflare/worker/scripts/prepare-d1-import.sh
           offline=infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
           bash -n "$offline"

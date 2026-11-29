@@ -60,7 +60,7 @@ function normalizeSql(sql) {
       }
       continue;
     }
-    if (/\\s/.test(ch)) {
+    if (/\s/.test(ch)) {
       pendingSpace = true;
       continue;
     }
@@ -79,7 +79,7 @@ function canonicalSchema(rows) {
 }
 
 if (process.argv[2] === "--test-schema-normalization") {
-  const local = 'CREATE TABLE "d1_migrations"(\\n\\t id INTEGER PRIMARY KEY AUTOINCREMENT,\\n\\t name TEXT UNIQUE,\\n\\t applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\\n)';
+  const local = 'CREATE TABLE "d1_migrations"(\n\t id INTEGER PRIMARY KEY AUTOINCREMENT,\n\t name TEXT UNIQUE,\n\t applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\n)';
   const remote = 'CREATE TABLE "d1_migrations"(     id INTEGER PRIMARY KEY AUTOINCREMENT,     name TEXT UNIQUE,     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL )';
   if (normalizeSql(local) !== normalizeSql(remote)) throw new Error("Whitespace-only D1 schema normalization regression.");
   if (normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a  b')") === normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a b')")) {

@@ -9,6 +9,7 @@ on:
       - ".github/workflows/neo-d1-migration-sqlite-rehearsal.yml"
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/D1_STAGING_RUNBOOK.md"
+      - "infra/cloudflare/D1_MIGRATION_BASELINE.md"
       - "infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md"
   push:
     branches:
@@ -18,6 +19,7 @@ on:
       - ".github/workflows/neo-d1-migration-sqlite-rehearsal.yml"
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/D1_STAGING_RUNBOOK.md"
+      - "infra/cloudflare/D1_MIGRATION_BASELINE.md"
       - "infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md"
 
 permissions:
@@ -47,6 +49,10 @@ jobs:
           end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "EOF")
           gate_files = [line.strip() for line in lines[start + 1:end] if line.strip()]
           assert gate_files == migration_files, f"Remote gate allow-list differs from tested migrations: {gate_files}"
+          baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
+          assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
+          assert "12/12 migrations pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the isolated rehearsal result"
+          assert "does not mean the 12 migrations have been applied to Cloudflare D1" in baseline, "Baseline document must distinguish rehearsal from remote application"
           assert "APPLY_0001_0012" in gate, "Migration approval label is not aligned to 0012"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()

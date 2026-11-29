@@ -1,6 +1,6 @@
 # NEO disposable D1 backup and recovery runbook
 
-Status as of 2026-11-28: **real staging backup and restore are blocked; no NEO migrations have been applied to the remote database.**
+Status as of 2026-11-29: **real staging backup and restore are blocked; no NEO migrations have been applied to the remote database.**
 
 ## Scope and protected resources
 
@@ -38,7 +38,8 @@ Do not set `APPLY_0001_0012` merely to obtain a backup. Use the separate encrypt
 
 - The last successful preflight used the existing D1 migration credential for read/export. The previously inspected token had account-wide D1 Write scope. That is not acceptable as a least-privilege recovery credential. Do not reuse it as a workaround or broaden permissions.
 - No R2 bucket is part of this design. Encrypted GitHub Actions artifacts are used instead; only ciphertext, checksum and non-sensitive metadata are uploaded.
-- The backup workflow requires a separate D1 export credential scoped to the exact disposable source, plus the public age recipient.
+- Cloudflare's custom API-token UI (verified 2026-11-29) provides no D1-specific resource selector. D1 permissions are account-wide. Do not describe D1 credentials as database-scoped. The backup workflow therefore requires a separate, short-lived D1 export credential with account-wide D1 Write permission plus the public age recipient; create it immediately before the backup and revoke it immediately after the run, including after a failed run. Limit its lifetime and exposure; never reuse the existing broad migration credential.
+- Restore also requires D1 Write. Given the same account-wide limitation, create a separate short-lived restore credential immediately before the owner-local restore and revoke it immediately afterward. This does not make the token least-privilege; it is a compensating-risk procedure, not equivalent to database-scoping. Never reuse the backup or migration credential for recovery.
 - The owner-local restore script requires a separate D1 write credential scoped only to the newly created recovery database. The private age identity stays on the owner's device and is never added to GitHub.
 - Do not reuse the Worker deployment token for D1. Do not use the broad D1 Write token for backup or restore.
 

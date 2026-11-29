@@ -7,7 +7,7 @@ on:
       - ".github/workflows/rust-lockfile-refresh.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   refresh:
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          ref: neo/foundation-architecture
       - uses: dtolnay/rust-toolchain@stable
       - name: Resolve patched curve25519-dalek with Cargo
         working-directory: rust
@@ -25,9 +25,14 @@ jobs:
         run: |
           cargo tree -i curve25519-dalek
           cargo check --workspace --locked
-      - name: Upload Cargo-generated lockfile for review
-        uses: actions/upload-artifact@v7
-        with:
-          name: rust-lockfile-refresh
-          path: rust/Cargo.lock
-          if-no-files-found: error
+      - name: Commit refreshed lockfile to engineering branch
+        run: |
+          if git diff --quiet -- rust/Cargo.lock; then
+            echo "Lockfile already current; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rust/Cargo.lock
+          git commit -m "Fix curve25519-dalek advisory via Cargo lockfile refresh"
+          git push origin HEAD:neo/foundation-architecture

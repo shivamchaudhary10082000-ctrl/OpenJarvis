@@ -201,7 +201,7 @@ jobs:
             walk(j);
             if(!strings.includes("ok")) throw new Error("Remote integrity_check did not return ok.");
             console.log("PASS: remote integrity_check returned ok.");
-            NODE
+          NODE
           else
             echo "::warning::Cloudflare D1 denied remote PRAGMA integrity_check; row-by-row source equivalence, local source integrity, and remote foreign-key checks remain required evidence."
             grep -E "SQLITE_AUTH|not authorized" /tmp/recovery-integrity.err || true

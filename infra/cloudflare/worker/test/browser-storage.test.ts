@@ -183,6 +183,17 @@ describe("browser IndexedDB persistence and recovery", () => {
     });
   });
 
+  it("creates a fresh browser identity after the prior device identity is revoked and discarded", async () => {
+    const scope = account();
+    const first = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const oldDeviceId = first.deviceId;
+
+    await first.discardRevokedIdentity();
+
+    const replacement = await NeoDeviceClient.create("https://neo.test", token, scope);
+    expect(replacement.deviceId).not.toBe(oldDeviceId);
+  });
+
   it("revokes an account device through a signed DELETE request", async () => {
     const client = await NeoDeviceClient.create("https://neo.test", token, account());
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));

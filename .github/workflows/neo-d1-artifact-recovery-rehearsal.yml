@@ -41,7 +41,9 @@ jobs:
         run: |
           set -euo pipefail
           script=infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
+          api=infra/cloudflare/worker/scripts/restore-d1-via-cloudflare-api.mjs
           bash -n "$script"
+          node --check "$api"
           bash -n infra/cloudflare/worker/scripts/prepare-d1-import.sh
           offline=infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
           bash -n "$offline"
@@ -59,14 +61,15 @@ jobs:
           grep -Fq 'BACKUP_ATTEMPT' "$script"
           grep -Fq 'BACKUP_CREATED_UTC' "$script"
           grep -Fq 'BACKUP_SHA256' "$script"
-          grep -Fq 'unexpected_tables' "$script"
-          grep -Fq 'migration_rows' "$script"
-          if grep -Eq 'd1 execute .*--command "PRAGMA (integrity_check|foreign_key_check)' "$script"; then
-            echo "::error::Remote D1 restore verification must not depend on unsupported remote PRAGMA checks."
+          grep -Fq 'restore-d1-via-cloudflare-api.mjs' "$script"
+          grep -Fq 'TARGET_UUID=' "$api"
+          grep -Fq 'REAL_D1_RESTORE_VERIFICATION=PASS' "$api"
+          grep -Fq 'DROP TABLE "d1_migrations"' "$api"
+          grep -Fq 'Restored schema differs from decrypted backup' "$api"
+          if grep -Eq 'wrangler|npx' "$script" "$api"; then
+            echo "::error::Android-compatible recovery path must not depend on Wrangler."
             exit 1
           fi
-          grep -Fq 'Exact remote schema and every-row equality' "$script"
-          grep -Fq 'spawnSync("npx",["--yes","wrangler@4.157.0"' "$script"
           grep -Fq 'expected encrypted backup file' "$script"
           if grep -Eq 'secrets\.NEO_BACKUP_AGE_IDENTITY|R2_BUCKET|r2\.cloudflarestorage' "$script"; then
             echo "::error::Owner-local restore script must not require GitHub-held private keys or R2."

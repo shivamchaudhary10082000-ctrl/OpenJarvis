@@ -40,9 +40,57 @@ async function remoteRows(sql) {
 }
 const localRows = (sql) => JSON.parse(execFileSync("sqlite3", ["-json", sourceDb, sql], { encoding: "utf8" }) || "[]");
 const quote = (s) => '"' + String(s).replaceAll('"', '""') + '"';
+
+// D1 and SQLite may serialize the same sqlite_master SQL with different
+// whitespace. Canonicalize whitespace only outside quoted tokens; preserve
+// literal contents and escaped quote pairs so this cannot hide semantic text.
+function normalizeSql(sql) {
+  let out = "";
+  let quoteChar = null;
+  let pendingSpace = false;
+  for (let i = 0; i < String(sql).length; i++) {
+    const ch = String(sql)[i];
+    if (quoteChar) {
+      out += ch;
+      if (ch === quoteChar) {
+        if (String(sql)[i + 1] === quoteChar) out += String(sql)[++i];
+        else quoteChar = null;
+      } else if (quoteChar === "]" && ch === "]") {
+        quoteChar = null;
+      }
+      continue;
+    }
+    if (/\\s/.test(ch)) {
+      pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace && out && !/[ (.]$/.test(out) && !/[),.;]/.test(ch)) out += " ";
+    pendingSpace = false;
+    out += ch;
+    if (ch === "'" || ch === '"' || ch === "`") quoteChar = ch;
+    else if (ch === "[") quoteChar = "]";
+  }
+  return out.trim().replace(/;$/, "");
+}
+function canonicalSchema(rows) {
+  return rows.map(({ type, name, tbl_name, sql }) => ({
+    type, name, tbl_name, sql: normalizeSql(sql || "")
+  }));
+}
+
+if (process.argv[2] === "--test-schema-normalization") {
+  const local = 'CREATE TABLE "d1_migrations"(\\n\\t id INTEGER PRIMARY KEY AUTOINCREMENT,\\n\\t name TEXT UNIQUE,\\n\\t applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\\n)';
+  const remote = 'CREATE TABLE "d1_migrations"(     id INTEGER PRIMARY KEY AUTOINCREMENT,     name TEXT UNIQUE,     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL )';
+  if (normalizeSql(local) !== normalizeSql(remote)) throw new Error("Whitespace-only D1 schema normalization regression.");
+  if (normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a  b')") === normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a b')")) {
+    throw new Error("Quoted SQL literal whitespace was incorrectly normalized.");
+  }
+  console.log("D1_SCHEMA_NORMALIZATION_TEST=PASS");
+  process.exit(0);
+}
 const schemaSql = "SELECT type,name,tbl_name,COALESCE(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name";
-const localSchema = localRows(schemaSql);
-const targetSchema = await remoteRows(schemaSql);
+const localSchema = canonicalSchema(localRows(schemaSql));
+const targetSchema = canonicalSchema(await remoteRows(schemaSql));
 const targetTables = targetSchema.filter(x => x.type === "table").map(x => x.name).sort();
 if (targetTables.some(x => x !== "d1_migrations")) throw new Error("Recovery target contains unexpected application tables; refusing to overwrite.");
 if (targetTables.includes("d1_migrations")) {
@@ -61,7 +109,7 @@ if (!imported.result?.length || imported.result.some(x => x.success !== true)) {
   throw new Error("D1 rejected the backup SQL import.");
 }
 const restoredSchema = await remoteRows(schemaSql);
-if (JSON.stringify(localSchema) !== JSON.stringify(restoredSchema)) throw new Error("Restored schema differs from decrypted backup.");
+if (JSON.stringify(localSchema) !== JSON.stringify(canonicalSchema(restoredSchema))) throw new Error("Restored schema differs from decrypted backup.");
 const tables = localRows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").map(x => x.name);
 for (const table of tables) {
   const cols = localRows("PRAGMA table_info(" + quote(table) + ")").map(x => x.name);

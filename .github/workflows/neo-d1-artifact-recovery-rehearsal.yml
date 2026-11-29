@@ -65,7 +65,7 @@ jobs:
             echo "::error::Remote D1 restore verification must not depend on unsupported remote PRAGMA checks."
             exit 1
           fi
-          grep -Fq 'Exact remote schema and every table' "$script"
+          grep -Fq 'Exact remote schema and every-row equality' "$script"
           grep -Fq 'spawnSync("npx",["--yes","wrangler@4.157.0"' "$script"
           grep -Fq 'expected encrypted backup file' "$script"
           if grep -Eq 'secrets\.NEO_BACKUP_AGE_IDENTITY|R2_BUCKET|r2\.cloudflarestorage' "$script"; then

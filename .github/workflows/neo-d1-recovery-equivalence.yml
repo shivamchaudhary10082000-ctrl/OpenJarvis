@@ -146,7 +146,7 @@ jobs:
                 pendingSpace=false;
                 quote=ch;
                 out+=ch;
-              } else if(/\\s/.test(ch)) {
+              } else if(/\s/.test(ch)) {
                 pendingSpace=true;
               } else {
                 if(pendingSpace&&out.length) out+=" ";

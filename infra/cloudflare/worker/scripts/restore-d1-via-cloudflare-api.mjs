@@ -7,11 +7,6 @@ import { execFileSync } from "node:child_process";
 const [sourceDb, importSqlPath, expectedId, expectedName] = process.argv.slice(2);
 const token = process.env.CLOUDFLARE_API_TOKEN;
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-if (!sourceDb || !importSqlPath || !expectedId || !expectedName || !token || !account) {
-  throw new Error("Usage: CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... node restore-d1-via-cloudflare-api.mjs SOURCE_DB IMPORT_SQL TARGET_UUID TARGET_NAME");
-}
-const sqlText = fs.readFileSync(importSqlPath, "utf8");
-if (!sqlText.trim() || Buffer.byteLength(sqlText) > 1024 * 1024) throw new Error("Import SQL is empty or exceeds the 1 MiB safety limit.");
 const base = "https://api.cloudflare.com/client/v4";
 async function request(path, method = "GET", body) {
   const response = await fetch(base + path, {
@@ -88,6 +83,11 @@ if (process.argv[2] === "--test-schema-normalization") {
   console.log("D1_SCHEMA_NORMALIZATION_TEST=PASS");
   process.exit(0);
 }
+if (!sourceDb || !importSqlPath || !expectedId || !expectedName || !token || !account) {
+  throw new Error("Usage: CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... node restore-d1-via-cloudflare-api.mjs SOURCE_DB IMPORT_SQL TARGET_UUID TARGET_NAME");
+}
+const sqlText = fs.readFileSync(importSqlPath, "utf8");
+if (!sqlText.trim() || Buffer.byteLength(sqlText) > 1024 * 1024) throw new Error("Import SQL is empty or exceeds the 1 MiB safety limit.");
 const schemaSql = "SELECT type,name,tbl_name,COALESCE(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name";
 const localSchema = canonicalSchema(localRows(schemaSql));
 const targetSchema = canonicalSchema(await remoteRows(schemaSql));

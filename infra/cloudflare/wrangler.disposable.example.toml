@@ -1,9 +1,12 @@
 # Disposable NEO staging template.
+# Gemini Free Tier test mode only: do not link Cloud Billing or submit sensitive/private data.
+# Paid-list-equivalent rates below are an internal shadow cap, not a claim that Free Tier is billed.
+# API key is supplied separately as the Worker secret MODEL_PRIMARY_API_KEY.
 # Dedicated disposable staging configuration for the owner's NEO D1 database.
 # Keep scheduled maintenance disabled until migrations 0001-0010 have been
 # explicitly applied to this disposable database and the schema is verified.
 # Google OIDC is configured with the public Web client ID at deploy time.
-# Optional Cloudflare Access fallback remains unset. Provider credentials and budgets stay disabled.
+# Optional Cloudflare Access fallback remains unset. Gemini Free Tier test-mode budget is configured below; no API key is stored here.
 name = "neo-api-disposable-staging"
 main = "worker/src/index.ts"
 compatibility_date = "2026-11-20"
@@ -18,13 +21,13 @@ run_worker_first = ["/v1/*"]
 [vars]
 NEO_ENV = "disposable-staging"
 MAX_REQUESTS_PER_MINUTE = "30"
-MAX_MONTHLY_SPEND_USD_MICROS = "0"
-MAX_MONTHLY_INPUT_TOKENS = "0"
-MAX_MONTHLY_OUTPUT_TOKENS = "0"
-MAX_PROMPT_BYTES = "64000"
+MAX_MONTHLY_SPEND_USD_MICROS = "100000"
+MAX_MONTHLY_INPUT_TOKENS = "50000"
+MAX_MONTHLY_OUTPUT_TOKENS = "10000"
+MAX_PROMPT_BYTES = "8000"
 MAX_OUTPUT_TOKENS = "256"
-MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "0"
-MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "0"
+MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "250000"
+MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "1500000"
 MODEL_BACKUP_INPUT_USD_MICROS_PER_1M = "0"
 MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M = "0"
 VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"
@@ -32,9 +35,9 @@ VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"
 MAX_BODY_BYTES = "500000"
 GOOGLE_WEB_CLIENT_ID = "REPLACE-WITH-GOOGLE-WEB-CLIENT-ID"
 GOOGLE_OAUTH_CLIENT_IDS = "REPLACE-WITH-GOOGLE-WEB-CLIENT-ID"
-MODEL_PRIMARY_NAME = "unset"
+MODEL_PRIMARY_NAME = "gemini-3.1-flash-lite"
 MODEL_BACKUP_NAME = "unset"
-MODEL_PRIMARY_URL = ""
+MODEL_PRIMARY_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 MODEL_BACKUP_URL = ""
 
 [[d1_databases]]

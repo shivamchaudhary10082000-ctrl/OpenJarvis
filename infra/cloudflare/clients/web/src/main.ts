@@ -23,6 +23,9 @@ const logoutButton = $("logout-button") as HTMLButtonElement;
 const memoryRefreshButton = $("memory-refresh") as HTMLButtonElement;
 const memoryStatus = $("memory-status");
 const memoryRecordsNode = $("memory-records");
+const deviceRefreshButton = $("device-refresh") as HTMLButtonElement;
+const deviceStatus = $("device-status");
+const deviceRecordsNode = $("device-records");
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
@@ -43,6 +46,7 @@ function setConnected(label: string) {
   welcome.hidden = true;
   chatPanel.hidden = false;
   void refreshMemoryManagement();
+  void refreshDeviceManagement();
 }
 function addMessage(role: "user" | "assistant", content: string) {
   const empty = messagesNode.querySelector(".empty-state");
@@ -123,6 +127,76 @@ async function refreshMemoryManagement() {
   }
 }
 memoryRefreshButton.addEventListener("click", () => void refreshMemoryManagement());
+
+async function refreshDeviceManagement() {
+  if (!client) return;
+  deviceRefreshButton.disabled = true;
+  deviceStatus.textContent = "Loading authorised devices…";
+  deviceRecordsNode.replaceChildren();
+  try {
+    const payload = await client.listDevices();
+    const devices = payload.devices || [];
+    if (!devices.length) {
+      deviceStatus.textContent = "No enrolled devices found.";
+      return;
+    }
+    deviceStatus.textContent = devices.length + " enrolled device(s). Revocation takes effect immediately.";
+    for (const device of devices) {
+      const row = document.createElement("article");
+      row.className = "memory-record";
+      const details = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = device.label || device.device_id.slice(0, 12);
+      const meta = document.createElement("span");
+      const isCurrent = device.device_id === client.deviceId;
+      meta.textContent = device.platform + " · " + device.presence + " · " + device.status + (isCurrent ? " · this browser" : "");
+      details.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "memory-actions";
+      if (device.status === "active") {
+        const revoke = document.createElement("button");
+        revoke.type = "button";
+        revoke.className = "button button-danger";
+        revoke.textContent = "Revoke";
+        revoke.addEventListener("click", async () => {
+          const message = isCurrent
+            ? "Revoke this browser? NEO will sign this browser out immediately."
+            : "Revoke " + (device.label || device.device_id) + "? It will lose access to NEO immediately.";
+          if (!window.confirm(message)) return;
+          revoke.disabled = true;
+          const activeClient = client;
+          try {
+            await activeClient.revokeDevice(device.device_id);
+            if (isCurrent) {
+              await activeClient.logout();
+              client = null;
+              googleIdToken = null;
+              welcome.hidden = false;
+              chatPanel.hidden = true;
+              connectionState.textContent = "Device revoked";
+              connectionState.className = "state state-idle";
+              deviceLabel.textContent = "No device enrolled";
+              void initialiseGoogleSignIn();
+              return;
+            }
+            await refreshDeviceManagement();
+          } catch (error) {
+            deviceStatus.textContent = error instanceof Error ? error.message : "Device revocation failed";
+            revoke.disabled = false;
+          }
+        });
+        actions.append(revoke);
+      }
+      row.append(details, actions);
+      deviceRecordsNode.append(row);
+    }
+  } catch (error) {
+    deviceStatus.textContent = error instanceof Error ? error.message : "Could not load authorised devices";
+  } finally {
+    deviceRefreshButton.disabled = false;
+  }
+}
+deviceRefreshButton.addEventListener("click", () => void refreshDeviceManagement());
 
 async function connect() {
   clearError();

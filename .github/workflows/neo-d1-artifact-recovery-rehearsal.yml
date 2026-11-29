@@ -8,6 +8,7 @@ on:
       - .github/workflows/neo-encrypted-d1-backup.yml
       - .github/workflows/neo-disposable-staging.yml
       - infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
+      - infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
       - infra/cloudflare/worker/scripts/prepare-d1-import.sh
       - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
       - infra/cloudflare/D1_RESTORE_ATTESTATION.txt
@@ -42,6 +43,15 @@ jobs:
           script=infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
           bash -n "$script"
           bash -n infra/cloudflare/worker/scripts/prepare-d1-import.sh
+          offline=infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
+          bash -n "$offline"
+          grep -Fq 'EXPECTED_RUN_ID="46057674341"' "$offline"
+          grep -Fq 'EXPECTED_SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"' "$offline"
+          if grep -Eq 'CLOUDFLARE_API_TOKEN|wrangler|d1 execute|d1 migrations apply' "$offline"; then
+            echo "::error::Offline backup verifier must not access Cloudflare or mutate remote D1."
+            exit 1
+          fi
+          echo "Owner-local offline verifier syntax and no-remote-access checks passed."
           grep -Fq 'TARGET_ID="a426343d-7c85-4441-a46a-7b7cead38ceb"' "$script"
           grep -Fq 'TARGET_NAME="neo-staging-recovery-test"' "$script"
           grep -Fq 'SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"' "$script"

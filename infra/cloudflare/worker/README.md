@@ -40,6 +40,15 @@ The dedicated configuration is `infra/cloudflare/wrangler.disposable.example.tom
 
 The staging deployment workflow is guarded by an explicit `[neo-staging-deploy]` commit marker or a separately confirmed manual dispatch. D1 migrations use a separate job and approval gate; a staging deployment marker does not authorize migrations.
 
+## Latest disposable staging deployment
+
+- Deployment workflow [46282581654](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46282581654) completed successfully.
+- Deployed commit: `9a56ff48163be0fd10a2033a237cfc2c013a8b2a`.
+- Worker version: `52f16a88-06ab-4b05-b669-c198035040bb`.
+- URL: https://neo-api-disposable-staging.shivamchaudhary10082000.workers.dev
+- Live smoke tests passed for health, browser asset delivery, configured Google Web client ID, D1-backed one-time OIDC challenge issuance/expiry, and unauthenticated device API rejection (401).
+- The deployment job skipped the D1 migration job. No migration was run by this deployment.
+
 ## Verification status
 
 Latest branch-head CI checks on 2026-11-29:

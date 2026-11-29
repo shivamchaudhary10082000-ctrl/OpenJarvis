@@ -21,6 +21,16 @@ async function request(path, method = "GET", body) {
   }
   return data;
 }
+if (process.argv[2] === "--test-schema-normalization") {
+  const local = 'CREATE TABLE "d1_migrations"(\n\t id INTEGER PRIMARY KEY AUTOINCREMENT,\n\t name TEXT UNIQUE,\n\t applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\n)';
+  const remote = 'CREATE TABLE "d1_migrations"(     id INTEGER PRIMARY KEY AUTOINCREMENT,     name TEXT UNIQUE,     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL )';
+  if (normalizeSql(local) !== normalizeSql(remote)) throw new Error("Whitespace-only D1 schema normalization regression.");
+  if (normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a  b')") === normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a b')")) {
+    throw new Error("Quoted SQL literal whitespace was incorrectly normalized.");
+  }
+  console.log("D1_SCHEMA_NORMALIZATION_TEST=PASS");
+  process.exit(0);
+}
 const dbPath = "/accounts/" + encodeURIComponent(account) + "/d1/database/" + encodeURIComponent(expectedId);
 const info = await request(dbPath);
 if (info.result?.uuid !== expectedId || info.result?.name !== expectedName) {
@@ -73,16 +83,6 @@ function canonicalSchema(rows) {
   }));
 }
 
-if (process.argv[2] === "--test-schema-normalization") {
-  const local = 'CREATE TABLE "d1_migrations"(\n\t id INTEGER PRIMARY KEY AUTOINCREMENT,\n\t name TEXT UNIQUE,\n\t applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL\n)';
-  const remote = 'CREATE TABLE "d1_migrations"(     id INTEGER PRIMARY KEY AUTOINCREMENT,     name TEXT UNIQUE,     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL )';
-  if (normalizeSql(local) !== normalizeSql(remote)) throw new Error("Whitespace-only D1 schema normalization regression.");
-  if (normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a  b')") === normalizeSql("CREATE TABLE x(v TEXT DEFAULT 'a b')")) {
-    throw new Error("Quoted SQL literal whitespace was incorrectly normalized.");
-  }
-  console.log("D1_SCHEMA_NORMALIZATION_TEST=PASS");
-  process.exit(0);
-}
 if (!sourceDb || !importSqlPath || !expectedId || !expectedName || !token || !account) {
   throw new Error("Usage: CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... node restore-d1-via-cloudflare-api.mjs SOURCE_DB IMPORT_SQL TARGET_UUID TARGET_NAME");
 }

@@ -13,7 +13,7 @@
 - **Remote schema writes:** only the approved 0001–0012 migration set was applied to the exact disposable staging D1 UUID; no other database was targeted.
 - **Production:** no merge to `main`, production deployment, or release.
 
-The phrase “12/12 pass” means the SQL files were executed in a temporary, isolated SQLite database. It does **not** mean the 12 migrations have been applied to Cloudflare D1.
+The isolated SQLite rehearsal and the live D1 migration are separate pieces of evidence: the former validates the migration chain locally; workflow 46281250413 independently proves that all 12 migrations were applied to the exact disposable application staging D1.
 
 ## Exact migration allow-list
 
@@ -32,7 +32,7 @@ The remote workflow allow-list and isolated rehearsal both require this exact or
 11. `0011_browser_sessions.sql`
 12. `0012_immutable_terminal_provider_reservations.sql`
 
-The rehearsal fails closed if the checked-in SQL file list differs from the remote workflow's allow-list, if the approval file is not exactly `NO`, or if the restore attestation is not `RESTORE_VERIFIED=NO`.
+The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0012 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list.
 
 ## Isolated SQLite verification
 
@@ -78,6 +78,9 @@ Read-only source/recovery equivalence workflow run [46269676468](https://github.
 - Workflow run `46281250413` verified the final migration ledger plus seven critical tables, three critical triggers, and four browser-session indexes.
 
 ## Post-initialization controls
+
+The disposable Worker and browser Alpha were subsequently redeployed successfully by workflow [46282581654](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46282581654). The deployment used the exact application D1 UUID and skipped the migration job. Live runner smoke checks passed for Worker health, browser assets, Google client ID configuration, D1-backed OIDC challenge issuance and unauthenticated API rejection. Real Google sign-in and authenticated browser/device operations remain pending owner-side verification.
+
 
 The one-time owner approval was used for workflow run `46281250413`. The workflow verified the exact staging database identity, exported a fresh pre-migration SQL backup to the ephemeral runner, verified the owner-local restore attestation and exact encrypted backup artifact SHA-256/source identity, applied the exact 12-file allow-list, and passed post-apply checks. The final remote migration listing showed all 12 entries applied and no migrations remaining.
 

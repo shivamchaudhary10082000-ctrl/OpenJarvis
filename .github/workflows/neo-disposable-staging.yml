@@ -294,6 +294,80 @@ jobs:
       - name: Show current remote migration state
         working-directory: infra/cloudflare/worker
         run: npx wrangler d1 migrations list neo-staging-db --remote --config ../wrangler.disposable.toml
+      
+      - name: Materialize read-only recovery D1 config
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp infra/cloudflare/wrangler.disposable.toml infra/cloudflare/wrangler.recovery.disposable.toml
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const path = "infra/cloudflare/wrangler.recovery.disposable.toml";
+          let config = fs.readFileSync(path, "utf8");
+          config = config.replace('database_name = "neo-staging-db"', 'database_name = "neo-staging-recovery-test"');
+          config = config.replace('database_id = "dd4c03d6-a286-4ac9-abbc-8f162b692acc"', 'database_id = "a426343d-7c85-4441-a46a-7b7cead38ceb"');
+          if (!config.includes('database_name = "neo-staging-recovery-test"') ||
+              !config.includes('database_id = "a426343d-7c85-4441-a46a-7b7cead38ceb"') ||
+              config.includes('database_id = "dd4c03d6-a286-4ac9-abbc-8f162b692acc"')) {
+            throw new Error("Recovery D1 identity substitution failed; refusing remote inspection");
+          }
+          fs.writeFileSync(path, config);
+          NODE
+
+      - name: Verify recovery D1 identity, export and read-only integrity
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 info neo-staging-recovery-test --json --config ../wrangler.recovery.disposable.toml > /tmp/neo-recovery-info.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const expected = "a426343d-7c85-4441-a46a-7b7cead38ceb";
+          const value = JSON.parse(fs.readFileSync("/tmp/neo-recovery-info.json", "utf8"));
+          const ids = [];
+          const visit = (item) => {
+            if (!item || typeof item !== "object") return;
+            for (const [key, child] of Object.entries(item)) {
+              if (["uuid", "database_id", "databaseId"].includes(key) && typeof child === "string") ids.push(child);
+              visit(child);
+            }
+          };
+          visit(value);
+          if (!ids.includes(expected)) throw new Error("Recovery D1 identity mismatch; refusing export");
+          NODE
+          npx wrangler d1 export neo-staging-recovery-test --remote --output=/tmp/neo-recovery-current.sql --config ../wrangler.recovery.disposable.toml >/tmp/neo-recovery-export.log 2>&1 || {
+            echo "::error::Recovery D1 export failed; CLI output withheld."; exit 1;
+          }
+          test -s /tmp/neo-recovery-current.sql
+          python3 - <<'PY'
+          import json, sqlite3
+          db = sqlite3.connect(":memory:")
+          with open("/tmp/neo-recovery-current.sql", "r", encoding="utf-8") as f:
+              db.executescript(f.read())
+          integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+          if integrity != "ok":
+              raise SystemExit("Recovery export integrity_check failed")
+          fk = db.execute("PRAGMA foreign_key_check").fetchall()
+          if fk:
+              raise SystemExit("Recovery export foreign_key_check failed")
+          tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+          counts = {}
+          for name in tables:
+              escaped = '"' + name.replace('"', '""') + '"'
+              counts[name] = db.execute(f"SELECT COUNT(*) FROM {escaped}").fetchone()[0]
+          print(json.dumps({"integrity_check": integrity, "foreign_key_violations": len(fk), "tables": tables, "row_counts": counts}, sort_keys=True))
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("### Recovery D1 read-only verification\\n\\n")
+              out.write("- Database UUID: `a426343d-7c85-4441-a46a-7b7cead38ceb`\\n")
+              out.write("- SQLite integrity: `ok`\\n")
+              out.write("- Foreign-key violations: `0`\\n")
+              out.write("- Tables and row counts: `" + json.dumps(counts, sort_keys=True) + "`\\n")
+          PY
+          npx wrangler d1 migrations list neo-staging-recovery-test --remote --config ../wrangler.recovery.disposable.toml
+
+      - name: Cleanup recovery D1 inspection files
+        if: always()
+        run: rm -f /tmp/neo-recovery-info.json /tmp/neo-recovery-current.sql /tmp/neo-recovery-export.log
 
       - id: restore_attestation
         name: Verify owner-local restore attestation and exact encrypted backup artifact

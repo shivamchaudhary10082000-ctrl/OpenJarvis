@@ -94,7 +94,7 @@ jobs:
           fi
           migration=.github/workflows/neo-disposable-staging.yml
           attestation=infra/cloudflare/D1_RESTORE_ATTESTATION.txt
-          grep -Fq 'RESTORE_VERIFIED=NO' "$attestation"
+          grep -Fq 'RESTORE_VERIFIED=YES' "$attestation"\n          grep -Fq 'REAL_D1_RESTORE_VERIFICATION=PASS' "$attestation"\n          grep -Fq 'REMOTE_SCHEMA_AND_DATA_COMPARISON=PASS' "$attestation"\n          grep -Fq 'REMOTE_INTEGRITY_PRAGMA=UNAVAILABLE' "$attestation"
           grep -Fq 'RECOVERY_D1_UUID=a426343d-7c85-4441-a46a-7b7cead38ceb' "$attestation"
           grep -Fq 'actions: read' "$migration"
           grep -Fq 'RESTORE_VERIFIED=YES' "$migration"

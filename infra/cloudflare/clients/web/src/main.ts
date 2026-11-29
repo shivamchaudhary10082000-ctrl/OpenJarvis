@@ -169,6 +169,7 @@ async function refreshDeviceManagement() {
             await activeClient.revokeDevice(device.device_id);
             if (isCurrent) {
               await activeClient.logout();
+              await activeClient.discardRevokedIdentity();
               client = null;
               googleIdToken = null;
               welcome.hidden = false;

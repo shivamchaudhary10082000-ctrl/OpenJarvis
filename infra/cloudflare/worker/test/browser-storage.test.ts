@@ -183,6 +183,21 @@ describe("browser IndexedDB persistence and recovery", () => {
     });
   });
 
+  it("revokes an account device through a signed DELETE request", async () => {
+    const client = await NeoDeviceClient.create("https://neo.test", token, account());
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.revokeDevice("device-to-revoke-123456");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://neo.test/v1/devices/device-to-revoke-123456");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("DELETE");
+    expect(new Headers(init.headers).get("x-neo-device-id")).toBe(client.deviceId);
+    expect(new Headers(init.headers).get("x-neo-signature")).toBeTruthy();
+  });
+
   it("uses a fresh host-provided access token for enrolment and every request without persisting it", async () => {
     const scope = account();
     let issued = 0;

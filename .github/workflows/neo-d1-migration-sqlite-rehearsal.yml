@@ -57,6 +57,7 @@ jobs:
           assert "RECOVERY_D1_UUID=a426343d-7c85-4441-a46a-7b7cead38ceb" in attestation
           print(f"PASS migration gate allow-list matches {len(migration_files)} exact files")
           print("PASS remote migration approval remains NO and restore attestation remains NO")
+          PY
 
       - name: Execute exact migration files against isolated SQLite
         shell: bash

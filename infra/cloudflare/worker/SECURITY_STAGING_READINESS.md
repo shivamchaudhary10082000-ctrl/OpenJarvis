@@ -21,12 +21,12 @@ The authentication integration tests use mocked OIDC/JWKS and local SQLite-backe
 
 ## Disposable Worker deployment and health
 
-The last successful disposable deployment that was retrieved is run #45909896048, dated 2026-11-26. It deployed commit e63c6c97b01c420915d6dc0cff236bbeef3db467 and reported Worker version 5ffdb1a6-390a-483a-a2c2-052d11e9ecf7. Its runner-side health probe returned:
+A current engineering-branch deployment completed on 2026-11-29: workflow run #46221600638, deployed commit 1862b050bb349e4e2538f711971ad9fc43915797, Worker version 88ceb61a-9145-4966-82eb-6c2187871140. The deployment job built the browser assets, materialized the disposable config, deployed the Worker, and verified `/v1/health`. Its runner-side health probe returned:
 
 - status: ok
 - environment: disposable-staging
 
-That deployment is not the current engineering-branch code. The branch has since changed Worker/client code and migration/security work. No current-head staging deployment was performed because the remote D1 schema and recovery state remain unverified. The health route is availability evidence only, not proof of authenticated D1 operations.
+The D1 migration job was skipped; no D1 schema was changed. This deployment and health response prove availability of the current branch Worker only. They do not prove the remote D1 schema is compatible, real Google OAuth, authenticated D1 operations, or live chat.
 
 An independent probe from this environment could not resolve the workers.dev hostname. I am not claiming a second live probe.
 

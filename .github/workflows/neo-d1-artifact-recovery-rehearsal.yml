@@ -128,7 +128,7 @@ jobs:
           )"
           test "$actual" = "$expected"
           approval=infra/cloudflare/D1_MIGRATION_APPROVAL.txt
-          grep -Fqx 'NO' "$approval"
+          grep -Fqx 'PREFLIGHT_ONLY' "$approval"
           echo "Restore script syntax, backup-only workflow, and fail-closed migration attestation checks passed."
       - name: Install age and SQLite
         run: |

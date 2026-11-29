@@ -128,7 +128,36 @@ jobs:
           const filter=" AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'";
           const schemaSql="SELECT type,name,tbl_name,COALESCE(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger','view')"+filter+" ORDER BY type,name";
           const a=local(schemaSql), b=remote(schemaSql);
-          if(JSON.stringify(a)!==JSON.stringify(b)) throw new Error("Recovery schema differs from current source D1 export. Source="+JSON.stringify(a)+" Recovery="+JSON.stringify(b));
+          // Cloudflare may reformat CREATE statements when importing SQL.
+          // Normalize whitespace outside quoted SQL text, preserving literal
+          // and identifier contents, before comparing schema definitions.
+          function normalizeSql(sql) {
+            let out="", pendingSpace=false, quote=null;
+            for(let i=0;i<sql.length;i++) {
+              const ch=sql[i];
+              if(quote) {
+                out+=ch;
+                if(ch===quote) {
+                  if(sql[i+1]===quote) out+=sql[++i];
+                  else quote=null;
+                }
+              } else if(ch==="'"||ch==='"'||ch==="\x60") {
+                if(pendingSpace&&out.length) out+=" ";
+                pendingSpace=false;
+                quote=ch;
+                out+=ch;
+              } else if(/\\s/.test(ch)) {
+                pendingSpace=true;
+              } else {
+                if(pendingSpace&&out.length) out+=" ";
+                pendingSpace=false;
+                out+=ch;
+              }
+            }
+            return out.trim();
+          }
+          const canonical = rows => rows.map(row => ({...row,sql:normalizeSql(row.sql||"")}));
+          if(JSON.stringify(canonical(a))!==JSON.stringify(canonical(b))) throw new Error("Recovery schema differs from current source D1 export. Source="+JSON.stringify(a)+" Recovery="+JSON.stringify(b));
           const tables=local("SELECT name FROM sqlite_master WHERE type='table'"+filter+" ORDER BY name").map(x=>x.name);
           for(const table of tables) {
             const cols=local("PRAGMA table_info("+q(table)+")").map(x=>x.name);

@@ -48,6 +48,10 @@ async function saveIdentity(value:StoredIdentity,scopeKey:string):Promise<void>{
   const db=await openDb();
   try{const tx=db.transaction("identity","readwrite");tx.objectStore("identity").put(value,"current:"+scopeKey);await transactionDone(tx);}finally{db.close();}
 }
+async function deleteIdentity(scopeKey:string):Promise<void>{
+  const db=await openDb();
+  try{const tx=db.transaction("identity","readwrite");tx.objectStore("identity").delete("current:"+scopeKey);await transactionDone(tx);}finally{db.close();}
+}
 async function enqueueOutbox(item:OutboxItem):Promise<void>{
   const db=await openDb();
   try{const tx=db.transaction("outbox","readwrite");tx.objectStore("outbox").put(item);await transactionDone(tx);}finally{db.close();}
@@ -189,6 +193,9 @@ export class NeoDeviceClient {
     const response=await fetch(this.baseUrl+"/v1/auth/logout",{method:"POST",credentials:"same-origin",cache:"no-store"});
     if(!response.ok&&response.status!==204)throw new Error("NEO browser logout failed: "+response.status);
     this.accessToken=undefined;
+  }
+  async discardRevokedIdentity():Promise<void>{
+    await deleteIdentity(this.scopeKey);
   }
   async request(path:string,init:RequestInit={}):Promise<Response>{
     const method=(init.method||"GET").toUpperCase(), url=new URL(this.baseUrl+"/v1"+path);

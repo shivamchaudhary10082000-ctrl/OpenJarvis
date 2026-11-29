@@ -57,3 +57,18 @@ Latest branch-head CI checks on 2026-11-29:
 - Real Google login, live browser-session lifecycle, live authenticated D1 API calls, real device enrollment/revocation, and browser-to-Android sync still require live staging verification.
 
 Never commit API keys, Cloudflare tokens, Google client secrets, private device keys or memory encryption keys. Do not merge to `main`, deploy production, or activate a paid provider as part of disposable staging work.
+
+
+## Gemini Free Tier test-mode gate
+
+Owner-authorized scope: non-sensitive test prompts only; never send private NEO memory, health records, credentials, personal/confidential content, or real user data. Google states that Free Tier prompts and responses may be used to improve its products and may be reviewed by humans. Keep the Google Cloud project on Free Tier with **no Cloud Billing account linked**; do not upgrade or add a payment method.
+
+The disposable staging template is prepared for the stable `gemini-3.1-flash-lite` model through Google's OpenAI-compatible Gemini API endpoint. The API key is not committed and must be stored only as the Cloudflare Worker secret `MODEL_PRIMARY_API_KEY`.
+
+Free Tier test-mode caps in the disposable template:
+- 8,000 prompt bytes and 256 output tokens per request;
+- 50,000 input and 10,000 output tokens per account per month;
+- $0.10/month *shadow ceiling*, calculated using published paid-tier equivalent rates ($0.25/M input and $1.50/M output). This is an internal conservative usage limiter, not a provider invoice or proof of free-tier billing status;
+- voice ceilings remain zero; no voice calls or fallback provider are enabled.
+
+These controls do not replace Google's project billing state. If Cloud Billing is linked, Google may apply paid-tier charges; therefore do not store the API key or enable inference until the owner confirms the project is not linked to Cloud Billing and the key is shown as Free Tier in AI Studio. Private memory remains excluded from chat and must not be pasted into prompts.

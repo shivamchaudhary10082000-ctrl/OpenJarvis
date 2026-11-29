@@ -320,6 +320,11 @@ export class NeoDeviceClient {
     if(!response.ok)throw new Error("Device list failed: "+response.status);
     return payload as {devices?:Array<{device_id:string;status:string;presence:string;label:string;platform:string}>};
   }
+  async revokeDevice(deviceId:string){
+    if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
+    const response=await this.request("/devices/"+encodeURIComponent(deviceId),{method:"DELETE"});
+    if(!response.ok)throw new Error("Device revocation failed: "+response.status);
+  }
   async chatCompletion(input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;model?:string;max_tokens?:number}){
     if(!Array.isArray(input.messages)||input.messages.length<1||input.messages.length>100)
       throw new Error("A conversation must contain 1–100 messages");

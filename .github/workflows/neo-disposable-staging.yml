@@ -284,7 +284,7 @@ jobs:
           const r=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));
           if(r.path!==".github/workflows/neo-encrypted-d1-backup.yml")throw new Error("Restore attestation references a run that is not the encrypted D1 backup workflow");
           if(r.conclusion!=="success"||r.status!=="completed")throw new Error("Referenced encrypted backup run did not succeed");
-          if(r.head_branch!=="neo/foundation-architecture"||r.event!=="workflow_dispatch")throw new Error("Referenced backup run was not manually dispatched from the engineering branch");
+          if(r.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(r.event))throw new Error("Referenced backup run was not created on the engineering branch by an allowed event");
           fs.appendFileSync(process.env.GITHUB_OUTPUT, "backup_commit="+r.head_sha+"\nbackup_attempt="+r.run_attempt+"\n");
           NODE
 

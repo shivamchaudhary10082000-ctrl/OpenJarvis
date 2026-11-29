@@ -1,59 +1,50 @@
 # NEO Cloudflare Worker
 
-This is the executable NEO API gateway implementation. Branch head `e63c6c97b01c420915d6dc0cff236bbeef3db467` was deployed to the disposable staging Worker by workflow run [#45909896048](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/45909896048). The deployment health probe returned `status=ok` for `disposable-staging` (Worker version `5ffdb1a6-390a-483a-a2c2-052d11e9ecf7`). The remote D1 schema has not been migrated to 0011 and authenticated browser/session paths are not yet verified live, so this is **not production-ready**.
+This is the executable NEO API gateway for the disposable staging environment.
 
-## Implemented routes and controls
+## Verified D1 baseline (2026-11-29)
 
-- Google OIDC ID-token verification (RS256, issuer, audience, expiry) for browser/native identity bootstrap and first-device enrolment; optional Cloudflare Access JWT fallback; account/device binding.
-- Google first-device enrolment now requires a server-issued, ten-minute, one-time nonce challenge; the Worker stores only the challenge hash, rate-limits challenge creation and atomically consumes it. Subsequent API calls require the enrolled P-256 device signature and request nonce.
-- First-device and additional-device enrolment using a client-generated P-256 public key.
-- Signed device requests with a five-minute timestamp window and one-use nonce replay protection.
-- Device listing, online freshness indicator, authenticated heartbeat and immediate revocation; scheduled cleanup removes expired nonce replay records every 15 minutes.
-- Client-encrypted memory create/sync, pending-by-default trust, explicit approval into a new immutable revision, tombstones and opaque rowid cursor.
-- Memory-write and task-enqueue idempotency keys with request hashes; key reuse with different content returns 409.
+- Application staging D1: `neo-staging-db` / `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
+- Recovery-only D1: `neo-staging-recovery-test` / `a426343d-7c85-4441-a46a-7b7cead38ceb`; it remains separate and is not the application database.
+- Encrypted backup, owner-local decrypt, and real restore into the recovery-only D1 were verified. Remote schema/data equivalence passed; Cloudflare denied remote SQLite PRAGMA integrity checks with SQLITE_AUTH, while local integrity and foreign-key checks passed.
+- All 12 approved application-staging migrations (0001–0012) were applied successfully in workflow [46281250413](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46281250413). The workflow verified the exact target UUID, fresh pre-migration export, owner-local restore attestation, exact encrypted backup artifact identity, final migration ledger, and critical schema objects.
+- The one-time migration approval gate was reset to `PREFLIGHT_ONLY`. No production database was touched.
+
+## Authentication and device security
+
+- Google OIDC ID-token verification uses RS256, issuer, audience, expiry and issued-at validation, plus a server-issued ten-minute one-time nonce for first Google device enrollment.
+- Google signing keys are retrieved from Google's JWKS endpoint and cached briefly; unknown key IDs trigger refresh.
+- First-device enrollment binds the Google account to a client-generated P-256 public key. Subsequent requests require signed method/host/path/timestamp/nonce/body-hash proof and D1-backed replay protection.
+- Browser login issues an opaque 256-bit `__Host-neo_session` cookie with Secure, HttpOnly, SameSite=Strict and Path=/ attributes. Only its SHA-256 hash is stored in D1. Sessions are bound to the enrolled device and public-key hash, use a seven-day idle expiry and 30-day absolute expiry, rotate on re-enrollment, and are revoked on logout or device revocation.
+- A supplied invalid browser cookie is authoritative and cannot downgrade to a bearer token. Mutating cookie-authenticated requests must be same-origin.
+- Device listing, heartbeat/presence, and immediate account-scoped device revocation are implemented.
+- Automated Worker integration tests cover mocked Google OIDC/JWKS, nonce issuance/consumption/replay, browser session issue/resume/logout, cross-origin rejection, no-downgrade behavior, and device/session revocation. These tests do not substitute for a real Google account login against live staging.
+
+## Memory and task APIs
+
+- Client-encrypted memory create/sync, pending-by-default trust, explicit approval/rejection into immutable revisions, tombstones and opaque rowid cursors.
+- Memory-write and task-enqueue idempotency keys with request hashes; reusing a key with changed content returns 409.
 - Encrypted task enqueue, capability-aware claims, expiring leases, concurrent claim protection and recovery after lease expiry.
-- JSON body limits (default 1 MB, hard maximum 5 MB) and voice body limit (15 MB).
-- D1 fixed-window account rate limit (default 60/minute, configurable up to 600).
-- Primary/backup OpenAI-compatible chat routing, explicit-model no-fallback, auto, allow_fallback=false and route metadata.
-- Authenticated voice transcription and speech synthesis proxy.
+- Web client uses a non-exportable P-256 identity in IndexedDB and a ciphertext-only outbox/cache. Android has a Keystore/SQLite transport and storage harness; full physical-device cloud sync remains pending.
 
-## Provider spend and token budget
+## Controlled AI and voice safety
 
-Before a chat request, the Worker reserves:
-- worst-case USD micro-cost using configured per-provider input/output rates;
-- a conservative input-token upper bound derived from serialized request bytes;
-- requested output-token maximum, capped by MAX_OUTPUT_TOKENS.
+- Primary/backup OpenAI-compatible chat routing, explicit-model no-fallback, automatic fallback policy and route metadata.
+- Before inference, the Worker reserves worst-case USD micro-cost and conservative input/output token budgets in D1. Failed attempts are conservatively settled; stale reservations are reconciled at their reserved ceiling.
+- Voice endpoints require a positive per-request maximum and share the monthly spend budget.
+- **Disposable staging defaults are fail-closed:** provider URLs and credentials are unset; monthly spend and input/output token limits are zero; model prices and voice ceilings are zero. No provider request should be possible until reviewed pricing, hard budgets, credentials and an explicit owner activation decision are in place.
 
-It reserves the maximum for every provider candidate that may be attempted. Failed attempts are charged their full reservation. If usage is absent, the reservation is charged conservatively. D1 triggers reject reservation or settlement above configured monthly monetary/input/output token caps. A settlement above its reservation fails closed and leaves the reservation held for operator reconciliation.
+## Disposable staging deployment
 
-Voice requests require VOICE_TRANSCRIBE_MAX_COST_USD_MICROS or VOICE_SYNTHESIS_MAX_COST_USD_MICROS and share the monthly spend cap. These must represent a conservative maximum cost for the accepted request size/duration.
+The dedicated configuration is `infra/cloudflare/wrangler.disposable.example.toml`. It targets only Worker `neo-api-disposable-staging` and D1 `neo-staging-db` with the exact UUID above. It serves `clients/web/dist` as same-origin assets and routes `/v1/*` through the Worker. The template has no scheduled triggers and no provider secrets.
 
-**Fail-closed defaults:** In the non-test wrangler.toml, monthly USD spend, monthly input/output token limits, model prices and voice per-request ceilings are all zero. Paid inference remains blocked until provider/model selection, current pricing review and owner-approved budgets are configured. Do not add provider secrets before approval.
+The staging deployment workflow is guarded by an explicit `[neo-staging-deploy]` commit marker or a separately confirmed manual dispatch. D1 migrations use a separate job and approval gate; a staging deployment marker does not authorize migrations.
 
-## Local validation
+## Verification status
 
-Run npm install, Redocly OpenAPI lint, npm run check, npm run deploy:dry-run and npm test.
+Latest branch-head CI checks on 2026-11-29:
+- Worker CI [run 46281403864](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46281403864): OpenAPI lint, TypeScript check, Wrangler dry-run, Worker tests and Playwright browser persistence tests all passed.
+- Browser Alpha build [run 46281404006](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46281404006): TypeScript and production build passed.
+- Real Google login, live browser-session lifecycle, live authenticated D1 API calls, real device enrollment/revocation, and browser-to-Android sync still require live staging verification.
 
-Vitest runs in the Cloudflare Workers runtime with local SQLite-backed D1 and applies migrations 0001–0011. On branch head `e63c6c97b01c420915d6dc0cff236bbeef3db467`, Worker CI run [#45909902664](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/45909902664) passed Redocly OpenAPI lint, TypeScript check, Wrangler deploy dry-run, Worker tests, and all 9 Playwright browser persistence tests across Chromium, Firefox and WebKit. Android unit and emulator instrumentation jobs also passed in run [#45909902711](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/45909902711). These are local/integration tests, not proof of remote D1 migration state or live Google OAuth enrollment.
-
-## Offline clients
-
-- Web client: non-exportable P-256 identity in IndexedDB, account-scoped encrypted memory cache with tombstone-aware recall, durable ciphertext-only outbox, idempotent memory/task replay, and caller-driven flushOutbox().
-- Android client: Android Keystore P-256 identity and account-scoped SQLite ciphertext-only memory cache/outbox with idempotent replay.
-- Both expose heartbeat calls. The host application must schedule heartbeat and outbox flush when connected.
-- Offline mode currently supports encrypted cached memory and queued writes/tasks; **local model inference fallback is not implemented**.
-
-The Android transport/storage primitive and a diagnostic Gradle harness now exist. CI covers Android unit tests and emulator instrumentation; this is not yet a finished consumer Android assistant UI, and no physical-device validation has been performed.
-
-## Staging checklist
-
-1. Verify the Google Web OAuth client ID, allowed audience and test-user configuration. Cloudflare Access is an optional fallback, not a prerequisite for Google sign-in.
-2. Confirm the existing disposable D1 identity is exactly `neo-staging-db` / `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
-3. Create a separate Developer Platform Editor token scoped only to that D1 resource. Follow `../D1_STAGING_RUNBOOK.md`; run preflight first, then apply migrations 0001–0011 only after explicit owner approval.
-4. Verify the remote migration list, tables, indexes and triggers. Keep scheduled maintenance disabled until schema verification is complete.
-5. The current branch head is deployed to disposable staging and its health endpoint passed. After migration 0011 is safely applied to the disposable D1, test Google sign-in, one-time challenge/replay rejection, device enrolment, browser session issue/resume/logout, authenticated APIs and revocation.
-6. Keep provider secrets unset and budgets at zero until a provider/model, current pricing and hard monthly/input/output limits are explicitly approved.
-7. After approval, test real provider usage, failover and settlement with the hard caps enabled.
-8. Test browser/Android device pairing, encrypted memory synchronisation, offline recovery and physical-device behavior. Production remains out of scope.
-
-Never commit API keys, Access tokens, private device keys or memory encryption keys.
+Never commit API keys, Cloudflare tokens, Google client secrets, private device keys or memory encryption keys. Do not merge to `main`, deploy production, or activate a paid provider as part of disposable staging work.

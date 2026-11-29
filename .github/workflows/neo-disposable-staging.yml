@@ -1,6 +1,7 @@
 name: NEO disposable staging deployment
 
 on:
+  # Staging-only deployment milestone verification (no migration trigger).
   # Allow an explicitly tagged commit on the isolated engineering branch to
   # perform the first disposable deployment before this workflow reaches main.
   # Ordinary pushes never deploy; the job also requires the marker below.

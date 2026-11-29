@@ -49,7 +49,14 @@ jobs:
           assert gate_files == migration_files, f"Remote gate allow-list differs from tested migrations: {gate_files}"
           assert "APPLY_0001_0012" in gate, "Migration approval label is not aligned to 0012"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
+          approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
+          assert approval == "NO", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"
+          attestation = open("infra/cloudflare/D1_RESTORE_ATTESTATION.txt", encoding="utf-8").read().splitlines()
+          assert "RESTORE_VERIFIED=NO" in attestation, "Restore attestation must remain unverified during local rehearsal"
+          assert "SOURCE_D1_UUID=dd4c03d6-a286-4ac9-abbc-8f162b692acc" in attestation
+          assert "RECOVERY_D1_UUID=a426343d-7c85-4441-a46a-7b7cead38ceb" in attestation
           print(f"PASS migration gate allow-list matches {len(migration_files)} exact files")
+          print("PASS remote migration approval remains NO and restore attestation remains NO")
 
       - name: Execute exact migration files against isolated SQLite
         shell: bash
@@ -136,6 +143,73 @@ jobs:
                   except sqlite3.IntegrityError as exc:
                       assert "terminal_immutable" in str(exc), f"Unexpected release mutation failure: {exc}"
                   print("PASS provider reservation, over-budget rejection, settlement, immutable settled reservation, and release accounting")
+
+                  # Settled token usage must count against later reservations (migration 0009).
+                  try:
+                      db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                                    VALUES('token-over-settled','migration-ledger-test','2099-01',100,71,1,'reserved','token-over-cap',7)""")
+                      raise AssertionError("Reservation exceeding settled-plus-reserved token budget unexpectedly succeeded")
+                  except sqlite3.IntegrityError as exc:
+                      assert "token_budget_exceeded" in str(exc), f"Unexpected token budget rejection: {exc}"
+                  db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                                VALUES('token-settlement-test','migration-ledger-test','2099-01',100,50,50,'reserved','token-settlement',8)""")
+                  try:
+                      db.execute("""UPDATE provider_spend_reservations SET state='settled',settled_microusd=50,settled_input_tokens=51,settled_output_tokens=1,settled_at=9
+                                    WHERE reservation_id='token-settlement-test'""")
+                      raise AssertionError("Token settlement above reservation unexpectedly succeeded")
+                  except sqlite3.IntegrityError as exc:
+                      assert "token_settlement_exceeds_reservation" in str(exc), f"Unexpected token settlement rejection: {exc}"
+                  db.execute("UPDATE provider_spend_reservations SET state='released',settled_at=10 WHERE reservation_id='token-settlement-test'")
+                  print("PASS settled-token budget enforcement and settlement ceiling")
+
+                  # OIDC challenge issuance is limited atomically to 10 per requester/minute.
+                  for n in range(10):
+                      db.execute("INSERT INTO oidc_login_challenges(challenge_hash,requester_hash,created_at,expires_at) VALUES(?,?,?,?)",
+                                 (f"challenge-{n}", "requester-test", 1000+n, 2000+n))
+                  try:
+                      db.execute("INSERT INTO oidc_login_challenges(challenge_hash,requester_hash,created_at,expires_at) VALUES('challenge-over','requester-test',1010,2010)")
+                      raise AssertionError("OIDC challenge rate limit unexpectedly allowed an 11th request")
+                  except sqlite3.IntegrityError as exc:
+                      assert "oidc_challenge_rate_limited" in str(exc), f"Unexpected OIDC rate-limit rejection: {exc}"
+                  print("PASS OIDC challenge rate limit")
+
+                  # Browser sessions must be hash-shaped, time-bounded, and unique per active device.
+                  db.execute("INSERT INTO accounts(account_id,created_at,status) VALUES('browser-session-test',1,'active')")
+                  db.execute("""INSERT INTO devices(device_id,account_id,label,platform,public_key_jwk,created_at)
+                                VALUES('device-session-test-001','browser-session-test','test','browser','{}',1)""")
+                  db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                VALUES(?,?,?,?,?,?,?,?)""", ("a"*64,"browser-session-test","device-session-test-001","b"*64,10,10,20,30))
+                  try:
+                      db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                    VALUES(?,?,?,?,?,?,?,?)""", ("c"*64,"browser-session-test","device-session-test-001","b"*64,11,11,21,31))
+                      raise AssertionError("Second active browser session for one device unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  db.execute("UPDATE browser_sessions SET revoked_at=12 WHERE session_hash=?", ("a"*64,))
+                  db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                VALUES(?,?,?,?,?,?,?,?)""", ("c"*64,"browser-session-test","device-session-test-001","b"*64,13,13,23,33))
+                  try:
+                      db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                    VALUES(?,?,?,?,?,?,?,?)""", ("d"*64,"browser-session-test","device-session-test-001","b"*64,14,14,40,39))
+                      raise AssertionError("Browser session beyond absolute expiry unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  db.execute("DELETE FROM accounts WHERE account_id='browser-session-test'")
+                  assert db.execute("SELECT COUNT(*) FROM browser_sessions WHERE session_hash IN (?,?)", ("a"*64,"c"*64)).fetchone()[0] == 0
+                  print("PASS browser session uniqueness, revocation rotation, expiry bound, and account cascade")
+
+                  # Memory idempotency rows must reference an existing encrypted memory revision.
+                  db.execute("""INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_kind,created_at,updated_at)
+                                VALUES('memory-test',1,'migration-ledger-test','pending',X'01',X'02',1,'rehearsal',1,1)""")
+                  db.execute("""INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at)
+                                VALUES('migration-ledger-test','idempotency-key-0001','memory-test',1,'request-hash',2)""")
+                  try:
+                      db.execute("""INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at)
+                                    VALUES('migration-ledger-test','short','missing-memory',1,'request-hash',3)""")
+                      raise AssertionError("Invalid memory idempotency reference unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  print("PASS memory idempotency key and foreign-key constraints")
               finally:
                   db.close()
           finally:

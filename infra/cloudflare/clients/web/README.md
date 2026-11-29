@@ -1,6 +1,15 @@
 # NEO browser Alpha
 
-This is the first browser chat shell for NEO. It uses the existing `NeoDeviceClient` for account-scoped IndexedDB identity, Cloudflare Access session bootstrap, device enrolment, signed device requests, heartbeat and chat completions.
+This is the first browser-based NEO workspace. The disposable staging deployment serves the UI and API from the same Cloudflare Worker origin.
+
+## Staging URL and deployment evidence
+
+- URL: https://neo-api-disposable-staging.shivamchaudhary10082000.workers.dev
+- Deployment workflow: [run 46282581654](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46282581654)
+- Deployed commit: `9a56ff48163be0fd10a2033a237cfc2c013a8b2a`
+- Worker version: `52f16a88-06ab-4b05-b669-c198035040bb`
+- The runner verified health, served browser assets, exact Google Web client ID configuration, D1-backed OIDC challenge issuance/expiry, and unauthenticated API rejection (HTTP 401).
+- This does not yet prove an actual human Google login, live browser cookie issuance/resume/logout, or signed authenticated D1 operations. Those require the owner to complete a real Google sign-in in a browser.
 
 ## Local build
 
@@ -12,22 +21,27 @@ npm run dev
 npm run build
 ```
 
-For staging, build this web package before running Wrangler from `infra/cloudflare` so `clients/web/dist` exists.
+## Authentication and device identity
 
-## Runtime prerequisites
+- Google Identity Services returns an ID token using the configured Web OAuth client ID and a server-issued, one-time nonce.
+- The Worker verifies Google's RS256 signature, issuer, audience, expiry and issued-at time, then consumes the nonce during first-device enrollment.
+- The browser generates a P-256 device identity. The private key is re-imported as non-exportable and persisted in account-scoped IndexedDB; only the public key is sent to the Worker.
+- Successful browser enrollment creates a Secure, HttpOnly, SameSite=Strict, host-only session cookie. Subsequent requests use device-signed proofs; the ID token is not retained after cookie establishment.
+- Browser sessions are tied to the enrolled device and public-key hash, rotate on re-enrollment, and are revoked on logout or device revocation.
+- Cloudflare Access is not required for this Google OIDC flow; it remains an optional separately configured fallback.
 
-- The initial Alpha expects the UI and API to share one origin. The disposable Wrangler template serves the built `dist` directory as Worker assets and sends `/v1/*` through the Worker.
-- Protect the app origin and `/v1/*` with the same Cloudflare Access application.
-- Route `/v1/*` to the NEO Worker.
-- Configure the Cloudflare Access issuer and audience on the Worker.
-- Apply the D1 migrations and configure a positive, reviewed provider spend budget, token budgets, provider pricing and output cap before enabling paid chat.
-- Keep provider API keys in Worker secrets only. Never put them in this app.
+## Memory manager
 
-The browser uses the Access-protected `/v1/session` bootstrap to obtain the account scope, then creates or reuses a non-exportable P-256 WebCrypto device key in IndexedDB and enrols it. It does not store the Access assertion or provider key.
+The current UI can list encrypted memory revisions, show trust state, approve pending records, reject pending records, and delete approved records through tombstones. The browser does not decrypt the stored payload for display.
 
-## Current Alpha limitations
+## Known Alpha limitations
 
-- Chat history is in page memory only and is cleared on reload; persistent encrypted conversation memory is not yet wired into this UI.
-- No streaming responses, voice UI, task runner or cross-device conversation display yet.
-- Provider requests remain blocked until the Worker has a configured provider, reviewed pricing and non-zero spend/token limits.
-- No staging URL is available until disposable Cloudflare resources are explicitly approved and provisioned.
+- Real Google login and live session/device lifecycle still need owner-side browser verification.
+- No dedicated device-management screen yet; device list/revocation APIs exist but are not surfaced in this UI.
+- No UI workflow for composing/encrypting a new memory record yet; the API and client write path exist.
+- Chat history is page-memory only and clears on reload. Persistent encrypted conversation memory is not yet wired into chat history.
+- No streaming responses, voice UI, task runner or cross-device conversation display.
+- AI provider credentials are unset and all staging spend/token budgets and provider prices are zero. Chat is intentionally blocked with `model_unconfigured` until a provider, reviewed pricing, strict caps and explicit activation are configured.
+- Offline encrypted cache/outbox primitives exist, but local model inference fallback is not implemented.
+
+Keep provider API keys in Worker secrets only. Never put them in this app. Do not merge to `main`, deploy production, or activate paid inference as part of this disposable Alpha.

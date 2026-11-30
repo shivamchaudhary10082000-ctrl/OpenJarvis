@@ -587,6 +587,35 @@ async function route(req: Request, env: Env): Promise<Response> {
       await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,revoke[1],"device.revoked",revokedAt).run();
       return new Response(null,{status:204,headers:{...apiSecurityHeaders,"cache-control":"no-store"}});
     }
+    if (path === "/devices/key-agreement" && req.method === "POST") {
+      const x = await bodyJson<any>(req, env);
+      const jwk = x?.public_key_jwk as JsonWebKey | undefined;
+      if (x?.protocol !== "neo-device-key-agreement/v1" || x?.algorithm !== "ECDH-P256/HKDF-SHA256/AES-256-GCM" ||
+          !jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" ||
+          typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
+          typeof jwk.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.y) || "d" in jwk) {
+        return fail(400, "invalid_key_agreement", "A public P-256 ECDH key and supported protocol are required");
+      }
+      let imported: CryptoKey;
+      try { imported = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, { name: "ECDH", namedCurve: "P-256" }, false, []); }
+      catch { return fail(400, "invalid_key_agreement", "The ECDH public key is not a valid P-256 point"); }
+      if (imported.type !== "public") return fail(400, "invalid_key_agreement", "Private key material is not accepted");
+      const canonical = JSON.stringify({ kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y });
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(canonical)));
+      const fingerprint = "ecdh.p256." + encodeBytesBase64Url(digest);
+      const row = await env.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
+        .bind(device.device_id, account).first<{ capabilities_json: string }>();
+      if (!row) return fail(403, "device_unavailable", "The authenticated device is not active");
+      let capabilities: string[] = [];
+      try { const parsed = JSON.parse(row.capabilities_json || "[]"); if (isValidCapabilityList(parsed)) capabilities = parsed; } catch {}
+      const prior = capabilities.find(item => item.startsWith("ecdh.p256."));
+      if (prior && prior !== fingerprint) return fail(409, "key_agreement_conflict", "This device already has a different ECDH key bound; explicit recovery is required");
+      const updated = [...capabilities.filter(item => !item.startsWith("ecdh.p256.")), fingerprint];
+      if (!isValidCapabilityList(updated)) return fail(409, "capability_limit", "The device capability list cannot accept the key binding");
+      await env.DB.prepare("UPDATE devices SET capabilities_json=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL").bind(JSON.stringify(updated), device.device_id, account).run();
+      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(), account, device.device_id, "device.key_agreement.bound", now()).run();
+      return json({ status: "bound", protocol: x.protocol, fingerprint });
+    }
     if (path === "/memory" && req.method === "GET") {
       const token = url.searchParams.get("cursor");
       const cursorRowId = token ? decodeMemoryCursor(token) : 0;

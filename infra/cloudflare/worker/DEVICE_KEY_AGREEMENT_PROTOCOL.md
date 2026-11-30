@@ -1,0 +1,73 @@
+# NEO device ECDH and account-key envelope protocol
+
+**Status:** browser ECDH primitives and authenticated public-key fingerprint binding are implemented on the engineering branch. This is not yet a complete device-pairing workflow.
+**Versions:** `neo-device-key-agreement/v1`, `neo-memory-envelope/v1`.
+**Suite:** P-256 ECDH, HKDF-SHA-256, AES-256-GCM (12-byte nonce, 128-bit tag).
+**Boundary:** no D1 schema change/migration, production deployment, or account memory key creation.
+
+## Device key separation
+
+Each device has two independent P-256 key pairs: ECDSA for NEO API request signatures, and ECDH for key agreement only. Never reuse one key pair for both purposes.
+
+The browser generates an ECDH pair with WebCrypto, exports only the public JWK, re-imports the private half as a non-exportable CryptoKey, and persists it in IndexedDB. Android should generate the private key in Android Keystore (hardware-backed when available).
+
+Canonical public JWK is compact JSON, exact property order `kty,crv,x,y`, no whitespace:
+`{"kty":"EC","crv":"P-256","x":"<base64url-32-byte-x>","y":"<base64url-32-byte-y>"}`
+Fingerprint: `ecdh.p256.<base64url-no-padding(SHA-256(UTF8(canonical-public-jwk-json)))>`.
+
+## Authenticated public-key binding
+
+After normal device enrollment, client sends `POST /v1/devices/key-agreement`:
+```json
+{"protocol":"neo-device-key-agreement/v1","algorithm":"ECDH-P256/HKDF-SHA256/AES-256-GCM","public_key_jwk":{"kty":"EC","crv":"P-256","x":"...","y":"..."}}
+```
+The normal NEO ECDSA device signature covers the exact request body. The Worker verifies the authenticated account/device, validates/imports the P-256 point, computes the fingerprint and stores only `ecdh.p256.<fingerprint>` in existing `devices.capabilities_json`. A second different key for that device receives HTTP 409. No new D1 column/table is used.
+
+This binds the ECDH public key to the enrolled signing identity. It does not independently prove ECDH private-key possession; successful envelope unwrap is the recipient-possession check. The Worker does not persist the public JWK itself in this milestone.
+
+## Account-key envelope
+
+The browser reference exposes `wrapAccountMemoryKey` and `unwrapAccountMemoryKey`. Input AMK is exactly 32 random bytes. Wrapping generates a fresh ephemeral P-256 ECDH pair, 32-byte HKDF salt and 12-byte GCM nonce.
+
+HKDF info is UTF-8 bytes of the following newline-separated fields (no trailing newline):
+```
+neo-memory-envelope/v1
+<account_id>
+<recipient_device_id>
+<key_version decimal>
+ECDH-P256/HKDF-SHA256/AES-256-GCM
+```
+AES-GCM AAD is UTF-8 bytes of these newline-separated fields (no trailing newline):
+```
+neo-memory-envelope/v1
+<account_id>
+<recipient_device_id>
+<key_version decimal>
+ECDH-P256/HKDF-SHA256/AES-256-GCM
+<canonical ephemeral public JWK JSON>
+<base64url-no-padding HKDF salt>
+```
+Envelope fields: `protocol`, `algorithm`, `account_id`, `recipient_device_id`, `key_version`, `ephemeral_public_key_jwk`, `hkdf_salt`, `nonce`, `ciphertext`. Ciphertext is 32-byte AMK plus 16-byte GCM tag. Binary values use unpadded base64url.
+
+Recipient checks expected account/device/key-version before decrypting. Any identity mismatch, malformed encoding, wrong key, or modified AAD/nonce/ciphertext fails closed.
+
+## Android interoperability
+
+- Key generation: `KeyPairGenerator("EC", "AndroidKeyStore")`, `ECGenParameterSpec("secp256r1")`.
+- ECDH: `KeyAgreement("ECDH")`.
+- HKDF: RFC 5869 HKDF-SHA-256; PRK = HMAC-SHA256(salt, sharedSecret), expand with exact UTF-8 info above to 32 bytes.
+- AES-GCM: `AES/GCM/NoPadding`, 12-byte IV, 128-bit tag, exact AAD above.
+- JWK coordinates: unsigned 32-byte big-endian X/Y, base64url without padding.
+- Do not use platform-default JSON serialization for canonical JWK/AAD.
+
+The deterministic shared fixture is `test/fixtures/neo-key-agreement-v1.json`. Its private scalars and account key are test-only; never use them for a real account.
+
+## Pairing acceptance tests
+
+Browser and Android must both: decrypt the deterministic fixture to bytes `00..1f`; round-trip a fresh 32-byte key; reject wrong recipient private key; reject account/device/key-version substitution; reject modified ephemeral JWK, salt, nonce, AAD or ciphertext; reject malformed/non-P-256/private JWKs; verify fingerprint consistency; reject silent key replacement; and prove private ECDH key never leaves IndexedDB/Android Keystore or appears in logs/requests.
+
+The browser suite currently tests generation/non-extractability, round-trip, identity substitution, wrong key, salt/ciphertext tampering, malformed inputs, and the deterministic fixture. Worker integration tests exercise signed binding, idempotence, replacement conflict, and private/unauthenticated submission rejection.
+
+## Not implemented
+
+Pairing challenges, explicit trusted-device approval UX, envelope persistence/distribution, AMK initialization/recovery, memory payload encryption, revocation-triggered AMK rotation and approved-memory recall remain out of scope. Do not describe cross-device memory sharing as active until those lifecycle steps are implemented and tested.

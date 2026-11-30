@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "cloudflare:workers";
 import worker, { cleanupExpiredDeviceNonces, reconcileStaleProviderSpendReservations, type Env } from "../src/index";
 import { createDeviceIdentity, selectRecallableMemory } from "../../clients/web/neo-client";
+import { createDeviceKeyAgreementIdentity } from "../../clients/web/neo-key-agreement";
 
 const encoder = new TextEncoder();
 const bindings = env as unknown as Env;
@@ -338,6 +339,33 @@ describe("D1-backed Access and device proof", () => {
       method: "POST", headers: { cookie: "__Host-neo_session=" + rawSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
     }), googleBindings);
     expect(afterLogout.status).toBe(401);
+  });
+
+  it("binds an ECDH public key to the authenticated device without a schema migration", async () => {
+    const device = await enrolDevice("ecdh-bind-" + crypto.randomUUID(), "ECDH binding test");
+    const agreement = await createDeviceKeyAgreementIdentity();
+    const body = JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: agreement.publicKeyJwk });
+    const response = await call(device, "/devices/key-agreement", { method: "POST", body });
+    expect(response.status).toBe(200);
+    const payload = await response.json() as { status: string; protocol: string; fingerprint: string };
+    expect(payload.status).toBe("bound");
+    expect(payload.protocol).toBe("neo-device-key-agreement/v1");
+    expect(payload.fingerprint).toMatch(/^ecdh\.p256\.[A-Za-z0-9_-]{43}$/);
+    const stored = await bindings.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?").bind(device.id, device.account).first<{ capabilities_json: string }>();
+    expect(JSON.parse(stored!.capabilities_json)).toContain(payload.fingerprint);
+    expect((await call(device, "/devices/key-agreement", { method: "POST", body })).status).toBe(200);
+    const replacement = await createDeviceKeyAgreementIdentity();
+    const conflict = await call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: replacement.publicKeyJwk }) });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ error: { code: "key_agreement_conflict" } });
+  });
+  it("rejects unauthenticated and private ECDH key submissions", async () => {
+    const device = await enrolDevice("ecdh-invalid-" + crypto.randomUUID(), "ECDH invalid binding");
+    const privateKeyLike = { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43), d: "C".repeat(43) };
+    const malformed = await call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: privateKeyLike }) });
+    expect(malformed.status).toBe(400);
+    const unsigned = await worker.fetch(new Request(baseUrl + "/v1/devices/key-agreement", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: privateKeyLike }) }), bindings);
+    expect(unsigned.status).toBe(401);
   });
 
   it("device revocation invalidates every browser session bound to that device", async () => {

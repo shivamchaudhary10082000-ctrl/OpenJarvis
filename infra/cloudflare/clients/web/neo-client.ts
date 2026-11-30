@@ -1,5 +1,7 @@
+import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL } from "./neo-key-agreement";
+
 export type DevicePlatform = "android" | "ios" | "windows" | "macos" | "linux" | "browser" | "other";
-type StoredIdentity = { deviceId:string; privateKey:CryptoKey; publicJwk:JsonWebKey };
+type StoredIdentity = { deviceId:string; privateKey:CryptoKey; publicJwk:JsonWebKey; agreementPrivateKey?:CryptoKey; agreementPublicJwk?:JsonWebKey };
 type OutboxItem = {
   id:string;
   scopeKey:string;
@@ -183,7 +185,8 @@ export async function createDeviceIdentity():Promise<StoredIdentity>{
   const privateKey=await crypto.subtle.importKey("jwk",privateJwk,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
   for(const key of Object.keys(privateJwk)) delete (privateJwk as Record<string,unknown>)[key];
   if(privateKey.extractable)throw new Error("Browser device private key must be non-exportable");
-  return {deviceId:randomId(),privateKey,publicJwk};
+  const agreement=await createDeviceKeyAgreementIdentity();
+  return {deviceId:randomId(),privateKey,publicJwk,agreementPrivateKey:agreement.privateKey,agreementPublicJwk:agreement.publicKeyJwk};
 }
 
 export class NeoDeviceClient {
@@ -219,6 +222,11 @@ export class NeoDeviceClient {
     const scopeKey=toB64u(await sha256(enc.encode(accountScope)));
     let identity=await loadIdentity(scopeKey);
     if(identity?.privateKey.extractable)identity=null;
+    if(identity&&(!identity.agreementPrivateKey||identity.agreementPrivateKey.extractable||identity.agreementPrivateKey.algorithm.name!=="ECDH"||!identity.agreementPublicJwk)){
+      const agreement=await createDeviceKeyAgreementIdentity();
+      identity={...identity,agreementPrivateKey:agreement.privateKey,agreementPublicJwk:agreement.publicKeyJwk};
+      await saveIdentity(identity,scopeKey);
+    }
     if(!identity){
       identity=await createDeviceIdentity();
       await saveIdentity(identity,scopeKey);
@@ -226,6 +234,16 @@ export class NeoDeviceClient {
     return new NeoDeviceClient(baseUrl.endsWith("/") ? baseUrl.slice(0,-1) : baseUrl,accessToken,identity,scopeKey);
   }
   get deviceId(){return this.identity.deviceId;}
+  async bindKeyAgreement(){
+    if(!this.identity.agreementPrivateKey||!this.identity.agreementPublicJwk)throw new Error("This device has no ECDH key-agreement identity");
+    const body=JSON.stringify({protocol:KEY_AGREEMENT_PROTOCOL,algorithm:"ECDH-P256/HKDF-SHA256/AES-256-GCM",public_key_jwk:this.identity.agreementPublicJwk});
+    const response=await this.request("/devices/key-agreement",{method:"POST",body});
+    const payload=await response.json().catch(()=>({})) as {fingerprint?:unknown;error?:{message?:unknown}};
+    if(!response.ok)throw new Error(typeof payload.error?.message==="string"?payload.error.message:"NEO ECDH public-key binding failed: "+response.status);
+    const expected=await ecdhPublicKeyFingerprint(this.identity.agreementPublicJwk);
+    if(payload.fingerprint!==expected)throw new Error("NEO returned a mismatched ECDH public-key fingerprint");
+    return payload;
+  }
   async enrol(label:string,platform:DevicePlatform,capabilities:string[]=[]){
     const headers=new Headers({"content-type":"application/json","x-neo-device-id":this.deviceId});
     if(this.accessToken)headers.set("authorization","Bearer "+await this.accessToken());
@@ -239,6 +257,7 @@ export class NeoDeviceClient {
     const result=await response.json() as {session_type?:unknown};
     // Switch off the transient ID token only after the Worker confirms a cookie session.
     if(platform==="browser"&&result.session_type==="browser")this.accessToken=undefined;
+    await this.bindKeyAgreement();
     return result;
   }
   async logout():Promise<void>{

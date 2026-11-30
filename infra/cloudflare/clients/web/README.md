@@ -51,3 +51,8 @@ The current UI can list encrypted memory revisions, show trust state, approve pe
 - Offline encrypted cache/outbox primitives exist, but local model inference fallback is not implemented.
 
 Keep provider API keys in Worker secrets only. Never put them in this app. Do not merge to `main`, deploy production, or activate paid inference as part of this disposable Alpha.
+
+
+## Separate ECDH key agreement (engineering branch)
+
+The browser now creates a separate non-exportable P-256 ECDH key alongside its existing ECDSA request-signing identity. After enrollment it binds the ECDH public-key fingerprint through an authenticated signed request. The Worker stores only that fingerprint in the existing device capability JSON; no D1 schema change is required. Browser-side account-key envelope primitives and an Android/browser deterministic fixture are documented in [DEVICE_KEY_AGREEMENT_PROTOCOL.md](../../worker/DEVICE_KEY_AGREEMENT_PROTOCOL.md). This is protocol groundwork only: trusted-device approval, envelope storage, AMK recovery/rotation, and live second-device pairing remain unimplemented.

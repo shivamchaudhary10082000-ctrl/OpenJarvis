@@ -15,7 +15,7 @@ export function canonicalEcdhPublicJwk(value: JsonWebKey): JsonWebKey {
 export async function ecdhPublicKeyFingerprint(value: JsonWebKey): Promise<string> {
   const canonical = canonicalEcdhPublicJwk(value);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(canonical))));
-  return "ecdh.p256." + toB64u(digest);
+  return "ecdh.p256." + Array.from(digest.slice(0, 24), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 export async function createDeviceKeyAgreementIdentity(): Promise<DeviceKeyAgreementIdentity> {
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);

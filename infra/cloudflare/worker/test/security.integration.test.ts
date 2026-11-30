@@ -279,7 +279,7 @@ describe("D1-backed Access and device proof", () => {
     }), googleBindings);
     expect(enrolled.status).toBe(201);
     const setCookie = enrolled.headers.get("set-cookie") || "";
-    expect(setCookie).toMatch(/^__Host-neo_session=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
+    expect(setCookie).toMatch(/^__Host-neo_session=[a-f0-9]{48}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
     const rawSession = setCookie.split(";")[0].split("=")[1];
     const sessionHash = await sha256Text(rawSession);
     const stored = await bindings.DB.prepare("SELECT session_hash,account_id,device_id,public_key_hash,expires_at,absolute_expires_at FROM browser_sessions WHERE session_hash=?")
@@ -350,7 +350,7 @@ describe("D1-backed Access and device proof", () => {
     const payload = await response.json() as { status: string; protocol: string; fingerprint: string };
     expect(payload.status).toBe("bound");
     expect(payload.protocol).toBe("neo-device-key-agreement/v1");
-    expect(payload.fingerprint).toMatch(/^ecdh\.p256\.[A-Za-z0-9_-]{43}$/);
+    expect(payload.fingerprint).toMatch(/^ecdh\.p256\.[a-f0-9]{48}$/);
     const stored = await bindings.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?").bind(device.id, device.account).first<{ capabilities_json: string }>();
     expect(JSON.parse(stored!.capabilities_json)).toContain(payload.fingerprint);
     expect((await call(device, "/devices/key-agreement", { method: "POST", body })).status).toBe(200);

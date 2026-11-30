@@ -13,7 +13,7 @@ The browser generates an ECDH pair with WebCrypto, exports only the public JWK, 
 
 Canonical public JWK is compact JSON, exact property order `kty,crv,x,y`, no whitespace:
 `{"kty":"EC","crv":"P-256","x":"<base64url-32-byte-x>","y":"<base64url-32-byte-y>"}`
-Fingerprint: `ecdh.p256.<base64url-no-padding(SHA-256(UTF8(canonical-public-jwk-json)))>`.
+Fingerprint: `ecdh.p256.<lowercase-hex(first 24 bytes of SHA-256(UTF8(canonical-public-jwk-json)))>`. The 192-bit truncated digest fits the existing 64-character capability validator.
 
 ## Authenticated public-key binding
 

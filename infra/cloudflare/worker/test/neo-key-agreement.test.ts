@@ -7,7 +7,7 @@ describe("NEO P-256 ECDH key agreement", () => {
     expect(identity.privateKey.algorithm.name).toBe("ECDH"); expect(identity.privateKey.extractable).toBe(false);
     expect(identity.privateKey.usages).toContain("deriveBits"); expect(identity.publicKeyJwk).toMatchObject({ kty: "EC", crv: "P-256" });
     expect(identity.publicKeyJwk).not.toHaveProperty("d");
-    expect(await ecdhPublicKeyFingerprint(identity.publicKeyJwk)).toMatch(/^ecdh\.p256\.[A-Za-z0-9_-]{43}$/);
+    expect(await ecdhPublicKeyFingerprint(identity.publicKeyJwk)).toMatch(/^ecdh\.p256\.[a-f0-9]{48}$/);
   });
   it("wraps and unwraps a 256-bit account key for exactly the addressed device", async () => {
     const recipient = await createDeviceKeyAgreementIdentity(), accountKey = crypto.getRandomValues(new Uint8Array(32));

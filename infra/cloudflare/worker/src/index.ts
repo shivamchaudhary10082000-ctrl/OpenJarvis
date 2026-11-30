@@ -602,7 +602,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (imported.type !== "public") return fail(400, "invalid_key_agreement", "Private key material is not accepted");
       const canonical = JSON.stringify({ kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y });
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(canonical)));
-      const fingerprint = "ecdh.p256." + encodeBytesBase64Url(digest);
+      const fingerprint = "ecdh.p256." + Array.from(digest.slice(0, 24), byte => byte.toString(16).padStart(2, "0")).join("");
       const row = await env.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
         .bind(device.device_id, account).first<{ capabilities_json: string }>();
       if (!row) return fail(403, "device_unavailable", "The authenticated device is not active");

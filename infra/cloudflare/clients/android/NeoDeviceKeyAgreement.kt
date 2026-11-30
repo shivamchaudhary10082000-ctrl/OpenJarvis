@@ -58,7 +58,7 @@ class NeoDeviceKeyAgreement(private val alias: String = "neo-device-ecdh-p256") 
 
         fun fingerprint(publicJwk: JSONObject): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(canonicalJwk(publicJwk).toByteArray(Charsets.UTF_8))
-            return "ecdh.p256." + encode(digest)
+            return "ecdh.p256." + digest.take(24).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
 
         fun wrapWithPublicJwk(accountMemoryKey: ByteArray, recipientPublicJwk: JSONObject, accountId: String, recipientDeviceId: String, keyVersion: Int): JSONObject {

@@ -56,7 +56,7 @@ class NeoDeviceKeyAgreementTest {
         val jwk = JSONObject().put("kty", "EC").put("crv", "P-256")
             .put("x", "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY")
             .put("y", "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU")
-        assertEquals("ecdh.p256.d-xv9KenJkELSjvoc5fR3q9B_fgPPqjTn92vi0UQfKI", NeoDeviceKeyAgreement.fingerprint(jwk))
+        assertEquals("ecdh.p256.77ec6ff4a7a726410b4a3be87397d1deaf41fdf80f3ea8d3", NeoDeviceKeyAgreement.fingerprint(jwk))
     }
     private fun unsigned32(value: BigInteger): ByteArray {
         val raw = value.toByteArray(); val unsigned = if (raw.size > 32) raw.copyOfRange(raw.size - 32, raw.size) else raw

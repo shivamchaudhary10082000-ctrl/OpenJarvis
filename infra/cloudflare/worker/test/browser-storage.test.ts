@@ -146,7 +146,8 @@ describe("browser IndexedDB persistence and recovery", () => {
     const client = await NeoDeviceClient.create("https://neo.test", undefined, account());
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       if (String(input).endsWith("/devices/key-agreement")) {
-        const body = JSON.parse(String(init?.body)) as { public_key_jwk: JsonWebKey };
+        const bodyText = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array);
+        const body = JSON.parse(bodyText) as { public_key_jwk: JsonWebKey };
         return new Response(JSON.stringify({ fingerprint: await ecdhPublicKeyFingerprint(body.public_key_jwk) }), { status: 200 });
       }
       return new Response(JSON.stringify({ status: "enrolled", session_type: "browser" }), { status: 201 });
@@ -224,7 +225,8 @@ describe("browser IndexedDB persistence and recovery", () => {
     const client = await NeoDeviceClient.create("https://neo.test", accessToken, scope);
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       if (String(input).endsWith("/devices/key-agreement")) {
-        const body = JSON.parse(String(init?.body)) as { public_key_jwk: JsonWebKey };
+        const bodyText = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array);
+        const body = JSON.parse(bodyText) as { public_key_jwk: JsonWebKey };
         return new Response(JSON.stringify({ fingerprint: await ecdhPublicKeyFingerprint(body.public_key_jwk) }), { status: 200 });
       }
       if (String(input).endsWith("/devices")) return new Response(JSON.stringify({ status: "enrolled" }), { status: 201 });

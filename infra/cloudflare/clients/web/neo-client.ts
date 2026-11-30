@@ -36,7 +36,7 @@ function openDb():Promise<IDBDatabase>{
   });
 }
 
-type LocalChatMessage = { role:"user"|"assistant"; content:string };
+type LocalChatMessage = { role:"system"|"user"|"assistant"; content:string };
 type EncryptedChatHistory = { key:string; iv:string; ciphertext:string; updatedAt:number };
 async function loadChatKey(scopeKey:string):Promise<CryptoKey>{
   const db=await openDb();
@@ -51,9 +51,9 @@ async function loadChatKey(scopeKey:string):Promise<CryptoKey>{
     }
   }finally{db.close();}
   const generated=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-  const db=await openDb();
+  const writeDb=await openDb();
   try{
-    const tx=db.transaction("chat_keys","readwrite"),store=tx.objectStore("chat_keys");
+    const tx=writeDb.transaction("chat_keys","readwrite"),store=tx.objectStore("chat_keys");
     const existing=await new Promise<CryptoKey|undefined>((resolve,reject)=>{
       const r=store.get("aes-gcm:"+scopeKey);r.onsuccess=()=>resolve(r.result as CryptoKey|undefined);r.onerror=()=>reject(r.error);
     });
@@ -61,7 +61,7 @@ async function loadChatKey(scopeKey:string):Promise<CryptoKey>{
     if(!existing)store.put(generated,"aes-gcm:"+scopeKey);
     await transactionDone(tx);
     return key;
-  }finally{db.close();}
+  }finally{writeDb.close();}
 }
 async function readEncryptedChatHistory(scopeKey:string):Promise<EncryptedChatHistory|null>{
   const db=await openDb();
@@ -370,14 +370,14 @@ export class NeoDeviceClient {
     return parsed.map(item=>{
       if(!item||typeof item!=="object")throw new Error("Stored conversation message is invalid");
       const message=item as Record<string,unknown>;
-      if((message.role!=="user"&&message.role!=="assistant")||typeof message.content!=="string"||message.content.length>20000)
+      if((message.role!=="system"&&message.role!=="user"&&message.role!=="assistant")||typeof message.content!=="string"||message.content.length>20000)
         throw new Error("Stored conversation message is invalid");
       return {role:message.role,content:message.content} as LocalChatMessage;
     });
   }
   async saveLocalChatHistory(messages:LocalChatMessage[]):Promise<void>{
     if(!Array.isArray(messages)||messages.length>100||messages.some(message=>
-      !message||(message.role!=="user"&&message.role!=="assistant")||typeof message.content!=="string"||message.content.length>20000))
+      !message||(message.role!=="system"&&message.role!=="user"&&message.role!=="assistant")||typeof message.content!=="string"||message.content.length>20000))
       throw new Error("Conversation history exceeds local safety limits");
     const key=await loadChatKey(this.scopeKey);
     const iv=crypto.getRandomValues(new Uint8Array(12));

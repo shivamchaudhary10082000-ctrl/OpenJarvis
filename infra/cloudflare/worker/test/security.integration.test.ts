@@ -102,6 +102,7 @@ async function enrolDevice(
   account: string,
   label: string,
   capabilities: string[] = ["cpu"],
+  approvePending = true,
 ): Promise<TestDevice> {
   const pair = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
@@ -126,6 +127,13 @@ async function enrolDevice(
     }),
   }), bindings);
   if (response.status !== 201) throw new Error("Device enrolment failed (" + response.status + "): " + await response.text());
+  const enrolled = await response.json() as { status?: string };
+  // Preserve the existing tests' explicit trusted-device fixtures. New approval
+  // tests opt out and exercise the real pending state through public endpoints.
+  if (approvePending && enrolled.status === "pending") {
+    await bindings.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=? WHERE device_id=? AND account_id=? AND approval_status='pending'")
+      .bind(Math.floor(Date.now() / 1000), id, account).run();
+  }
   return { id, account, token, privateKey: pair.privateKey };
 }
 
@@ -366,6 +374,47 @@ describe("D1-backed Access and device proof", () => {
     expect(malformed.status).toBe(400);
     const unsigned = await worker.fetch(new Request(baseUrl + "/v1/devices/key-agreement", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: privateKeyLike }) }), bindings);
     expect(unsigned.status).toBe(401);
+  });
+
+  it("holds second-device enrollment pending until a trusted device approves it", async () => {
+    const account = "device-approval-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "First trusted device");
+    const pending = await enrolDevice(account, "New pending device", ["cpu"], false);
+
+    const pendingRow = await bindings.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?")
+      .bind(pending.id, account).first<{approval_status:string}>();
+    expect(pendingRow?.approval_status).toBe("pending");
+    expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
+
+    const listed = await call(trusted, "/v1/devices");
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({ devices: expect.arrayContaining([
+      expect.objectContaining({ device_id: pending.id, status: "pending" }),
+    ]) });
+
+    const approved = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({ device_id: pending.id, status: "approved", reviewed_by_device_id: trusted.id });
+    expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(200);
+
+    const audit = await bindings.DB.prepare("SELECT event_type FROM audit_events WHERE account_id=? AND device_id=? ORDER BY created_at DESC LIMIT 1")
+      .bind(account, pending.id).first<{event_type:string}>();
+    expect(audit?.event_type).toBe("device.approved");
+  });
+
+  it("allows a trusted device to reject a pending device and prevents cross-account approval", async () => {
+    const account = "device-rejection-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const pending = await enrolDevice(account, "Rejected device", ["cpu"], false);
+    const outsider = await enrolDevice("device-outsider-" + crypto.randomUUID(), "Other account");
+    const crossAccount = await call(outsider, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    expect(crossAccount.status).toBe(409);
+    const rejected = await call(trusted, "/v1/devices/" + pending.id + "/reject", { method: "POST", body: "{}" });
+    expect(rejected.status).toBe(200);
+    expect(await rejected.json()).toMatchObject({ device_id: pending.id, status: "rejected" });
+    expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
+    const repeated = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    expect(repeated.status).toBe(409);
   });
 
   it("device revocation invalidates every browser session bound to that device", async () => {

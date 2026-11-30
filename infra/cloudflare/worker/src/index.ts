@@ -27,8 +27,6 @@ export interface Env {
 }
 type Claims = { sub: string; iss: string; aud: string | string[]; exp: number; nbf?: number; email?: string; nonce?: string };
 type Device = { device_id: string; account_id: string; public_key_jwk: string; revoked_at: number | null };
-const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 const apiSecurityHeaders: Record<string, string> = {
   "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
   "strict-transport-security": "max-age=31536000",

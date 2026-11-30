@@ -5,6 +5,9 @@ declare global {
     neoTest: {
       create(scope: string): Promise<{
         deviceId: string;
+        loadLocalChatHistory(): Promise<Array<{role:"user"|"assistant";content:string}>>;
+        saveLocalChatHistory(messages:Array<{role:"user"|"assistant";content:string}>): Promise<void>;
+        clearLocalChatHistory(): Promise<void>;
         syncMemory(cursor?: string, includePending?: boolean): Promise<any>;
         createMemory(input: { memory_id: string; payload_ciphertext: string; payload_nonce: string; key_version: number }): Promise<any>;
         flushOutbox(): Promise<any>;
@@ -20,7 +23,7 @@ test("native IndexedDB persists a non-exportable identity across page reload", a
   const firstId = await page.evaluate(async (s) => (await window.neoTest.create(s)).deviceId, scope);
   const keyState = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("neo-device-identity", 2);
+      const request = indexedDB.open("neo-device-identity", 3);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -38,6 +41,48 @@ test("native IndexedDB persists a non-exportable identity across page reload", a
   expect(secondId).toBe(firstId);
   const otherId = await page.evaluate(async (s) => (await window.neoTest.create(s)).deviceId, scope + "-other");
   expect(otherId).not.toBe(firstId);
+});
+
+
+test("conversation history is encrypted at rest, survives reload, and can be cleared", async ({ page }) => {
+  await page.goto("/");
+  const scope = newScope();
+  const messages = [
+    { role: "user" as const, content: "private conversation marker 7c9e" },
+    { role: "assistant" as const, content: "private response marker 4a21" },
+  ];
+  await page.evaluate(async ({ s, items }) => (await window.neoTest.create(s)).saveLocalChatHistory(items), { s: scope, items: messages });
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("neo-device-identity", 3);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const [records, keys] = await Promise.all([
+      new Promise<any[]>((resolve, reject) => {
+        const request = db.transaction("chat_history").objectStore("chat_history").getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      }),
+      new Promise<CryptoKey[]>((resolve, reject) => {
+        const request = db.transaction("chat_keys").objectStore("chat_keys").getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      }),
+    ]);
+    db.close();
+    return { records, keys: keys.map(key => ({ extractable: key.extractable, algorithm: key.algorithm.name })) };
+  });
+  expect(JSON.stringify(stored.records)).not.toContain("private conversation marker");
+  expect(JSON.stringify(stored.records)).not.toContain("private response marker");
+  expect(stored.records[0].ciphertext).toBeTruthy();
+  expect(stored.keys).toContainEqual({ extractable: false, algorithm: "AES-GCM" });
+  await page.reload();
+  const recovered = await page.evaluate(async (s) => (await window.neoTest.create(s)).loadLocalChatHistory(), scope);
+  expect(recovered).toEqual(messages);
+  await page.evaluate(async (s) => (await window.neoTest.create(s)).clearLocalChatHistory(), scope);
+  const cleared = await page.evaluate(async (s) => (await window.neoTest.create(s)).loadLocalChatHistory(), scope);
+  expect(cleared).toEqual([]);
 });
 
 test("encrypted memory cache survives reload and offline recovery", async ({ page }) => {

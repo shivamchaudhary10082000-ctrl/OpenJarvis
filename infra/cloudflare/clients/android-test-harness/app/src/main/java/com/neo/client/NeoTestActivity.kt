@@ -141,15 +141,20 @@ class NeoTestActivity : Activity() {
                     identityToken = tokenProvider,
                     accountScope = account
                 )
-                client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
+                val enrollmentState = client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
                     if (!enrolment.isSuccessful) {
                         throw IllegalStateException("Device enrolment failed: HTTP ${enrolment.code}")
                     }
+                    val payload = JSONObject(enrolment.body?.string() ?: "{}")
+                    parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
                 }
-                client.heartbeat().use { heartbeat ->
-                    if (!heartbeat.isSuccessful) throw IllegalStateException("Device heartbeat failed: HTTP ${heartbeat.code}")
+                // Pending/rejected/unknown states must not be treated as active.
+                if (enrollmentState == NeoDeviceApprovalState.APPROVED) {
+                    client.heartbeat().use { heartbeat ->
+                        if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
+                    }
                 }
-                output.text = "PASS — Google identity verified by NEO staging and Android device enrolled.\nAccount scope: ${account.take(24)}…\nDevice ID: ${client.deviceId}\nP-256 private key remains in Android Keystore.\nNo AI provider was called."
+                output.text = "Device enrollment response received.\nState: ${enrollmentState.name}\n${approvalMessage(enrollmentState)}\nAccount scope: ${account.take(24)}…\nDevice ID: ${client.deviceId}\nP-256 private key remains in Android Keystore.\nNo AI provider was called."
             } catch (error: Exception) {
                 output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
             }

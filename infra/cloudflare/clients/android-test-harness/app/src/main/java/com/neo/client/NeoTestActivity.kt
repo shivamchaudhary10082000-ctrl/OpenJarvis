@@ -40,6 +40,7 @@ class NeoTestActivity : Activity() {
     private lateinit var output: TextView
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var googleIdToken: String? = null
+    private var connectedClient: NeoAndroidClient? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +70,7 @@ class NeoTestActivity : Activity() {
         content.addView(actionButton("2. Queue synthetic encrypted test record") { queueTestRecord() })
         content.addView(actionButton("3. Recover pending records from SQLite") { recoverOutbox() })
         content.addView(actionButton("4. Clear test records") { clearOutbox() })
-        content.addView(actionButton("5. Sign in with Google and enrol this device") { signInAndConnect() })
+        content.addView(actionButton("5. Sign in with Google and enrol this device") { signInAndConnect() })\n        content.addView(actionButton("6. Refresh approval status") { refreshApproval() })
         content.addView(output)
         val scroll = ScrollView(this).apply { addView(content) }
         setContentView(scroll)
@@ -141,7 +142,7 @@ class NeoTestActivity : Activity() {
                     identityToken = tokenProvider,
                     accountScope = account
                 )
-                val enrollmentState = client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
+                connectedClient = client\n                val enrollmentState = client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
                     if (!enrolment.isSuccessful) {
                         throw IllegalStateException("Device enrolment failed: HTTP ${enrolment.code}")
                     }
@@ -157,6 +158,28 @@ class NeoTestActivity : Activity() {
                 output.text = "Device enrollment response received.\nState: ${enrollmentState.name}\n${approvalMessage(enrollmentState)}\nAccount scope: ${account.take(24)}…\nDevice ID: ${client.deviceId}\nP-256 private key remains in Android Keystore.\nNo AI provider was called."
             } catch (error: Exception) {
                 output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
+            }
+        }
+    }
+
+    private fun refreshApproval() {
+        val client = connectedClient
+        if (client == null) {
+            output.text = "Sign in and enrol this device first."
+            return
+        }
+        output.text = "Refreshing approval status…"
+        activityScope.launch {
+            try {
+                val state = client.refreshApprovalStatus("NEO Android Alpha", listOf("chat", "memory.sync"))
+                if (state == NeoDeviceApprovalState.APPROVED) {
+                    client.heartbeat().use { heartbeat ->
+                        if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
+                    }
+                }
+                output.text = "Approval status refreshed.\\nState: ${state.name}\\n${approvalMessage(state)}\\nDevice ID: ${client.deviceId}\\nNo AI provider was called."
+            } catch (error: Exception) {
+                output.text = "Approval status refresh failed.\\n${error.javaClass.simpleName}: ${error.message}"
             }
         }
     }

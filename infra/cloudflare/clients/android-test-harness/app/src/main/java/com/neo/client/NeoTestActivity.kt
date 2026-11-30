@@ -108,8 +108,12 @@ class NeoTestActivity : Activity() {
                 val lifecycleState = controller.enroll("NEO Android Alpha", listOf("chat", "memory.sync"))
                 if (controller.isApproved() && !controller.heartbeatIfApproved()) throw IllegalStateException("Approved-device heartbeat failed")
                 output.text = "Enrollment result.\nSession: ${sessionController.state}\nLifecycle: ${lifecycleState.name}\n${controller.lastError ?: approvalMessage(client.currentApprovalState())}\nAccount scope: ${account.take(24)}…\nDevice ID: ${client.deviceId}\nP-256 private key remains in Android Keystore.\nNo AI provider was called."
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 session?.signOut(); session = null; googleIdToken = null
+                connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
+                connectedClient = null; lifecycleController = null
                 output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
             }
         }
@@ -132,6 +136,7 @@ class NeoTestActivity : Activity() {
 
     private fun signOut() {
         session?.signOut()
+        connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
         session = null
         googleIdToken = null
         connectedClient = null

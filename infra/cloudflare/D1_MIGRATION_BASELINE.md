@@ -17,7 +17,7 @@ The isolated SQLite rehearsal and the live D1 migration are separate pieces of e
 
 ## Exact migration allow-list
 
-The remote workflow allow-list and isolated rehearsal both require this exact ordered set:
+The remote workflow allow-list and isolated rehearsal require this exact ordered set. Migration 0013 is a newly proposed schema change and has **not** been applied to remote D1; the historical remote application remains exactly migrations 0001–0012.
 
 1. `0001_neo_core.sql`
 2. `0002_device_request_nonces.sql`
@@ -31,8 +31,9 @@ The remote workflow allow-list and isolated rehearsal both require this exact or
 10. `0010_oidc_login_challenges.sql`
 11. `0011_browser_sessions.sql`
 12. `0012_immutable_terminal_provider_reservations.sql`
+13. `0013_trusted_device_approval.sql`
 
-The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0012 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list.
+The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0013 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list.
 
 ## Isolated SQLite verification
 
@@ -84,7 +85,7 @@ The disposable Worker and browser Alpha were subsequently redeployed successfull
 
 The one-time owner approval was used for workflow run `46281250413`. The workflow verified the exact staging database identity, exported a fresh pre-migration SQL backup to the ephemeral runner, verified the owner-local restore attestation and exact encrypted backup artifact SHA-256/source identity, applied the exact 12-file allow-list, and passed post-apply checks. The final remote migration listing showed all 12 entries applied and no migrations remaining.
 
-The migration gate has been reset to `PREFLIGHT_ONLY` to prevent accidental repeat application. The recovery-only database was not migrated. No merge to `main`, production deployment, or real AI provider activation was performed.
+The migration gate has been reset to `PREFLIGHT_ONLY` to prevent accidental repeat application. Migration 0013 is pending owner review and has not been applied remotely. The recovery-only database was not migrated. No merge to `main`, production deployment, or real AI provider activation was performed.
 
 
 ## Updated deployment/authentication evidence (2026-11-30)

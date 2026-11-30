@@ -26,7 +26,7 @@ export interface Env {
   VOICE_SYNTHESIS_MAX_COST_USD_MICROS?: string;
 }
 type Claims = { sub: string; iss: string; aud: string | string[]; exp: number; nbf?: number; email?: string; nonce?: string };
-type Device = { device_id: string; account_id: string; public_key_jwk: string; revoked_at: number | null };
+type Device = { device_id: string; account_id: string; public_key_jwk: string; revoked_at: number | null; approval_status: "pending" | "approved" | "rejected" };
 const apiSecurityHeaders: Record<string, string> = {
   "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
   "strict-transport-security": "max-age=31536000",
@@ -350,9 +350,10 @@ async function resolveBrowserSession(req: Request, env: Env): Promise<BrowserSes
   const account = await env.DB.prepare("SELECT status FROM accounts WHERE account_id=?").bind(session.account_id).first<{status:string}>();
   if (!account || account.status !== "active") throw new Error("Browser session account is inactive");
   const device = await env.DB.prepare(
-    "SELECT public_key_jwk,revoked_at FROM devices WHERE device_id=? AND account_id=?",
+    "SELECT public_key_jwk,revoked_at,approval_status FROM devices WHERE device_id=? AND account_id=?",
   ).bind(session.device_id, session.account_id).first<{public_key_jwk:string;revoked_at:number|null}>();
   if (!device || device.revoked_at !== null) throw new Error("Browser session device is revoked");
+  if (device.approval_status !== "approved") throw new Error("Device approval is pending or has been rejected");
   const currentKeyHash = await browserPublicKeyHash(JSON.parse(device.public_key_jwk) as JsonWebKey);
   if (currentKeyHash !== session.public_key_hash) throw new Error("Browser session device key changed");
   const timestamp = now();
@@ -376,8 +377,9 @@ async function authenticate(req: Request, env: Env): Promise<{ account: string; 
   const deviceId = req.headers.get("x-neo-device-id") || "";
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) throw new Error("Invalid or missing device id");
   if (browserSession && deviceId !== browserSession.device_id) throw new Error("Browser session device mismatch");
-  const row = await env.DB.prepare("SELECT device_id, account_id, public_key_jwk, revoked_at FROM devices WHERE device_id = ? AND account_id = ?").bind(deviceId, account).first<Device>();
+  const row = await env.DB.prepare("SELECT device_id, account_id, public_key_jwk, revoked_at, approval_status FROM devices WHERE device_id = ? AND account_id = ?").bind(deviceId, account).first<Device>();
   if (!row || row.revoked_at !== null) throw new Error("Device is not enrolled or has been revoked");
+  if (row.approval_status !== "approved") throw new Error("Device approval is pending or has been rejected");
   if (browserSession && await browserPublicKeyHash(JSON.parse(row.public_key_jwk) as JsonWebKey) !== browserSession.public_key_hash) {
     throw new Error("Browser session device key changed");
   }
@@ -496,8 +498,8 @@ async function route(req: Request, env: Env): Promise<Response> {
       }
       await enforceAccountRateLimit(claims.sub, env);
       const existingDevice = await env.DB.prepare(
-        "SELECT account_id, public_key_jwk, platform, revoked_at FROM devices WHERE device_id = ?",
-      ).bind(deviceId).first<{account_id:string;public_key_jwk:string;platform:string;revoked_at:number|null}>();
+        "SELECT account_id, public_key_jwk, platform, revoked_at, approval_status FROM devices WHERE device_id = ?",
+      ).bind(deviceId).first<{account_id:string;public_key_jwk:string;platform:string;revoked_at:number|null;approval_status:"pending"|"approved"|"rejected"}>();
       const browserGoogleLogin = x.platform === "browser" &&
         (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com");
       if (browserGoogleLogin && !isSameOriginBrowserRequest(req)) {
@@ -519,6 +521,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         if (existingDevice.revoked_at !== null) {
           return fail(409, "device_revoked", "This device identity was revoked; create a new local device identity to enrol again");
         }
+        if (existingDevice.approval_status !== "approved") return json({ device_id: deviceId, account_id: claims.sub, status: existingDevice.approval_status }, 200);
         if (x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
           const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
           return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 200, {
@@ -527,17 +530,21 @@ async function route(req: Request, env: Env): Promise<Response> {
         }
         return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled" }, 200);
       }
-      await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at) VALUES(?,?,?,?,?,?,?)")
-        .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), now()).run();
+      const createdAt = now();
+      const inserted = await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status, approved_at) SELECT ?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN 'pending' ELSE 'approved' END,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN NULL ELSE ? END")
+        .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt).run();
+      if (inserted.meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
+      const created = await env.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?").bind(deviceId, claims.sub).first<{approval_status:"pending"|"approved"|"rejected"}>();
+      const approvalStatus = created?.approval_status || "pending";
       await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)")
-        .bind(id(), claims.sub, deviceId, "device.enrolled", now()).run();
-      if (x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
+        .bind(id(), claims.sub, deviceId, approvalStatus === "approved" ? "device.enrolled" : "device.enrollment.pending", createdAt).run();
+      if (approvalStatus === "approved" && x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
         const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
         return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 201, {
           "set-cookie": browserSessionCookieHeader(session.token, browserSessionAbsoluteSeconds),
         });
       }
-      return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled" }, 201);
+      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus }, 201);
     } catch (e) {
       if (e instanceof RateLimitExceeded) return fail(429, "rate_limited", "Account request rate limit exceeded; retry after the current minute");
       return fail(401, "enrolment_failed", e instanceof Error ? e.message : "Device enrolment failed");
@@ -548,7 +555,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (e instanceof RateLimitExceeded) return fail(429, "rate_limited", "Account request rate limit exceeded; retry after the current minute");
     const message = e instanceof Error ? e.message : "Authentication failed";
     const normalizedMessage = message.toLowerCase();
-    return fail(normalizedMessage.includes("revoked") || normalizedMessage.includes("not enrolled") || normalizedMessage.includes("cross-origin") || normalizedMessage.includes("device mismatch") || normalizedMessage.includes("key changed") ? 403 : 401, "unauthorized", message);
+    return fail(normalizedMessage.includes("revoked") || normalizedMessage.includes("not enrolled") || normalizedMessage.includes("approval") || normalizedMessage.includes("cross-origin") || normalizedMessage.includes("device mismatch") || normalizedMessage.includes("key changed") ? 403 : 401, "unauthorized", message);
   }
   const { account, device } = auth;
   try {
@@ -556,14 +563,14 @@ async function route(req: Request, env: Env): Promise<Response> {
       return json({ device_id: device.device_id, status: "active", last_seen_at: now(), server_time: now() });
     }
     if (path === "/devices" && req.method === "GET") {
-      const result = await env.DB.prepare("SELECT device_id, label, platform, capabilities_json, created_at, last_seen_at, revoked_at FROM devices WHERE account_id = ? ORDER BY created_at").bind(account).all();
+      const result = await env.DB.prepare("SELECT device_id, label, platform, capabilities_json, created_at, last_seen_at, revoked_at, approval_status FROM devices WHERE account_id = ? ORDER BY created_at").bind(account).all();
       const devices = result.results.map((row: any) => {
         let capabilities: string[] = [];
         try { const parsed = JSON.parse(row.capabilities_json || "[]"); if (isValidCapabilityList(parsed)) capabilities = parsed; } catch {}
         return {
           device_id: row.device_id, label: row.label, platform: row.platform, capabilities,
-          status: row.revoked_at === null ? "active" : "revoked",
-          presence: row.revoked_at !== null ? "revoked" : (row.last_seen_at !== null && Number(row.last_seen_at) >= now() - 90 ? "online" : "offline"),
+          status: row.revoked_at !== null ? "revoked" : row.approval_status,
+          presence: row.revoked_at !== null ? "revoked" : row.approval_status !== "approved" ? row.approval_status : (row.last_seen_at !== null && Number(row.last_seen_at) >= now() - 90 ? "online" : "offline"),
           created_at: row.created_at, last_seen_at: row.last_seen_at,
         };
       });
@@ -573,9 +580,24 @@ async function route(req: Request, env: Env): Promise<Response> {
       const x = await bodyJson<any>(req, env);
       if (typeof x.label !== "string" || x.label.length < 1 || x.label.length > 80 || !["android","ios","windows","macos","linux","browser","other"].includes(x.platform) || !x.public_key_jwk || x.public_key_jwk.kty !== "EC" || x.public_key_jwk.crv !== "P-256" || !isValidCapabilityList(x.capabilities)) return fail(400,"invalid_device","Invalid device registration");
       const deviceId = req.headers.get("x-neo-device-id") || id().replace(/-/g,"");
-      await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at) VALUES(?,?,?,?,?,?,?)").bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),now()).run();
-      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,deviceId,"device.enrolled",now()).run();
-      return json({ device_id: deviceId, account_id: account, status: "enrolled" },201);
+      if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) return fail(400,"invalid_device","Invalid device id");
+      const createdAt = now();
+      await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')").bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt).run();
+      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,deviceId,"device.enrollment.pending",createdAt).run();
+      return json({ device_id: deviceId, account_id: account, status: "pending" },201);
+    }
+    const approval = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})\/(approve|reject)$/);
+    if (approval && req.method === "POST") {
+      const targetId = approval[1];
+      if (targetId === device.device_id) return fail(409, "self_approval_forbidden", "A device cannot approve or reject itself");
+      const action = approval[2];
+      const timestamp = now();
+      const update = action === "approve"
+        ? await env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account).run()
+        : await env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account).run();
+      if (update.meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
+      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,targetId,action === "approve" ? "device.approved" : "device.rejected",timestamp).run();
+      return json({ device_id: targetId, status: action === "approve" ? "approved" : "rejected", reviewed_by_device_id: device.device_id });
     }
     const revoke = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})$/);
     if (revoke && req.method === "DELETE") {

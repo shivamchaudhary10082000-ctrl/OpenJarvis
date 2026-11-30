@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -96,6 +97,7 @@ class NeoTestActivity : Activity() {
                 val sessionController = NeoSessionController(NeoFreshIdentityTokenSource {
                     googleIdToken ?: throw IllegalStateException("Signed out; reauthenticate through Credential Manager")
                 })
+                sessionController.activate()
                 session = sessionController
                 val tokenProvider = sessionController.tokenProvider()
                 val account = NeoAndroidClient.resolveAccountScope(BuildConfig.NEO_API_BASE_URL, tokenProvider)

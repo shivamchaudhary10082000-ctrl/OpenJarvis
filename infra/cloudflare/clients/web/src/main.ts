@@ -32,6 +32,7 @@ const modelResponseStatusNode = $("model-response-status");
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
+let historyReady = false;
 let googleIdToken: string | null = null;
 type GoogleCredentialResponse = { credential?: string };
 type GoogleIdentityApi = { initialize(options: { client_id: string; nonce: string; callback(response: GoogleCredentialResponse): void }): void; renderButton(parent: HTMLElement, options: { theme: string; size: string; shape: string; text: string }): void };
@@ -51,6 +52,9 @@ function setConnected(label: string) {
   void refreshMemoryManagement();
   void refreshDeviceManagement();
   void refreshModelDiagnostics();
+  historyReady = false;
+  input.disabled = true;
+  sendButton.disabled = true;
   void restoreLocalChatHistory();
 }
 function addMessage(role: "user" | "assistant", content: string) {
@@ -72,12 +76,16 @@ async function restoreLocalChatHistory() {
   if (!client) return;
   try {
     const saved = await client.loadLocalChatHistory();
-    if (!saved.length) return;
     history = saved;
-    messagesNode.replaceChildren();
-    for (const message of saved) addMessage(message.role, message.content);
+    if (saved.length) {
+      messagesNode.replaceChildren();
+      for (const message of saved) addMessage(message.role, message.content);
+    }
+    historyReady = true;
+    input.disabled = false;
+    sendButton.disabled = false;
   } catch {
-    showError("This browser could not decrypt its saved conversation. The encrypted local copy was left untouched.");
+    showError("This browser could not decrypt its saved conversation. The encrypted local copy was left untouched; sending is paused to prevent overwriting it.");
   }
 }
 
@@ -332,7 +340,7 @@ async function initialiseGoogleSignIn() {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const text = input.value.trim();
-  if (!text || !client || busy) return;
+  if (!text || !client || busy || !historyReady) return;
   clearError();
   history.push({ role: "user", content: text });
   addMessage("user", text);

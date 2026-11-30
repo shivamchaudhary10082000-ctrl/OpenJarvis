@@ -593,7 +593,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (x?.protocol !== "neo-device-key-agreement/v1" || x?.algorithm !== "ECDH-P256/HKDF-SHA256/AES-256-GCM" ||
           !jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" ||
           typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
-          typeof jwk.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.y) || "d" in jwk) {
+          typeof jwk.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.y) || typeof jwk.d === "string") {
         return fail(400, "invalid_key_agreement", "A public P-256 ECDH key and supported protocol are required");
       }
       let imported: CryptoKey;

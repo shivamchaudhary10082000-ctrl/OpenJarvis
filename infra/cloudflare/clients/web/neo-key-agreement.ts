@@ -8,7 +8,7 @@ const toB64u = (bytes: Uint8Array) => { let binary = ""; for (const byte of byte
 const fromB64u = (value: string) => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
 const ownedBuffer = (bytes: Uint8Array): ArrayBuffer => { const copy = new Uint8Array(bytes.byteLength); copy.set(bytes); return copy.buffer; };
 export function canonicalEcdhPublicJwk(value: JsonWebKey): JsonWebKey {
-  if (!value || value.kty !== "EC" || value.crv !== "P-256" || typeof value.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.x) || typeof value.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.y) || "d" in value) throw new Error("Invalid P-256 ECDH public key");
+  if (!value || value.kty !== "EC" || value.crv !== "P-256" || typeof value.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.x) || typeof value.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.y) || typeof value.d === "string") throw new Error("Invalid P-256 ECDH public key");
   if (fromB64u(value.x).byteLength !== 32 || fromB64u(value.y).byteLength !== 32) throw new Error("Invalid P-256 ECDH coordinate length");
   return { kty: "EC", crv: "P-256", x: value.x, y: value.y };
 }

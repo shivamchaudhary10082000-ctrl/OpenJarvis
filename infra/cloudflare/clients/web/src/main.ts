@@ -170,7 +170,7 @@ async function refreshDeviceManagement() {
       deviceStatus.textContent = "No enrolled devices found.";
       return;
     }
-    deviceStatus.textContent = devices.length + " enrolled device(s). Revocation takes effect immediately.";
+    deviceStatus.textContent = devices.length + " device(s). New devices stay pending until an authorised device approves them; revocation takes effect immediately.";
     for (const device of devices) {
       const row = document.createElement("article");
       row.className = "memory-record";
@@ -183,7 +183,28 @@ async function refreshDeviceManagement() {
       details.append(title, meta);
       const actions = document.createElement("div");
       actions.className = "memory-actions";
-      if (device.status === "active") {
+      if (device.status === "pending") {
+        const approve = document.createElement("button");
+        approve.type = "button";
+        approve.className = "button button-outline";
+        approve.textContent = "Approve";
+        approve.addEventListener("click", async () => {
+          approve.disabled = true;
+          try { await client!.approveDevice(device.device_id); await refreshDeviceManagement(); }
+          catch (error) { deviceStatus.textContent = error instanceof Error ? error.message : "Device approval failed"; approve.disabled = false; }
+        });
+        const reject = document.createElement("button");
+        reject.type = "button";
+        reject.className = "button button-danger";
+        reject.textContent = "Reject";
+        reject.addEventListener("click", async () => {
+          if (!window.confirm("Reject this device enrollment? It will remain unable to access NEO.")) return;
+          reject.disabled = true;
+          try { await client!.rejectDevice(device.device_id); await refreshDeviceManagement(); }
+          catch (error) { deviceStatus.textContent = error instanceof Error ? error.message : "Device rejection failed"; reject.disabled = false; }
+        });
+        actions.append(approve, reject);
+      } else if (device.status === "active" || device.status === "approved") {
         const revoke = document.createElement("button");
         revoke.type = "button";
         revoke.className = "button button-danger";
@@ -264,7 +285,21 @@ async function connect() {
     };
     const account = await NeoDeviceClient.resolveAccountScope(baseUrl, identityToken);
     const device = await NeoDeviceClient.create(baseUrl, identityToken, account);
-    const enrollment = await device.enrol("NEO Browser", "browser", ["chat", "memory.sync"]) as {session_type?:unknown};
+    const enrollment = await device.enrol("NEO Browser", "browser", ["chat", "memory.sync"]) as {session_type?:unknown;status?:string};
+    if (enrollment.status === "pending") {
+      googleIdToken = null;
+      connectionState.textContent = "Approval pending";
+      connectionState.className = "state state-idle";
+      showError("This browser is enrolled but not trusted yet. Open NEO on an already-approved device and approve this request under Authorised devices. This browser cannot access NEO until approved.");
+      return;
+    }
+    if (enrollment.status === "rejected") {
+      googleIdToken = null;
+      connectionState.textContent = "Device rejected";
+      connectionState.className = "state state-error";
+      showError("This device enrollment was rejected by an authorised device. Create a new device identity before requesting access again.");
+      return;
+    }
     if (enrollment.session_type !== "browser") throw new Error("NEO did not establish a secure browser session. Please sign in again.");
     googleIdToken = null;
     await device.heartbeat();

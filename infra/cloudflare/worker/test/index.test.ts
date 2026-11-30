@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { modelStatus, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
+import worker, { modelStatus, providerReportedModel, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
 const env = {} as any;
 describe("NEO Worker unauthenticated surface", () => {
   it("exposes a minimal health response without authentication", async () => {
@@ -129,6 +129,19 @@ describe("encrypted memory wire encoding", () => {
   it("serializes D1 binary payloads as unpadded base64url", () => {
     expect(encodeBytesBase64Url(new Uint8Array([255, 254, 253]))).toBe("__79");
     expect(encodeBytesBase64Url(new Uint8Array([0, 1, 2]))).not.toMatch(/[+/=]/);
+  });
+});
+
+describe("provider-reported model identity", () => {
+  it("returns only the model identifier actually present in the upstream response", () => {
+    expect(providerReportedModel({ model: "gemini-3.1-flash-lite" })).toBe("gemini-3.1-flash-lite");
+    expect(providerReportedModel({ model: "provider/model-v2" })).toBe("provider/model-v2");
+  });
+
+  it("reports unavailable rather than guessing when provider metadata is absent or unsafe", () => {
+    for (const payload of [{}, { model: null }, { model: 42 }, { model: "Gemini Flash Lite" }, null, "not-json", []]) {
+      expect(providerReportedModel(payload)).toBeNull();
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
+import worker, { modelStatus, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
 const env = {} as any;
 describe("NEO Worker unauthenticated surface", () => {
   it("exposes a minimal health response without authentication", async () => {
@@ -128,4 +128,18 @@ describe("encrypted memory wire encoding", () => {
     expect(encodeBytesBase64Url(new Uint8Array([255, 254, 253]))).toBe("__79");
     expect(encodeBytesBase64Url(new Uint8Array([0, 1, 2]))).not.toMatch(/[+/=]/);
   });
+});
+
+describe("safe model status diagnostics", () => {
+ it("reports configuration readiness without exposing secrets or provider URLs", () => {
+  const status=modelStatus({MODEL_PRIMARY_URL:"https://provider.invalid",MODEL_PRIMARY_NAME:"gemini-3.1-flash-lite",MODEL_PRIMARY_API_KEY:"secret"} as any);
+  expect(status.primary.configured).toBe(true);
+  expect(status.primary.configured_model).toBe("gemini-3.1-flash-lite");
+  expect(status.backup.configured).toBe(false);
+  expect(JSON.stringify(status)).not.toContain("secret");
+  expect(JSON.stringify(status)).not.toContain("provider.invalid");
+ });
+ it("sanitizes configured identifiers", () => {
+  expect(modelStatus({MODEL_PRIMARY_URL:"x",MODEL_PRIMARY_API_KEY:"k",MODEL_PRIMARY_NAME:"unsafe name"} as any).primary.configured_model).toBeNull();
+ });
 });

@@ -765,6 +765,13 @@ export function modelStatus(env: Env) {
   };
 }
 
+
+export function providerReportedModel(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const model = (payload as { model?: unknown }).model;
+  return typeof model === "string" && /^[A-Za-z0-9._:/-]{1,120}$/.test(model) ? model : null;
+}
+
 type Provider = {
   url?: string;
   name: string;
@@ -842,7 +849,7 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
         ? costMicros(actualInputTokens,actualOutputTokens,p.inputRate!,p.outputRate!)
         : maximum;
       try{await settleProviderSpend(env,reservationId,attemptedSpend+actualSpend,attemptedInputTokens+actualInputTokens,attemptedOutputTokens+actualOutputTokens);}catch{return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked");}
-      const reportedModel=typeof payload.model==="string"&&/^[A-Za-z0-9._:/-]{1,120}$/.test(payload.model)?payload.model:null;
+      const reportedModel=providerReportedModel(payload);
        return json({ ...payload, neo:{provider:p.name,configured_model:p.name,provider_reported_model:reportedModel,...modelRouteMetadata(p.name,primary.name,routing.automaticFallback,Boolean(primary.url&&primary.key),lastError,Date.now()-started)}});
     }catch(e){
       attemptedSpend+=maximum;

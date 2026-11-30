@@ -29,6 +29,16 @@ type Claims = { sub: string; iss: string; aud: string | string[]; exp: number; n
 type Device = { device_id: string; account_id: string; public_key_jwk: string; revoked_at: number | null };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+const apiSecurityHeaders: Record<string, string> = {
+  "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  "strict-transport-security": "max-age=31536000",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "camera=(), geolocation=(), microphone=(self)",
+};
+const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { ...apiSecurityHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 const fail = (status: number, code: string, message: string, headers: HeadersInit = {}) => json({ error: { code, message } }, status, headers);
 const b64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
 export function encodeBytesBase64Url(bytes: Uint8Array): string {
@@ -463,7 +473,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       await env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE session_hash=? AND revoked_at IS NULL")
         .bind(now(), await sha256Hex(token)).run();
     }
-    return new Response(null, { status: 204, headers: { "set-cookie": clearBrowserSessionCookieHeader(), "cache-control": "no-store" } });
+    return new Response(null, { status: 204, headers: { ...apiSecurityHeaders, "set-cookie": clearBrowserSessionCookieHeader(), "cache-control": "no-store" } });
   }
   if (!path.startsWith("/")) return fail(404, "not_found", "Route not found");
   // First enrolment uses a verified identity token and binds a client-generated P-256 key.
@@ -577,7 +587,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       await env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
         .bind(revokedAt,revoke[1],account).run();
       await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,revoke[1],"device.revoked",revokedAt).run();
-      return new Response(null,{status:204});
+      return new Response(null,{status:204,headers:{...apiSecurityHeaders,"cache-control":"no-store"}});
     }
     if (path === "/memory" && req.method === "GET") {
       const token = url.searchParams.get("cursor");
@@ -899,7 +909,7 @@ async function voiceRoute(req:Request,env:Env,mode:"transcribe"|"synthesize",acc
     return fail(502,"voice_provider_error","Voice provider request failed");
   }
   try{await settleProviderSpend(env,reservationId,maxCost);}catch{return fail(503,"spend_settlement_failed","Voice spend could not be reconciled; further inference is blocked");}
-  return new Response(upstream.body,{status:upstream.status,headers:{"content-type":upstream.headers.get("content-type")||"application/octet-stream","cache-control":"no-store"}});
+  return new Response(upstream.body,{status:upstream.status,headers:{...apiSecurityHeaders,"content-type":upstream.headers.get("content-type")||"application/octet-stream","cache-control":"no-store"}});
 }
 export async function cleanupExpiredDeviceNonces(env: Env): Promise<number> {
   const result = await env.DB.prepare("DELETE FROM device_nonces WHERE expires_at < ?").bind(now()).run();

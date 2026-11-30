@@ -299,7 +299,7 @@ form.addEventListener("submit", async event => {
   busy = true;
   sendButton.disabled = true;
   try {
-    const result = await client.chatCompletion({ messages: history, model: "auto", max_tokens: 512 });
+    const result = await client.chatCompletion({ messages: history, model: "auto", max_tokens: 256 });
     const answer = result.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("NEO returned an empty response");
     history.push({ role: "assistant", content: answer });

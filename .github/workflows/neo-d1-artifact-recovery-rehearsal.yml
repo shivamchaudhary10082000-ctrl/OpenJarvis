@@ -104,8 +104,8 @@ jobs:
             echo "::error::Migration gate must not depend on an R2 bucket or credentials."
             exit 1
           fi
-          grep -Fq 'APPLY_0001_0012' "$migration"
-          grep -Fq '0012_immutable_terminal_provider_reservations.sql' "$migration"
+          grep -Fq 'APPLY_0001_0013' "$migration"
+          grep -Fq '0013_trusted_device_approval.sql' "$migration"
           if grep -Fq 'APPLY_0001_0011' "$migration"; then
             echo "::error::Migration gate still has a stale 0011-only approval label."
             exit 1
@@ -124,6 +124,7 @@ jobs:
           0010_oidc_login_challenges.sql
           0011_browser_sessions.sql
           0012_immutable_terminal_provider_reservations.sql
+          0013_trusted_device_approval.sql
           EOF
           )"
           test "$actual" = "$expected"

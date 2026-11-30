@@ -715,6 +715,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       const result=await env.DB.prepare("UPDATE task_leases SET state=?,updated_at=?,lease_expires_at=CASE WHEN ?='queued' THEN NULL ELSE lease_expires_at END WHERE task_id=? AND account_id=? AND assigned_device_id=? AND state IN ('leased','running')").bind(x.state,now(),x.state,taskPath[1],account,device.device_id).run();
       return result.meta.changes ? json({task_id:taskPath[1],state:x.state}) : fail(409,"lease_conflict","Task lease is not owned by this device");
     }
+    if (path === "/model/status" && req.method === "GET") return json(modelStatus(env));
     if (path === "/chat/completions" && req.method === "POST") return modelRoute(req,env,account);
     if (path === "/voice/transcribe" && req.method === "POST") return voiceRoute(req,env,"transcribe",account);
     if (path === "/voice/synthesize" && req.method === "POST") return voiceRoute(req,env,"synthesize",account);
@@ -750,6 +751,16 @@ export function modelRouteMetadata(
     fallback_reason: fallbackUsed ? fallbackReason : null,
     latency_ms: latencyMs,
     account_scope: "private",
+  };
+}
+
+export function modelStatus(env: Env) {
+  const safeModelName = (name?: string) => name && /^[A-Za-z0-9._:/-]{1,120}$/.test(name) ? name : null;
+  return {
+    primary: { configured: Boolean(env.MODEL_PRIMARY_URL && env.MODEL_PRIMARY_API_KEY), configured_model: safeModelName(env.MODEL_PRIMARY_NAME) },
+    backup: { configured: Boolean(env.MODEL_BACKUP_URL && env.MODEL_BACKUP_API_KEY), configured_model: safeModelName(env.MODEL_BACKUP_NAME) },
+    keys_exposed: false,
+    provider_urls_exposed: false,
   };
 }
 

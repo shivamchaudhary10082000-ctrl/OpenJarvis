@@ -6,33 +6,45 @@ enum class NeoDeviceLifecycleState {
     IDLE, ENROLLING, PENDING, APPROVED, REJECTED, REVOKED, UNKNOWN, REFRESHING, FAILED
 }
 
-/** Stable app-layer contract; UI is not coupled to HTTP or Android Activity details. */
+/** App-layer contract. Implementations invalidate authorization on failed state refresh. */
 interface NeoDeviceRepository {
     suspend fun enroll(label: String, capabilities: List<String> = emptyList()): NeoDeviceApprovalState
     suspend fun refresh(label: String, capabilities: List<String> = emptyList()): NeoDeviceApprovalState
     suspend fun heartbeat(): Boolean
     fun currentApprovalState(): NeoDeviceApprovalState
+    fun invalidateApproval()
 }
 
 /** Adapter around the existing secure transport/client. */
 class AndroidNeoDeviceRepository(private val client: NeoAndroidClient) : NeoDeviceRepository {
     override suspend fun enroll(label: String, capabilities: List<String>): NeoDeviceApprovalState {
         client.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
-        client.enrol(label, capabilities).use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("Enrollment failed: HTTP ${response.code}")
-            val payload = JSONObject(response.body?.string() ?: "{}")
-            val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
-            client.updateApprovalState(state)
-            return state
+        try {
+            client.enrol(label, capabilities).use { response ->
+                if (!response.isSuccessful) throw IllegalStateException("Enrollment failed: HTTP ${response.code}")
+                val payload = JSONObject(response.body?.string() ?: "{}")
+                val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
+                client.updateApprovalState(state)
+                return state
+            }
+        } catch (error: Exception) {
+            invalidateApproval()
+            throw error
         }
     }
 
-    override suspend fun refresh(label: String, capabilities: List<String>): NeoDeviceApprovalState =
-        client.refreshApprovalStatus(label, capabilities)
+    override suspend fun refresh(label: String, capabilities: List<String>): NeoDeviceApprovalState {
+        try {
+            return client.refreshApprovalStatus(label, capabilities)
+        } catch (error: Exception) {
+            invalidateApproval()
+            throw error
+        }
+    }
 
     override suspend fun heartbeat(): Boolean = client.heartbeat().use { it.isSuccessful }
-
     override fun currentApprovalState(): NeoDeviceApprovalState = client.currentApprovalState()
+    override fun invalidateApproval() { client.updateApprovalState(NeoDeviceApprovalState.UNKNOWN) }
 }
 
 class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) {
@@ -57,6 +69,7 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
         lastError = null
         try { publish(repository.enroll(label, capabilities)) }
         catch (error: Exception) {
+            repository.invalidateApproval()
             state = NeoDeviceLifecycleState.FAILED
             lastError = error.message ?: error.javaClass.simpleName
         }
@@ -68,6 +81,7 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
         lastError = null
         try { publish(repository.refresh(label, capabilities)) }
         catch (error: Exception) {
+            repository.invalidateApproval()
             state = NeoDeviceLifecycleState.FAILED
             lastError = error.message ?: error.javaClass.simpleName
         }
@@ -79,6 +93,8 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
         return try { repository.heartbeat() }
         catch (error: Exception) {
             lastError = error.message ?: error.javaClass.simpleName
+            repository.invalidateApproval()
+            state = NeoDeviceLifecycleState.FAILED
             false
         }
     }

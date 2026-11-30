@@ -337,6 +337,17 @@ export class NeoDeviceClient {
     const response=await this.request("/devices/"+encodeURIComponent(deviceId),{method:"DELETE"});
     if(!response.ok)throw new Error("Device revocation failed: "+response.status);
   }
+  async getModelStatus(){
+    const response=await this.request("/model/status",{method:"GET",cache:"no-store"});
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error("Authenticated model diagnostics failed: "+response.status);
+    return payload as {
+      primary:{configured:boolean;configured_model:string|null};
+      backup:{configured:boolean;configured_model:string|null};
+      keys_exposed:boolean;
+      provider_urls_exposed:boolean;
+    };
+  }
   async chatCompletion(input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;model?:string;max_tokens?:number}){
     if(!Array.isArray(input.messages)||input.messages.length<1||input.messages.length>100)
       throw new Error("A conversation must contain 1–100 messages");
@@ -351,6 +362,9 @@ export class NeoDeviceClient {
       const detail=(payload as {error?:{message?:string;code?:string}})?.error;
       throw new Error(detail?.message||detail?.code||("NEO chat request failed: "+response.status));
     }
-    return payload as {choices?:Array<{message?:{role?:string;content?:string}}>;neo?:{provider?:string;model?:string}};
+    return payload as {choices?:Array<{message?:{role?:string;content?:string}}>;neo?:{
+      provider?:string;model?:string;configured_model?:string;provider_reported_model?:string|null;
+      fallback_used?:boolean;fallback_reason?:string|null;tier?:string;
+    }};
   }
 }

@@ -7,7 +7,7 @@ enum class NeoDeviceLifecycleState {
     IDLE, ENROLLING, PENDING, APPROVED, REJECTED, REVOKED, UNKNOWN, REFRESHING, FAILED
 }
 
-class NeoDeviceLifecycleController(private val client: NeoAndroidClient) {
+class NeoDeviceLifecycleController(internal val client: NeoAndroidClient) {
     @Volatile var state: NeoDeviceLifecycleState = NeoDeviceLifecycleState.IDLE
         private set
     @Volatile var lastError: String? = null

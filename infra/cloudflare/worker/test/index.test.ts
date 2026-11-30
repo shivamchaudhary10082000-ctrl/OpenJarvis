@@ -7,6 +7,11 @@ describe("NEO Worker unauthenticated surface", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: "ok" });
     expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
   });
   it("rejects protected endpoints, including model diagnostics, without device authentication", async () => {
     for (const path of ["/v1/devices", "/v1/model/status"]) {

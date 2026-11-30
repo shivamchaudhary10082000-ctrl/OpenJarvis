@@ -67,6 +67,10 @@ internal fun buildNeoChatCompletionBody(
 
 enum class NeoDeviceApprovalState { PENDING, APPROVED, REJECTED, REVOKED, UNKNOWN }
 
+internal fun requireNeoDeviceApproved(state: NeoDeviceApprovalState, operation: String) {
+    check(state == NeoDeviceApprovalState.APPROVED) { "$operation blocked: device approval state is ${state.name}" }
+}
+
 internal fun parseNeoDeviceApprovalState(status: String?): NeoDeviceApprovalState = when (status?.lowercase()) {
     "pending" -> NeoDeviceApprovalState.PENDING
     "approved", "enrolled" -> NeoDeviceApprovalState.APPROVED

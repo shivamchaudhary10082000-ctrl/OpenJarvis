@@ -254,7 +254,10 @@ export class NeoDeviceClient {
       const detail=typeof failure.error?.message==="string"?failure.error.message:"The server rejected browser enrolment.";
       throw new Error("NEO device enrolment failed: "+response.status+" ("+code+") — "+detail);
     }
-    const result=await response.json() as {session_type?:unknown};
+    const result=await response.json() as {session_type?:unknown;status?:string};
+    // A pending device has no protected API access or browser session until a trusted
+    // device approves it. Do not attempt key agreement before that approval.
+    if(result.status==="pending"||result.status==="rejected")return result;
     // Switch off the transient ID token only after the Worker confirms a cookie session.
     if(platform==="browser"&&result.session_type==="browser")this.accessToken=undefined;
     await this.bindKeyAgreement();
@@ -433,7 +436,19 @@ export class NeoDeviceClient {
     const response=await this.request("/devices");
     const payload=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error("Device list failed: "+response.status);
-    return payload as {devices?:Array<{device_id:string;status:string;presence:string;label:string;platform:string}>};
+    return payload as {devices?:Array<{device_id:string;status:string;presence:string;label:string;platform:string;created_at:number;last_seen_at:number|null}>};
+  }
+  async approveDevice(deviceId:string){
+    if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
+    const response=await this.request("/devices/"+encodeURIComponent(deviceId)+"/approve",{method:"POST",body:"{}"});
+    const payload=await response.json().catch(()=>({})) as {error?:{message?:string}};
+    if(!response.ok)throw new Error(payload.error?.message||"Device approval failed: "+response.status);
+  }
+  async rejectDevice(deviceId:string){
+    if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
+    const response=await this.request("/devices/"+encodeURIComponent(deviceId)+"/reject",{method:"POST",body:"{}"});
+    const payload=await response.json().catch(()=>({})) as {error?:{message?:string}};
+    if(!response.ok)throw new Error(payload.error?.message||"Device rejection failed: "+response.status);
   }
   async revokeDevice(deviceId:string){
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");

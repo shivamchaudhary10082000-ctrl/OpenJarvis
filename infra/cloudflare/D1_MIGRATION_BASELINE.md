@@ -85,3 +85,14 @@ The disposable Worker and browser Alpha were subsequently redeployed successfull
 The one-time owner approval was used for workflow run `46281250413`. The workflow verified the exact staging database identity, exported a fresh pre-migration SQL backup to the ephemeral runner, verified the owner-local restore attestation and exact encrypted backup artifact SHA-256/source identity, applied the exact 12-file allow-list, and passed post-apply checks. The final remote migration listing showed all 12 entries applied and no migrations remaining.
 
 The migration gate has been reset to `PREFLIGHT_ONLY` to prevent accidental repeat application. The recovery-only database was not migrated. No merge to `main`, production deployment, or real AI provider activation was performed.
+
+
+## Updated deployment/authentication evidence (2026-11-30)
+
+The latest actual disposable staging deployment is [run 46305424246](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46305424246), commit `abb16925b89d07661fe4d4188bc680cfac061b19`, Worker version `2bb5c2e1-7e5a-49e3-8d96-61c706dd5034`. Its runner-side health probe returned `{"status":"ok","environment":"disposable-staging"}`. Browser assets, the configured Google Web client ID, D1-backed OIDC challenge issuance and HTTP 401 on unauthenticated device listing also passed; the migration job was skipped.
+
+PR #1 records owner-side real Google sign-in, browser session resolution and browser-device enrollment on 30 November. The deployment job does not independently replay that authenticated session or verify cross-device revocation propagation. These remain separate verification gates.
+
+Latest branch-head deployment trigger [46307335941](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307335941) was skipped because its commit lacked the explicit deployment marker. No deployment or migration failure is inferred from that skip.
+
+The current migration approval remains `PREFLIGHT_ONLY`; this review did not run any D1 migration.

@@ -70,7 +70,8 @@ class NeoTestActivity : Activity() {
         content.addView(actionButton("2. Queue synthetic encrypted test record") { queueTestRecord() })
         content.addView(actionButton("3. Recover pending records from SQLite") { recoverOutbox() })
         content.addView(actionButton("4. Clear test records") { clearOutbox() })
-        content.addView(actionButton("5. Sign in with Google and enrol this device") { signInAndConnect() })\n        content.addView(actionButton("6. Refresh approval status") { refreshApproval() })
+        content.addView(actionButton("5. Sign in with Google and enrol this device") { signInAndConnect() })
+        content.addView(actionButton("6. Refresh approval status") { refreshApproval() })
         content.addView(output)
         val scroll = ScrollView(this).apply { addView(content) }
         setContentView(scroll)
@@ -142,7 +143,8 @@ class NeoTestActivity : Activity() {
                     identityToken = tokenProvider,
                     accountScope = account
                 )
-                connectedClient = client\n                val enrollmentState = client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
+                connectedClient = client
+                val enrollmentState = client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
                     if (!enrolment.isSuccessful) {
                         throw IllegalStateException("Device enrolment failed: HTTP ${enrolment.code}")
                     }
@@ -177,9 +179,9 @@ class NeoTestActivity : Activity() {
                         if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
                     }
                 }
-                output.text = "Approval status refreshed.\\nState: ${state.name}\\n${approvalMessage(state)}\\nDevice ID: ${client.deviceId}\\nNo AI provider was called."
+                output.text = "Approval status refreshed.\nState: ${state.name}\\n${approvalMessage(state)}\\nDevice ID: ${client.deviceId}\\nNo AI provider was called."
             } catch (error: Exception) {
-                output.text = "Approval status refresh failed.\\n${error.javaClass.simpleName}: ${error.message}"
+                output.text = "Approval status refresh failed.\n${error.javaClass.simpleName}: ${error.message}"
             }
         }
     }

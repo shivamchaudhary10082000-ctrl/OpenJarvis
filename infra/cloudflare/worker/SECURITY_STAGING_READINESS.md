@@ -1,92 +1,68 @@
 # NEO Worker security review and disposable staging readiness
 
-**Status date:** 2026-11-30. This is an engineering readiness review, not a production approval.
+**Status date:** 30 November 2026  
+**Engineering branch:** `neo/foundation-architecture`  
+**PR #1:** Draft, open, unmerged.  
+**Scope:** disposable Cloudflare staging and browser Alpha only; not production approval.
 
-## Scope and boundary
+## Latest test evidence
 
-- Repository: `shivamchaudhary10082000-ctrl/OpenJarvis`.
-- Branch: `neo/foundation-architecture`; PR #1 remains Draft, open, and unmerged.
-- Reviewed branch head: `66bc239858c1956344627f082d9a4eeeb0c17b2f`.
-- `main`, production, billing, paid inference, and the separate Supabase project were not changed.
+- Worker CI [46370729840](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729840): passed OpenAPI lint, TypeScript, Wrangler dry-run, 83 Worker tests, 18 browser persistence tests across Chromium/Firefox/WebKit, and explicit `npm audit --audit-level=moderate`; audit reported 0 vulnerabilities.
+- Web Alpha [46370729906](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729906): passed browser build and verified the Cloudflare `_headers` file is present in `dist`.
+- Memory safety [46370729825](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729825): passed.
+- Exact 12-file migration chain [46370729758](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729758): passed isolated SQLite rehearsal; no remote D1 write.
+- Encrypted backup artifact rehearsal [46370729912](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729912): passed with a synthetic database fixture and ephemeral key. This does not prove populated live application-data recovery.
+- Other broad CI, Android, Installer, Desktop and Docker workflows were still running at the time of this review.
 
-## Latest CI evidence
+## Staging deployment
 
-All listed workflows on the reviewed branch head completed successfully:
+The last completed staging deployment is [46368559147](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46368559147), Worker version `8373446f-5dea-431b-985f-b5ec6c4a49b3`. It verified liveness, browser assets, OAuth configuration, OIDC challenge issuance and unauthenticated rejection (HTTP 401). It predates the new CSP/security headers.
 
-- [CI run 46307338794](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338794): Python/Linux/Windows, Rust, lint, Bandit, Semgrep and dependency/advisory jobs passed.
-- [NEO Worker run 46307338673](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338673): OpenAPI lint, TypeScript checks, Wrangler dry-run, npm audit at moderate level and Vitest passed; browser persistence was **15/15** across Chromium, Firefox and WebKit.
-- [Exact migration-chain rehearsal 46307338788](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338788): all 12 SQL migrations ran against isolated SQLite; integrity and foreign-key checks passed; 34 schema objects and provider-budget, OIDC challenge-rate-limit, browser-session and memory-idempotency assertions passed. This was not a remote D1 write.
-- [Android harness 46307338706](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338706): unit and emulator-instrumentation jobs passed. This is emulator evidence, not a physical-phone sync or revocation test.
-- [Memory safety 46307338686](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338686), [Web Alpha 46307338866](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338866), [Frontend CI 46307338775](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338775), [Installer integration 46307338708](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338708), and [Docker validation 46307338825](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338825) also completed successfully.
+The current branch adds live smoke checks for:
+- static asset Content-Security-Policy allowing only the app and required Google Identity Services endpoints;
+- HSTS, nosniff, X-Frame-Options, Referrer-Policy and COOP on browser assets;
+- restrictive CSP and nosniff on Worker API responses.
 
-## Disposable Worker deployment and health
+The deployment trigger is explicitly gated by `[neo-staging-deploy]`. The D1 migration job requires separate `[neo-d1-preflight]` or `[neo-d1-apply]` markers and a separate approval file. A staging-only marker does not authorize or trigger a D1 migration.
 
-The latest deployment trigger at branch head, [run 46307335941](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307335941), was skipped. Its commit did not carry the explicit `[neo-staging-deploy]` marker; this is an intentional gate, not a failed deployment.
+## Browser and API response headers
 
-The latest actual deployment is [run 46305424246](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46305424246), deployed commit `abb16925b89d07661fe4d4188bc680cfac061b19`, Worker version `2bb5c2e1-7e5a-49e3-8d96-61c706dd5034`:
+- Cloudflare Workers static assets support a `_headers` file in the configured assets directory; those rules apply to static asset responses, not responses generated by Worker code. The project therefore sets static headers in `clients/web/public/_headers` and API headers in the Worker response helpers.
+- Static policy includes `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, same-origin form actions, Google Identity Services script/style/frame/connect endpoints, HSTS, nosniff, frame denial, referrer policy, COOP and a limited Permissions-Policy.
+- `script-src` does not allow inline scripts. `style-src` allows inline styles for Google button compatibility; remove this allowance only after a tested nonce/hash strategy is in place.
+- Worker-generated JSON, 204 and audio responses receive security headers directly. API CSP is restrictive (`default-src 'none'`, no framing, no base URI).
+- Build and unit tests passed. Live response-header verification and real Google sign-in compatibility under the policy remain pending the next disposable staging deployment and owner-side browser check.
 
-- Runner-side live `GET /v1/health` returned `{"status":"ok","environment":"disposable-staging"}`.
-- Browser index/assets were served and the live Google Web client ID matched the configured repository variable.
-- D1-backed OIDC challenge issuance returned a nonce of the expected format and expiry.
-- An unauthenticated device-list request returned HTTP 401.
-- The D1 migration job was skipped.
+## Authentication and device revocation
 
-The health endpoint is a liveness check, not proof of authenticated database operations or memory/chat readiness. A separate probe from this execution's web-fetch environment could not access the workers.dev URL; the GitHub-runner checks above are the live evidence for this audit.
+- Google OIDC signature/issuer/audience/time/nonce validation, one-use login challenge, P-256 device proof, timestamp window, nonce replay protection and account rate limits are implemented.
+- Browser sessions use a hashed opaque token in D1 and a Secure, HttpOnly, SameSite=Strict `__Host-` cookie, bound to account, device and signing-key fingerprint.
+- Logout and device revocation invalidate browser sessions. The Worker integration suite now tests a second enrolled device revoking a target device and verifies the target's bearer request and browser session are denied.
+- This is test-binding evidence, not a live cross-device owner test. Physical Android enrollment, sync, revocation and offline/replay remain unverified.
 
-## D1 state and migration safety
+## Memory and data confidentiality
 
-- Application staging D1: `neo-staging-db`, UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
-- [Remote migration run 46281250413](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46281250413) successfully applied the exact 12-file chain to that disposable D1 and verified the migration listing, critical tables, triggers and session indexes.
-- The current approval file is `PREFLIGHT_ONLY`. No migration was run during this audit.
-- [Source/recovery comparison run 46269676468](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46269676468) recorded matching schema and rows and a remote recovery foreign-key check with no violations. The compared source contained only `d1_migrations`; it was an uninitialized-source recovery exercise, not a populated application-data backup.
-- Local source-export SQLite integrity and foreign-key checks passed. Cloudflare denied remote `PRAGMA integrity_check` with `SQLITE_AUTH`; this remains a platform limitation, not a claim of remote integrity verification.
-- Recovery D1 remains separate and has not been migrated.
+- D1 stores encrypted memory payloads and server-visible lifecycle metadata. Pending writes, revisioned approval/rejection and tombstones are implemented.
+- Browser can review/manage encrypted records; the chat path does not yet decrypt or recall approved memories.
+- Browser conversation history uses a separate local-only AES-256-GCM key in IndexedDB. It is not a cloud memory key and is not cross-device.
+- Account-level memory encryption/key distribution is design-only in [MEMORY_KEY_LIFECYCLE_DESIGN.md](MEMORY_KEY_LIFECYCLE_DESIGN.md). It requires separate P-256 ECDH keys, explicit trusted-device approval, authenticated envelopes, recovery, rotation and cross-platform test vectors. No migration or key material was created.
+- Do not forward private memory to a provider until its data use, retention, training/review and spending controls are reviewed and the owner explicitly opts in. Free-tier tests must use non-sensitive prompts only.
 
-The current 12-file chain is also covered by the isolated SQLite rehearsal above. Never infer that local SQLite tests modify or prove the live D1.
+## D1 and backup/recovery
 
-## Authentication and device security
+- Disposable application D1: `neo-staging-db`, UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
+- The existing 12 migrations were previously applied in run 46281250413. No new migration was run during this review; approval remains `PREFLIGHT_ONLY`.
+- Exact migration tests are isolated SQLite rehearsals, not remote D1 writes.
+- Latest encrypted backup/recovery rehearsal passed on a synthetic database fixture. Earlier source/recovery comparison used a source containing only `d1_migrations`, not populated application data.
+- Remote Cloudflare `PRAGMA integrity_check` was denied with `SQLITE_AUTH`; local exported-source integrity and foreign-key checks passed. Do not claim remote integrity verification.
 
-- The primary browser identity path is Google OIDC. The Worker validates RS256 signatures against Google JWKS, issuer, audience, time claims and the one-use challenge/nonce.
-- Browser sessions use the `__Host-neo_session` cookie with Secure, HttpOnly and SameSite=Strict attributes, idle and absolute expiry, hashed server-side token persistence, device/key binding and revocation checks.
-- Protected device requests require P-256 proof, a timestamp window and one-use nonce; account-level rate limits are enforced.
-- Code-level OIDC/session/security tests use mocked provider tokens and local SQLite-backed D1. The staging smoke test above verifies challenge issuance and unauthenticated rejection, but does not verify all authenticated operations.
-- PR #1 records owner-side Google sign-in, browser-session resolution and first-browser enrolment on 30 November. That owner test is not independently replayed by the deployment job. Cross-device revocation propagation, live session resume/logout and authenticated memory/chat operations remain unverified.
+## Dependency posture and remaining risks
 
-## AI-provider isolation and privacy
+- Worker cryptography uses platform WebCrypto; no external runtime crypto package is present in the Worker package.
+- The explicit npm audit gate passes with 0 reported vulnerabilities. No Worker package lockfile is committed, so resolved versions can drift; commit a reviewed lockfile before treating dependency resolution as reproducible.
+- CSP includes inline styles for Google button compatibility; browser compatibility must be checked after staging deploy.
+- Live cross-device revocation, authenticated staging operations, populated-data restore, physical Android enrollment/sync, CSP browser behavior, independent penetration review and account memory key lifecycle remain release blockers.
 
-- The deployed Worker configuration is still fail-closed: provider model/URL are unset, monthly spend and token limits are zero, voice budgets are zero, and the chat path returns `model_unconfigured`. No API key was supplied or configured.
-- The branch's newer disposable template is prepared for a **Gemini Free Tier test only**, with an internal paid-tier-equivalent shadow ceiling of $0.10/month, 50,000 input tokens, 10,000 output tokens, 8,000 prompt bytes and 256 output tokens per request. Voice and backup providers remain disabled. That template has not been deployed.
-- Before any test-provider activation, the owner must verify in AI Studio that the key/project is Free Tier and Google Cloud Billing is not linked. Google's Free Tier may use prompts/responses for product improvement and human review; do not submit patient/health, confidential, credential or private-memory data.
-- No billing change, paid provider, or inference activation occurred.
+## Release boundary
 
-## Remaining work / blockers
-
-1. Owner-side verification of the AI Studio Free Tier and unlinked-billing state before any provider key is configured.
-2. Live authenticated session resume/logout and server-side revocation, including propagation to a second device.
-3. Complete encrypted-memory approve/reject/delete lifecycle, chat retrieval and persistent conversation history.
-4. Physical Android enrollment/sync/reboot/offline/replay and revocation checks.
-5. Voice, offline model fallback, delegation and cross-device continuity.
-6. Review CSP/security headers and perform an independent security assessment before wider use.
-
-## Explicit non-claims
-
-- No production-ready or independent penetration-test approval.
-- No populated user-data backup/recovery rehearsal.
-- No independently replayed authenticated cross-device revocation test.
-- No live provider response, persistent chat, memory retrieval in AI, voice, offline or delegation completion.
-- No main merge, production deployment, billing change or paid inference.
-
-
-## Latest branch-head verification addendum (2026-11-30)
-
-Reviewed branch head: `66bc239858c1956344627f082d9a4eeeb0c17b2f` (commit message: `NEO: fix model status diagnostic syntax`).
-
-Fresh workflow evidence for this exact PR head:
-- [NEO Worker CI 46362030380](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030380): completed successfully. OpenAPI lint, TypeScript check, Wrangler dry-run, Worker tests and browser tests all passed.
-- [Exact D1 migration SQLite rehearsal 46362030403](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030403): completed successfully. This is isolated SQLite validation only; no remote D1 migration was run.
-- [Memory safety 46362030369](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030369), [Web Alpha 46362030460](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030460), [Frontend CI 46362030477](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030477), [backup rehearsal 46362030423](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030423), [Installer integration 46362030343](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030343), [Deploy Documentation 46362030379](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030379), and [Docker validation 46362030394](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030394) completed successfully.
-- The aggregate CI [46362030550](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030550), Android instrumentation [46362030456](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030456), and Desktop Build [46362030392](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030392) were still in progress at the time of this addendum. No final result is claimed for those workflows.
-- Latest actual Worker deployment remains [46305424246](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46305424246), deployed from `abb16925b89d07661fe4d4188bc680cfac061b19`. Its runner logs were freshly inspected: Worker deployment and `/v1/health` passed; browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance and unauthenticated device-list HTTP 401 passed. The migration job was skipped.
-- Latest deployment workflow trigger [46353771893](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46353771893) was skipped for commit `f307b7b9c0b96b2099ffc7032d4b4b8842bed653`, because its commit did not carry the explicit deployment marker. This was an intentional gate, not a deployment failure. The current head `66bc239858c1956344627f082d9a4eeeb0c17b2f` has no deployment marker in its commit message; no staging deployment was forced.
-
-No D1 migration, production action, billing change or paid-provider activation occurred in this review.
+No merge to `main`, production deployment, billing activation, paid inference, new remote D1 migration or R2 dependency.

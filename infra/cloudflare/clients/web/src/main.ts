@@ -79,7 +79,7 @@ async function restoreLocalChatHistory() {
     history = saved;
     if (saved.length) {
       messagesNode.replaceChildren();
-      for (const message of saved) addMessage(message.role, message.content);
+      for (const message of saved) if (message.role !== "system") addMessage(message.role, message.content);
     }
     historyReady = true;
     input.disabled = false;

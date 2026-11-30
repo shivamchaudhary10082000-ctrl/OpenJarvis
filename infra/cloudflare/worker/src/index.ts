@@ -351,7 +351,7 @@ async function resolveBrowserSession(req: Request, env: Env): Promise<BrowserSes
   if (!account || account.status !== "active") throw new Error("Browser session account is inactive");
   const device = await env.DB.prepare(
     "SELECT public_key_jwk,revoked_at,approval_status FROM devices WHERE device_id=? AND account_id=?",
-  ).bind(session.device_id, session.account_id).first<{public_key_jwk:string;revoked_at:number|null}>();
+  ).bind(session.device_id, session.account_id).first<{public_key_jwk:string;revoked_at:number|null;approval_status:string}>();
   if (!device || device.revoked_at !== null) throw new Error("Browser session device is revoked");
   if (device.approval_status !== "approved") throw new Error("Device approval is pending or has been rejected");
   const currentKeyHash = await browserPublicKeyHash(JSON.parse(device.public_key_jwk) as JsonWebKey);

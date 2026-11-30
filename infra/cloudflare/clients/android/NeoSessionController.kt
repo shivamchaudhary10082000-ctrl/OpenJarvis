@@ -16,6 +16,7 @@ class NeoSessionController(private val source: NeoFreshIdentityTokenSource) {
     @Volatile var state: NeoSessionState = NeoSessionState.SIGNED_OUT
         private set
     @Volatile private var active = false
+    @Volatile private var signedOutPermanently = false
 
     /**
      * Obtain a fresh credential for each authenticated transport request.
@@ -25,6 +26,7 @@ class NeoSessionController(private val source: NeoFreshIdentityTokenSource) {
      */
     suspend fun freshToken(): String {
         check(active) { "Session is signed out; reauthenticate" }
+        val stateBeforeRefresh = state
         state = NeoSessionState.TOKEN_REFRESHING
         try {
             val token = source.acquireFreshToken()
@@ -35,7 +37,7 @@ class NeoSessionController(private val source: NeoFreshIdentityTokenSource) {
         } catch (cancelled: CancellationException) {
             // Coroutine cancellation is not an authentication failure. Preserve
             // the active session state while still propagating structured cancellation.
-            state = if (active) NeoSessionState.READY else NeoSessionState.SIGNED_OUT
+            state = if (active) stateBeforeRefresh else NeoSessionState.SIGNED_OUT
             throw cancelled
         } catch (error: Exception) {
             state = if (active) NeoSessionState.TOKEN_UNAVAILABLE else NeoSessionState.SIGNED_OUT
@@ -45,13 +47,14 @@ class NeoSessionController(private val source: NeoFreshIdentityTokenSource) {
 
     /** Enable after the host completes credential acquisition; freshToken still re-acquires. */
     fun activate() {
-        check(!active) { "Session controller already active" }
+        check(!active && !signedOutPermanently) { "Session controller cannot be reactivated after sign-out; create a new controller after reauthentication" }
         active = true
         state = NeoSessionState.READY
     }
 
     fun signOut() {
         active = false
+        signedOutPermanently = true
         state = NeoSessionState.SIGNED_OUT
     }
 

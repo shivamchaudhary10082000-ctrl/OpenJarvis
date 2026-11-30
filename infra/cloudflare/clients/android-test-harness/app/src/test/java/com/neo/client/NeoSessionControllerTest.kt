@@ -58,7 +58,30 @@ class NeoSessionControllerTest {
         }
     }
 
-    @Test fun coroutineCancellationDoesNotMarkAnActiveSessionUnavailable() = runBlocking {
+    @Test fun coroutineCancellationRestoresPriorUnavailableState() = runBlocking {
+        var fail = true
+        var cancel = false
+        val controller = NeoSessionController(NeoFreshIdentityTokenSource {
+            if (cancel) throw CancellationException("caller cancelled")
+            if (fail) throw IllegalStateException("credential unavailable")
+            "fresh-token"
+        })
+        controller.activate()
+        try { controller.freshToken(); throw AssertionError("credential failure must propagate") }
+        catch (_: IllegalStateException) { }
+        assertEquals(NeoSessionState.TOKEN_UNAVAILABLE, controller.state)
+        fail = false
+        cancel = true
+        try {
+            controller.freshToken()
+            throw AssertionError("cancellation must propagate")
+        } catch (expected: CancellationException) {
+            assertTrue(expected.message!!.contains("cancelled"))
+        }
+        assertEquals(NeoSessionState.TOKEN_UNAVAILABLE, controller.state)
+    }
+
+    @Test fun coroutineCancellationDoesNotMarkAReadySessionUnavailable() = runBlocking {
         val controller = NeoSessionController(NeoFreshIdentityTokenSource {
             throw CancellationException("caller cancelled")
         })
@@ -70,6 +93,19 @@ class NeoSessionControllerTest {
             assertTrue(expected.message!!.contains("cancelled"))
         }
         assertEquals(NeoSessionState.READY, controller.state)
+    }
+
+    @Test fun signedOutControllerCannotBeReactivated() {
+        val controller = NeoSessionController(NeoFreshIdentityTokenSource { "fresh-token" })
+        controller.activate()
+        controller.signOut()
+        try {
+            controller.activate()
+            throw AssertionError("signed-out controller must not be reactivated")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message!!.contains("new controller"))
+        }
+        assertEquals(NeoSessionState.SIGNED_OUT, controller.state)
     }
 
     @Test fun signOutDuringCredentialAcquisitionRejectsReturnedToken() = runBlocking {

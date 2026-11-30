@@ -13,26 +13,38 @@ enum class NeoSessionState { SIGNED_OUT, READY, TOKEN_REFRESHING, TOKEN_UNAVAILA
 class NeoSessionController(private val source: NeoFreshIdentityTokenSource) {
     @Volatile var state: NeoSessionState = NeoSessionState.SIGNED_OUT
         private set
+    @Volatile private var active = false
 
     /**
      * Obtain a fresh credential for each authenticated transport request.
      * Failed acquisition marks the session unavailable; callers must not reuse
-     * an earlier cached token as a fallback.
+     * an earlier cached token as a fallback. Sign-out permanently gates this
+     * controller instance until a new controller is created after reauthentication.
      */
     suspend fun freshToken(): String {
+        check(active) { "Session is signed out; reauthenticate" }
         state = NeoSessionState.TOKEN_REFRESHING
         try {
             val token = source.acquireFreshToken()
+            check(active) { "Session ended during credential acquisition" }
             require(token.isNotBlank()) { "Identity token source returned an empty token" }
             state = NeoSessionState.READY
             return token
         } catch (error: Exception) {
-            state = NeoSessionState.TOKEN_UNAVAILABLE
+            state = if (active) NeoSessionState.TOKEN_UNAVAILABLE else NeoSessionState.SIGNED_OUT
             throw error
         }
     }
 
+    /** Enable after the host completes credential acquisition; freshToken still re-acquires. */
+    fun activate() {
+        check(!active) { "Session controller already active" }
+        active = true
+        state = NeoSessionState.READY
+    }
+
     fun signOut() {
+        active = false
         state = NeoSessionState.SIGNED_OUT
     }
 

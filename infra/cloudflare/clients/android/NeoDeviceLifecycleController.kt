@@ -90,8 +90,16 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
 
     suspend fun heartbeatIfApproved(): Boolean {
         if (!isApproved()) return false
-        return try { repository.heartbeat() }
-        catch (error: Exception) {
+        return try {
+            if (repository.heartbeat()) {
+                true
+            } else {
+                lastError = "Heartbeat rejected by server; authorization invalidated."
+                repository.invalidateApproval()
+                state = NeoDeviceLifecycleState.FAILED
+                false
+            }
+        } catch (error: Exception) {
             lastError = error.message ?: error.javaClass.simpleName
             repository.invalidateApproval()
             state = NeoDeviceLifecycleState.FAILED

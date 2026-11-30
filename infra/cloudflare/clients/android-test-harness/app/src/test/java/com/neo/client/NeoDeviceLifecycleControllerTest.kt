@@ -37,6 +37,11 @@ class NeoDeviceLifecycleControllerTest {
         fake.state = NeoDeviceApprovalState.APPROVED
         assertEquals(NeoDeviceLifecycleState.APPROVED, controller.refresh("test"))
         assertEquals(true, controller.heartbeatIfApproved())
+        fake.heartbeatResult = false
+        assertEquals(false, controller.heartbeatIfApproved())
+        assertEquals(NeoDeviceLifecycleState.FAILED, controller.state)
+        assertEquals(NeoDeviceApprovalState.UNKNOWN, fake.state)
+        assertTrue(controller.lastError!!.contains("rejected"))
         fake.state = NeoDeviceApprovalState.REJECTED
         assertEquals(NeoDeviceLifecycleState.REJECTED, controller.refresh("test"))
         assertEquals(false, controller.heartbeatIfApproved())
@@ -63,6 +68,7 @@ class NeoDeviceLifecycleControllerTest {
     private class FakeRepository : NeoDeviceRepository {
         var state = NeoDeviceApprovalState.PENDING
         var failNext = false
+        var heartbeatResult: Boolean? = null
         override suspend fun enroll(label: String, capabilities: List<String>): NeoDeviceApprovalState {
             if (failNext) { failNext = false; throw IllegalStateException("simulated enrollment failure") }
             return state
@@ -71,7 +77,7 @@ class NeoDeviceLifecycleControllerTest {
             if (failNext) { failNext = false; throw IllegalStateException("simulated refresh failure") }
             return state
         }
-        override suspend fun heartbeat(): Boolean = state == NeoDeviceApprovalState.APPROVED
+        override suspend fun heartbeat(): Boolean = heartbeatResult ?: (state == NeoDeviceApprovalState.APPROVED)
         override fun currentApprovalState(): NeoDeviceApprovalState = state
         override fun invalidateApproval() { state = NeoDeviceApprovalState.UNKNOWN }
     }

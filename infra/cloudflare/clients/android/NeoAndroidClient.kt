@@ -321,6 +321,16 @@ class NeoAndroidClient(
             .put("blocked_on", blockedOn)
     }
 
+    /** Re-query enrollment using the same account token, device ID and public key. Safe for pending devices. */
+    suspend fun refreshApprovalStatus(label: String, capabilities: List<String> = emptyList()): NeoDeviceApprovalState {
+        val response = enrol(label, capabilities)
+        response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Approval status refresh failed: HTTP ${it.code}")
+            val payload = JSONObject(it.body?.string() ?: "{}")
+            return parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
+        }
+    }
+
     suspend fun heartbeat(): okhttp3.Response =
         signedRequest("POST", "/devices/heartbeat", "{}".toByteArray(), "application/json")
 

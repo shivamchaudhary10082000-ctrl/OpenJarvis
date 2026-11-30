@@ -39,7 +39,9 @@ The current UI can list encrypted memory revisions, show trust state, approve pe
 - Real Google login and live session/device lifecycle still need owner-side browser verification.
 - No dedicated device-management screen yet; device list/revocation APIs exist but are not surfaced in this UI.
 - No UI workflow for composing/encrypting a new memory record yet; the API and client write path exist.
-- Chat history is page-memory only and clears on reload. Persistent encrypted conversation memory is not yet wired into chat history.
+- Browser chat history is now persisted locally in IndexedDB as AES-256-GCM ciphertext. The AES key is non-exportable and stored as a CryptoKey in the same browser profile; authenticated data binds ciphertext to the account scope. History is restored after browser reload and can be cleared with **New chat**.
+- This is browser-local persistence only: it is not uploaded to D1 and is not synchronized to Android or another browser/device. Same-origin script compromise (for example, XSS) could still use the browser-held CryptoKey; this is at-rest protection, not a defense against a compromised origin.
+- The memory manager currently lists and reviews encrypted records but does not decrypt them or inject approved memory into chat. End-to-end memory encryption/key management and cross-device key distribution must be designed and tested before approved-memory recall is enabled.
 - No streaming responses, voice UI, task runner or cross-device conversation display.
 - AI provider credentials are unset and all staging spend/token budgets and provider prices are zero. Chat is intentionally blocked with `model_unconfigured` until a provider, reviewed pricing, strict caps and explicit activation are configured.
 - Offline encrypted cache/outbox primitives exist, but local model inference fallback is not implemented.

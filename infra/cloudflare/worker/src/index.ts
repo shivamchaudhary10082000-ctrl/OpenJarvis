@@ -544,7 +544,7 @@ async function route(req: Request, env: Env): Promise<Response> {
           "set-cookie": browserSessionCookieHeader(session.token, browserSessionAbsoluteSeconds),
         });
       }
-      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus }, 201);
+      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus === "approved" ? "enrolled" : approvalStatus, approval_status: approvalStatus }, 201);
     } catch (e) {
       if (e instanceof RateLimitExceeded) return fail(429, "rate_limited", "Account request rate limit exceeded; retry after the current minute");
       return fail(401, "enrolment_failed", e instanceof Error ? e.message : "Device enrolment failed");

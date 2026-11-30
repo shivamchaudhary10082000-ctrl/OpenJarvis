@@ -127,6 +127,18 @@ class NeoAndroidClient(
         validateNeoApiBaseUrl(baseUrl)
     }
 
+    @Volatile private var approvalState: NeoDeviceApprovalState = NeoDeviceApprovalState.UNKNOWN
+
+    internal fun updateApprovalState(state: NeoDeviceApprovalState) { approvalState = state }
+
+    internal fun currentApprovalState(): NeoDeviceApprovalState = approvalState
+
+    internal fun requireApproved(operation: String) {
+        check(approvalState == NeoDeviceApprovalState.APPROVED) {
+            "$operation blocked: device approval state is ${approvalState.name}"
+        }
+    }
+
     private val prefs = context.getSharedPreferences("neo_device_${neoAccountScopeHash(accountScope)}", Context.MODE_PRIVATE)
     val deviceId: String = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().replace("-", "").also {
         prefs.edit().putString("device_id", it).apply()
@@ -180,6 +192,7 @@ class NeoAndroidClient(
         extraHeaders: Map<String, String> = emptyMap()
     ): okhttp3.Response {
         require(pathAndQuery.startsWith("/")) { "Path must be absolute" }
+        requireApproved("Protected request $pathAndQuery")
         val url = baseUrl.trimEnd('/') + "/v1" + pathAndQuery
         val parsed = java.net.URL(url)
         // URL.host excludes a non-default port; the Worker signs URL.host,
@@ -327,7 +340,9 @@ class NeoAndroidClient(
         response.use {
             if (!it.isSuccessful) throw IllegalStateException("Approval status refresh failed: HTTP ${it.code}")
             val payload = JSONObject(it.body?.string() ?: "{}")
-            return parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
+            val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
+            updateApprovalState(state)
+            return state
         }
     }
 

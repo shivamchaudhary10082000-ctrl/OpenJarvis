@@ -841,7 +841,8 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
         ? costMicros(actualInputTokens,actualOutputTokens,p.inputRate!,p.outputRate!)
         : maximum;
       try{await settleProviderSpend(env,reservationId,attemptedSpend+actualSpend,attemptedInputTokens+actualInputTokens,attemptedOutputTokens+actualOutputTokens);}catch{return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked");}
-      return json({ ...payload, neo:{provider:p.name,model:p.name,...modelRouteMetadata(p.name,primary.name,routing.automaticFallback,Boolean(primary.url&&primary.key),lastError,Date.now()-started)}});
+      const reportedModel=typeof payload.model==="string"&&/^[A-Za-z0-9._:/-]{1,120}$/.test(payload.model)?payload.model:null;
+       return json({ ...payload, neo:{provider:p.name,configured_model:p.name,provider_reported_model:reportedModel,...modelRouteMetadata(p.name,primary.name,routing.automaticFallback,Boolean(primary.url&&primary.key),lastError,Date.now()-started)}});
     }catch(e){
       attemptedSpend+=maximum;
       attemptedInputTokens+=promptBytes;

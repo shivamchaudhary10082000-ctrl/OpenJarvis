@@ -145,7 +145,7 @@ class NeoTestActivity : Activity() {
                     accountScope = account
                 )
                 connectedClient = client
-                val controller = NeoDeviceLifecycleController(client)
+                val controller = NeoDeviceLifecycleController(AndroidNeoDeviceRepository(client))
                 lifecycleController = controller
                 val lifecycleState = controller.enroll("NEO Android Alpha", listOf("chat", "memory.sync"))
                 if (controller.isApproved()) {

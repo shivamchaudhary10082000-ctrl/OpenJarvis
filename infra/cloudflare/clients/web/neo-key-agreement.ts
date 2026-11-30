@@ -54,7 +54,7 @@ export async function wrapAccountMemoryKey(accountMemoryKey: Uint8Array, recipie
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const saltText = toB64u(salt);
   const wrappingKey = await deriveWrappingKey(ephemeralPrivate, recipient, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: envelopeAad(accountId, recipientDeviceId, keyVersion, ephemeralPublic, saltText), tagLength: 128 }, wrappingKey, ownedBuffer(accountMemoryKey));
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(envelopeAad(accountId, recipientDeviceId, keyVersion, ephemeralPublic, saltText)), tagLength: 128 }, wrappingKey, ownedBuffer(accountMemoryKey));
   return { protocol: "neo-memory-envelope/v1", algorithm: KEY_AGREEMENT_ALGORITHM, account_id: accountId, recipient_device_id: recipientDeviceId, key_version: keyVersion, ephemeral_public_key_jwk: ephemeralPublic, hkdf_salt: saltText, nonce: toB64u(nonce), ciphertext: toB64u(new Uint8Array(ciphertext)) };
 }
 export async function unwrapAccountMemoryKey(envelope: AccountKeyEnvelope, recipientPrivateKey: CryptoKey, expectedAccountId: string, expectedDeviceId: string, expectedKeyVersion: number): Promise<Uint8Array> {
@@ -62,7 +62,7 @@ export async function unwrapAccountMemoryKey(envelope: AccountKeyEnvelope, recip
   const salt = fromB64u(envelope.hkdf_salt), nonce = fromB64u(envelope.nonce), ciphertext = fromB64u(envelope.ciphertext);
   if (salt.byteLength !== 32 || nonce.byteLength !== 12 || ciphertext.byteLength !== 48) throw new Error("Malformed account key envelope");
   const wrappingKey = await deriveWrappingKey(recipientPrivateKey, envelope.ephemeral_public_key_jwk, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion));
-  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: envelopeAad(expectedAccountId, expectedDeviceId, expectedKeyVersion, envelope.ephemeral_public_key_jwk, envelope.hkdf_salt), tagLength: 128 }, wrappingKey, ownedBuffer(ciphertext));
+  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(envelopeAad(expectedAccountId, expectedDeviceId, expectedKeyVersion, envelope.ephemeral_public_key_jwk, envelope.hkdf_salt)), tagLength: 128 }, wrappingKey, ownedBuffer(ciphertext));
   const result = new Uint8Array(clear);
   if (result.byteLength !== 32) { result.fill(0); throw new Error("Unwrapped account key has an invalid length"); }
   return result;

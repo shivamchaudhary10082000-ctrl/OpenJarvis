@@ -8,5 +8,8 @@ This commit does not authorize or perform D1 migrations. The migration approval 
 
 The browser client now displays the Worker's safe structured enrolment error code and message (without exposing identity tokens or private keys), so owner acceptance testing can identify the exact authentication rejection instead of only showing HTTP 401.
 
-
 The browser chat request now uses the disposable Worker configured output-token ceiling (256 tokens) to avoid pre-provider rejection; this deployment includes that compatibility fix.
+
+## 2026-11-30 owner-approved deployment attempt
+
+The repository owner explicitly requested the disposable staging deployment. This commit is the guarded trigger for the deploy-only job. The separate D1 migration job remains excluded; no schema writes are authorized by this record.

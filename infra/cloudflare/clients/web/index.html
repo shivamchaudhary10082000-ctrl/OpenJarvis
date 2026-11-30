@@ -33,6 +33,11 @@
             <div id="device-status" class="memory-status" role="status">Devices have not been loaded.</div>
             <div id="device-records" class="memory-records"></div>
           </section>
+          <section class="memory-manager" aria-labelledby="model-diagnostics-title">
+            <div class="memory-manager-heading"><div><h3 id="model-diagnostics-title">Model diagnostics</h3><p>Authenticated configuration and upstream-reported model identity</p></div><button id="model-refresh" class="button button-outline" type="button">Refresh</button></div>
+            <div id="model-status" class="memory-status" role="status">Model diagnostics have not been loaded.</div>
+            <div id="model-response-status" class="memory-status" role="status">No live model response verified in this session yet.</div>
+          </section>
           <div id="messages" class="messages" aria-live="polite"><div class="empty-state">Your conversation starts here. Ask NEO anything.</div></div>
           <form id="chat-form" class="composer">
             <label class="sr-only" for="message-input">Message NEO</label>

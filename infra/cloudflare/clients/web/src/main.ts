@@ -55,6 +55,7 @@ function setConnected(label: string) {
   historyReady = false;
   input.disabled = true;
   sendButton.disabled = true;
+  clearButton.disabled = true;
   void restoreLocalChatHistory();
 }
 function addMessage(role: "user" | "assistant", content: string) {
@@ -84,7 +85,9 @@ async function restoreLocalChatHistory() {
     historyReady = true;
     input.disabled = false;
     sendButton.disabled = false;
+    clearButton.disabled = false;
   } catch {
+    clearButton.disabled = false;
     showError("This browser could not decrypt its saved conversation. The encrypted local copy was left untouched; sending is paused to prevent overwriting it.");
   }
 }

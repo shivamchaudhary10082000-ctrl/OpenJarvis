@@ -54,7 +54,7 @@ jobs:
           assert "12/12 migrations pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the isolated rehearsal result"
           assert "all 12 migrations were successfully applied to the disposable application staging D1" in baseline, "Baseline must document the verified staging application"
           assert "Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
-          assert "APPLY_0001_0012" in gate, "Migration approval label is not aligned to 0012"
+          assert "APPLY_0001_0013" in gate, "Migration approval label is not aligned to 0013"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
           assert approval == "PREFLIGHT_ONLY", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"

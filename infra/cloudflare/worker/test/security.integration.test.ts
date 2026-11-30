@@ -397,7 +397,7 @@ describe("D1-backed Access and device proof", () => {
     expect(await approved.json()).toMatchObject({ device_id: pending.id, status: "approved", reviewed_by_device_id: trusted.id });
     expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(200);
 
-    const audit = await bindings.DB.prepare("SELECT event_type FROM audit_events WHERE account_id=? AND device_id=? ORDER BY created_at DESC LIMIT 1")
+    const audit = await bindings.DB.prepare("SELECT event_type FROM audit_events WHERE account_id=? AND device_id=? ORDER BY rowid DESC LIMIT 1")
       .bind(account, pending.id).first<{event_type:string}>();
     expect(audit?.event_type).toBe("device.approved");
   });

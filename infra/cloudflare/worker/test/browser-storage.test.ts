@@ -236,7 +236,7 @@ describe("browser IndexedDB persistence and recovery", () => {
       .toBe("Bearer ephemeral-access-token-3");
 
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("neo-device-identity", 2);
+      const request = indexedDB.open("neo-device-identity", 3);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

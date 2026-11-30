@@ -131,9 +131,12 @@ jobs:
             throw new Error("Live OIDC challenge expiry is invalid");
           }
           NODE
-          status="$(curl --silent --show-error -o /tmp/neo-unauthenticated-devices.json -w '%{http_code}' "$base/v1/devices")"
-          test "$status" = "401" || { echo "::error::Unauthenticated device listing should fail closed with HTTP 401; received $status"; exit 1; }
-          echo "Browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance, and unauthenticated API rejection passed."
+          for endpoint in devices model/status; do
+            safe_name="${endpoint//\//-}"
+            status="$(curl --silent --show-error -o "/tmp/neo-unauthenticated-${safe_name}.json" -w '%{http_code}' "$base/v1/$endpoint")"
+            test "$status" = "401" || { echo "::error::Unauthenticated /v1/$endpoint should fail closed with HTTP 401; received $status"; exit 1; }
+          done
+          echo "Browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance, and unauthenticated device/model-diagnostic rejection passed."
 
   migrate-disposable-d1:
     if: |

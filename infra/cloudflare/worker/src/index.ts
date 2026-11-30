@@ -754,7 +754,7 @@ export function modelRouteMetadata(
   };
 }
 
-// Readiness diagnostics disclose only sanitized names and boolean configuration state.
+// Readiness diagnostics disclose only sanitized names and boolean configuration state. [disposable staging verification]
 export function modelStatus(env: Env) {
   const safeModelName = (name?: string) => name && /^[A-Za-z0-9._:/-]{1,120}$/.test(name) ? name : null;
   return {

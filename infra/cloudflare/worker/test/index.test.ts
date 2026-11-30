@@ -8,10 +8,12 @@ describe("NEO Worker unauthenticated surface", () => {
     expect(await response.json()).toMatchObject({ status: "ok" });
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
-  it("rejects protected endpoints without a Cloudflare Access token", async () => {
-    const response = await worker.fetch(new Request("https://neo.example/v1/devices"), env);
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
+  it("rejects protected endpoints, including model diagnostics, without device authentication", async () => {
+    for (const path of ["/v1/devices", "/v1/model/status"]) {
+      const response = await worker.fetch(new Request("https://neo.example" + path), env);
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
+    }
   });
 });
 

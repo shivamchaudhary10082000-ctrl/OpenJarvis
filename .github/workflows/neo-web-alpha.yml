@@ -29,3 +29,4 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm run build
+      - run: test -f dist/_headers && grep -q 'Content-Security-Policy:' dist/_headers && grep -q 'X-Content-Type-Options: nosniff' dist/_headers

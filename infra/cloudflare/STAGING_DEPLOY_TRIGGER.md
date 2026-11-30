@@ -7,3 +7,6 @@ Scope: deploy only the `neo-api-disposable-staging` Cloudflare Worker and browse
 This commit does not authorize or perform D1 migrations. The migration approval remains `PREFLIGHT_ONLY`; the existing recovery attestation is retained as evidence only. No production deployment, main-branch merge, billing change, or paid provider activation is authorized or performed.
 
 The browser client now displays the Worker's safe structured enrolment error code and message (without exposing identity tokens or private keys), so owner acceptance testing can identify the exact authentication rejection instead of only showing HTTP 401.
+
+
+The browser chat request now uses the disposable Worker configured output-token ceiling (256 tokens) to avoid pre-provider rejection; this deployment includes that compatibility fix.

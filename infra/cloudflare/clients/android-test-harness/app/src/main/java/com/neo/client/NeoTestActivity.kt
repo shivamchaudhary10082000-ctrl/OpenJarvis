@@ -149,9 +149,7 @@ class NeoTestActivity : Activity() {
                 lifecycleController = controller
                 val lifecycleState = controller.enroll("NEO Android Alpha", listOf("chat", "memory.sync"))
                 if (controller.isApproved()) {
-                    client.heartbeat().use { heartbeat ->
-                        if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
-                    }
+                    if (!controller.heartbeatIfApproved()) throw IllegalStateException("Approved-device heartbeat failed")
                 }
                 output.text = "Enrollment result.\\nLifecycle: ${lifecycleState.name}\\n${controller.lastError ?: approvalMessage(client.currentApprovalState())}\\nAccount scope: ${account.take(24)}…\\nDevice ID: ${client.deviceId}\\nP-256 private key remains in Android Keystore.\\nNo AI provider was called."
             } catch (error: Exception) {
@@ -172,9 +170,7 @@ class NeoTestActivity : Activity() {
             val lifecycleState = controller.refresh("NEO Android Alpha", listOf("chat", "memory.sync"))
             if (controller.isApproved()) {
                 try {
-                    client.heartbeat().use { heartbeat ->
-                        if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
-                    }
+                    if (!controller.heartbeatIfApproved()) throw IllegalStateException("Approved-device heartbeat failed")
                 } catch (error: Exception) {
                     output.text = "Approval verified but heartbeat failed.\\n${error.javaClass.simpleName}: ${error.message}"
                     return@launch

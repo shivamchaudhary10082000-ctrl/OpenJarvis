@@ -3,33 +3,35 @@
 **As of:** 30 November 2026  
 **Engineering branch:** `neo/foundation-architecture`  
 **PR:** [#1 — Draft, open, not merged](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1)  
-**Reviewed code/config snapshot:** `949e2e1bfbd3a358a29dca0264bb96f3752bda80`  
+**Reviewed deployment commit:** `a598b733354424e857cf5e53ca881777a286f2e1`  
 **Release boundary:** `main` and production untouched.
 
 ## Current verified state
 
 ### Disposable Worker and browser Alpha
 
-- Last completed staging deployment before the security-header changes: [run 46368559147](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46368559147), deployed Worker version `8373446f-5dea-431b-985f-b5ec6c4a49b3`.
-- That run verified deployment, `/v1/health`, browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance, and HTTP 401 for unauthenticated protected routes.
-- New security headers are implemented in the current branch but are **not yet deployed**. The next explicit disposable-staging deployment is configured to verify static asset CSP and API response headers. The deployment workflow's D1 migration job is separate and will remain skipped.
+- Latest disposable staging deployment: [run 46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815), Worker version `136bdfdb-2132-4b34-8532-1c3356699105`.
+- Deployment succeeded. Runner logs verified `/v1/health` returned `{"status":"ok","environment":"disposable-staging"}`, browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance and HTTP 401 for unauthenticated protected routes.
+- The same deployment smoke test verified the static browser CSP, HSTS, nosniff, X-Frame-Options and COOP headers, plus the restrictive CSP and nosniff header on Worker API responses.
+- The D1 migration job was skipped. No D1 migration or schema write occurred in this deployment.
 - Worker CI [run 46370729840](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729840) passed OpenAPI lint, TypeScript, Wrangler dry-run, **83 Worker tests**, **18 browser persistence tests** across Chromium/Firefox/WebKit, and `npm audit --audit-level=moderate` with **0 vulnerabilities**.
 - Web Alpha [run 46370729906](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729906) passed build and verified `dist/_headers` is included in the browser assets.
 - Memory safety [run 46370729825](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729825), isolated D1 migration-chain rehearsal [run 46370729758](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729758), and synthetic encrypted backup/recovery rehearsal [run 46370729912](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729912) passed.
-- Broader repository CI, Android harness, Installer, Desktop and Docker workflows were still in progress at the time of this snapshot. Do not treat all repository workflows as green.
+- This is not a claim that every unrelated repository workflow is green. Full CI, Android, Installer, Desktop and Docker must be read from their own current runs.
 
 ### Owner-reported live AI verification
 
 - On 30 November, the owner reported that the browser NEO session returned the exact requested response `NEO-GEMINI-LIVE-VERIFIED`.
 - The UI reported primary/configured/provider-reported model `gemini-3.1-flash-lite`. Backup provider was not configured.
-- This is owner-side live evidence, not an independently replayed test in the deployment workflow. Earlier source documentation that said `model_unconfigured` was stale relative to this owner report.
+- This is owner-side live evidence, not an independently replayed test in the deployment workflow.
 - Do not infer Google Cloud billing status from the response. Do not send private memory, patient/health data, credentials or confidential data to a Free Tier test provider. No paid provider or billing activation is part of this work.
 
 ## Authentication and device control
 
 - Google OIDC, one-use login challenge, P-256 signed device requests, one-use nonce/replay protection, account scoping, hashed HttpOnly browser sessions, same-origin mutation checks, heartbeat, device listing and revocation logic are implemented.
-- The 83-test Worker suite includes a new second-device revocation test: device A revokes device B; B's signed bearer request is rejected, its browser session is revoked, and the browser-session request is rejected.
+- The Worker suite includes a second-device revocation test: device A revokes device B; B's signed bearer request is rejected, its browser session is revoked, and the browser-session request is rejected.
 - This is automated integration evidence against the test D1 binding. Owner-side live cross-device revocation and physical Android enrollment/sync/revocation remain unverified.
+- The owner should refresh the staging browser and confirm that the Google sign-in/session resume still works under the new CSP. The deployment verifies header presence, not the full interactive Google popup flow.
 
 ## Browser conversation persistence
 
@@ -46,10 +48,10 @@
 
 ## CSP and HTTP security headers
 
-- Browser static assets now ship a Content-Security-Policy and HSTS, nosniff, frame, referrer, COOP and Permissions-Policy headers through `clients/web/public/_headers`.
+- Browser static assets ship a Content-Security-Policy and HSTS, nosniff, frame, referrer, COOP and Permissions-Policy headers through `clients/web/public/_headers`.
 - Worker-generated API responses add a restrictive API CSP and security headers directly. This is necessary because Cloudflare's static asset `_headers` file does not apply to responses generated by Worker code.
 - Google Identity Services is explicitly allowed for script, style, frame and connect sources; `script-src` does not allow inline scripts. Inline styles remain allowed for Google button compatibility and are a documented CSP trade-off.
-- Build output inclusion and API header behavior are covered by CI. Live header verification is pending the next disposable-staging deployment.
+- The latest disposable deployment smoke test verified header presence on live static assets and API responses. Interactive Google sign-in under the CSP still needs owner-side browser confirmation.
 
 ## D1 and recovery boundary
 

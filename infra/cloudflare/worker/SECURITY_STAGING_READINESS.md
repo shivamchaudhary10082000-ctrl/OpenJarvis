@@ -12,18 +12,20 @@
 - Memory safety [46370729825](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729825): passed.
 - Exact 12-file migration chain [46370729758](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729758): passed isolated SQLite rehearsal; no remote D1 write.
 - Encrypted backup artifact rehearsal [46370729912](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729912): passed with a synthetic database fixture and ephemeral key. This does not prove populated live application-data recovery.
-- Other broad CI, Android, Installer, Desktop and Docker workflows were still running at the time of this review.
 
-## Staging deployment
+## Latest disposable deployment
 
-The last completed staging deployment is [46368559147](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46368559147), Worker version `8373446f-5dea-431b-985f-b5ec6c4a49b3`. It verified liveness, browser assets, OAuth configuration, OIDC challenge issuance and unauthenticated rejection (HTTP 401). It predates the new CSP/security headers.
+Deployment [46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815) succeeded. Deployed Worker version: `136bdfdb-2132-4b34-8532-1c3356699105`.
 
-The current branch adds live smoke checks for:
-- static asset Content-Security-Policy allowing only the app and required Google Identity Services endpoints;
-- HSTS, nosniff, X-Frame-Options, Referrer-Policy and COOP on browser assets;
-- restrictive CSP and nosniff on Worker API responses.
+Runner-side live checks verified:
+- `GET /v1/health` returned `{"status":"ok","environment":"disposable-staging"}`;
+- browser index/assets and Google Web OAuth client configuration;
+- D1-backed OIDC challenge nonce format and expiry;
+- unauthenticated device and model-diagnostics endpoints returned HTTP 401;
+- static browser CSP, HSTS, nosniff, X-Frame-Options and COOP headers;
+- restrictive CSP and nosniff on Worker-generated API responses.
 
-The deployment trigger is explicitly gated by `[neo-staging-deploy]`. The D1 migration job requires separate `[neo-d1-preflight]` or `[neo-d1-apply]` markers and a separate approval file. A staging-only marker does not authorize or trigger a D1 migration.
+The `migrate-disposable-d1` job was skipped. No D1 migration was run.
 
 ## Browser and API response headers
 
@@ -31,13 +33,13 @@ The deployment trigger is explicitly gated by `[neo-staging-deploy]`. The D1 mig
 - Static policy includes `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, same-origin form actions, Google Identity Services script/style/frame/connect endpoints, HSTS, nosniff, frame denial, referrer policy, COOP and a limited Permissions-Policy.
 - `script-src` does not allow inline scripts. `style-src` allows inline styles for Google button compatibility; remove this allowance only after a tested nonce/hash strategy is in place.
 - Worker-generated JSON, 204 and audio responses receive security headers directly. API CSP is restrictive (`default-src 'none'`, no framing, no base URI).
-- Build and unit tests passed. Live response-header verification and real Google sign-in compatibility under the policy remain pending the next disposable staging deployment and owner-side browser check.
+- Header presence is verified live. Interactive Google sign-in / popup compatibility under the new CSP still needs owner-side browser confirmation.
 
 ## Authentication and device revocation
 
 - Google OIDC signature/issuer/audience/time/nonce validation, one-use login challenge, P-256 device proof, timestamp window, nonce replay protection and account rate limits are implemented.
 - Browser sessions use a hashed opaque token in D1 and a Secure, HttpOnly, SameSite=Strict `__Host-` cookie, bound to account, device and signing-key fingerprint.
-- Logout and device revocation invalidate browser sessions. The Worker integration suite now tests a second enrolled device revoking a target device and verifies the target's bearer request and browser session are denied.
+- Logout and device revocation invalidate browser sessions. The Worker integration suite tests a second enrolled device revoking a target device and verifies the target's bearer request and browser session are denied.
 - This is test-binding evidence, not a live cross-device owner test. Physical Android enrollment, sync, revocation and offline/replay remain unverified.
 
 ## Memory and data confidentiality
@@ -61,7 +63,7 @@ The deployment trigger is explicitly gated by `[neo-staging-deploy]`. The D1 mig
 - Worker cryptography uses platform WebCrypto; no external runtime crypto package is present in the Worker package.
 - The explicit npm audit gate passes with 0 reported vulnerabilities. No Worker package lockfile is committed, so resolved versions can drift; commit a reviewed lockfile before treating dependency resolution as reproducible.
 - CSP includes inline styles for Google button compatibility; browser compatibility must be checked after staging deploy.
-- Live cross-device revocation, authenticated staging operations, populated-data restore, physical Android enrollment/sync, CSP browser behavior, independent penetration review and account memory key lifecycle remain release blockers.
+- Live cross-device revocation, authenticated staging operations, populated-data restore, physical Android enrollment/sync, independent penetration review and account memory key lifecycle remain release blockers.
 
 ## Release boundary
 

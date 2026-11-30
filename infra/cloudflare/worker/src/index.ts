@@ -754,7 +754,8 @@ export function modelRouteMetadata(
   };
 }
 
-// Readiness diagnostics disclose only sanitized names and boolean configuration state.\nexport function modelStatus(env: Env) {
+// Readiness diagnostics disclose only sanitized names and boolean configuration state.
+export function modelStatus(env: Env) {
   const safeModelName = (name?: string) => name && /^[A-Za-z0-9._:/-]{1,120}$/.test(name) ? name : null;
   return {
     primary: { configured: Boolean(env.MODEL_PRIMARY_URL && env.MODEL_PRIMARY_API_KEY), configured_model: safeModelName(env.MODEL_PRIMARY_NAME) },

@@ -365,6 +365,43 @@ describe("D1-backed Access and device proof", () => {
     expect((await worker.fetch(afterRevoke, bindings)).status).toBe(401);
   });
 
+  it("revocation by a second enrolled device blocks the target device and revokes its browser sessions", async () => {
+    const account = "cross-device-revoke-" + crypto.randomUUID();
+    const administrator = await enrolDevice(account, "Trusted revoking device");
+    const target = await enrolDevice(account, "Device to revoke");
+    const publicKey = await bindings.DB.prepare("SELECT public_key_jwk FROM devices WHERE device_id=?")
+      .bind(target.id).first<{public_key_jwk:string}>();
+    const sessionToken = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const sessionHash = await sha256Text(sessionToken);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const jwk = JSON.parse(publicKey!.public_key_jwk) as JsonWebKey;
+    const keyHash = await sha256Text("P-256." + jwk.x + "." + jwk.y);
+    await bindings.DB.prepare("INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(sessionHash, account, target.id, keyHash, timestamp, timestamp, timestamp + 3600, timestamp + 86400).run();
+
+    const revoke = await call(administrator, "/v1/devices/" + target.id, { method: "DELETE" });
+    expect(revoke.status).toBe(204);
+
+    const deviceRow = await bindings.DB.prepare("SELECT revoked_at FROM devices WHERE device_id=? AND account_id=?")
+      .bind(target.id, account).first<{revoked_at:number|null}>();
+    const sessionRow = await bindings.DB.prepare("SELECT revoked_at FROM browser_sessions WHERE session_hash=?")
+      .bind(sessionHash).first<{revoked_at:number|null}>();
+    expect(deviceRow?.revoked_at).not.toBeNull();
+    expect(sessionRow?.revoked_at).not.toBeNull();
+
+    // A still-valid bearer identity and the target's original signing key must
+    // not bypass server-side device revocation.
+    const bearerAttempt = await call(target, "/v1/devices/heartbeat", { method: "POST" });
+    expect(bearerAttempt.status).toBe(403);
+
+    // A browser session bound to the same revoked device is rejected as well.
+    const browserAttempt = await worker.fetch(await signedRequest(target, "/v1/devices/heartbeat", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + sessionToken, origin: baseUrl, "sec-fetch-site": "same-origin" },
+    }), bindings);
+    expect(browserAttempt.status).toBe(401);
+  });
+
   it("invalid or revoked browser cookies never fall back to a valid bearer token", async () => {
     const device = await enrolDevice("session-no-downgrade-" + crypto.randomUUID(), "Session no downgrade");
     const publicKey = await bindings.DB.prepare("SELECT public_key_jwk FROM devices WHERE device_id=?")

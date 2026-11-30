@@ -606,13 +606,23 @@ async function route(req: Request, env: Env): Promise<Response> {
       const row = await env.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
         .bind(device.device_id, account).first<{ capabilities_json: string }>();
       if (!row) return fail(403, "device_unavailable", "The authenticated device is not active");
-      let capabilities: string[] = [];
-      try { const parsed = JSON.parse(row.capabilities_json || "[]"); if (isValidCapabilityList(parsed)) capabilities = parsed; } catch {}
+      const rawCapabilities = typeof row.capabilities_json === "string" ? row.capabilities_json : "[]";
+      let capabilities: string[];
+      try {
+        const parsed = JSON.parse(rawCapabilities);
+        if (!isValidCapabilityList(parsed)) return fail(409, "invalid_device_capabilities", "The stored device capability list is invalid");
+        capabilities = parsed;
+      } catch {
+        return fail(409, "invalid_device_capabilities", "The stored device capability list is invalid");
+      }
       const prior = capabilities.find(item => item.startsWith("ecdh.p256."));
       if (prior && prior !== fingerprint) return fail(409, "key_agreement_conflict", "This device already has a different ECDH key bound; explicit recovery is required");
       const updated = [...capabilities.filter(item => !item.startsWith("ecdh.p256.")), fingerprint];
       if (!isValidCapabilityList(updated)) return fail(409, "capability_limit", "The device capability list cannot accept the key binding");
-      await env.DB.prepare("UPDATE devices SET capabilities_json=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL").bind(JSON.stringify(updated), device.device_id, account).run();
+      // Compare-and-swap prevents two concurrent first bindings from silently overwriting each other.
+      const write = await env.DB.prepare("UPDATE devices SET capabilities_json=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND capabilities_json=?")
+        .bind(JSON.stringify(updated), device.device_id, account, rawCapabilities).run();
+      if (write.meta.changes !== 1) return fail(409, "key_agreement_conflict", "The device key binding changed concurrently; retry after refreshing device state");
       await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(), account, device.device_id, "device.key_agreement.bound", now()).run();
       return json({ status: "bound", protocol: x.protocol, fingerprint });
     }

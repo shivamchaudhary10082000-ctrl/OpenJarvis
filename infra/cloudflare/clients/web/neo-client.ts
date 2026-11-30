@@ -18,20 +18,67 @@ const toB64u = (bytes:Uint8Array) => {
   return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
 };
 const randomId = () => toB64u(crypto.getRandomValues(new Uint8Array(24)));
+const fromB64u = (value:string) => Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
 async function sha256(data:BufferSource){return new Uint8Array(await crypto.subtle.digest("SHA-256",data));}
 function openDb():Promise<IDBDatabase>{
   return new Promise((resolve,reject)=>{
-    const r=indexedDB.open("neo-device-identity",2);
+    const r=indexedDB.open("neo-device-identity",3);
     r.onupgradeneeded=()=>{
       const db=r.result;
       if(!db.objectStoreNames.contains("identity"))db.createObjectStore("identity");
       if(!db.objectStoreNames.contains("memory_cache"))db.createObjectStore("memory_cache",{keyPath:"key"});
       if(!db.objectStoreNames.contains("outbox"))db.createObjectStore("outbox",{keyPath:"id"});
       if(!db.objectStoreNames.contains("meta"))db.createObjectStore("meta");
+      if(!db.objectStoreNames.contains("chat_keys"))db.createObjectStore("chat_keys");
+      if(!db.objectStoreNames.contains("chat_history"))db.createObjectStore("chat_history");
     };
     r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error);
   });
 }
+
+type LocalChatMessage = { role:"user"|"assistant"; content:string };
+type EncryptedChatHistory = { key:string; iv:string; ciphertext:string; updatedAt:number };
+async function loadChatKey(scopeKey:string):Promise<CryptoKey>{
+  const db=await openDb();
+  try{
+    const existing=await new Promise<CryptoKey|undefined>((resolve,reject)=>{
+      const r=db.transaction("chat_keys","readonly").objectStore("chat_keys").get("aes-gcm:"+scopeKey);
+      r.onsuccess=()=>resolve(r.result as CryptoKey|undefined);r.onerror=()=>reject(r.error);
+    });
+    if(existing){
+      if(existing.extractable||existing.algorithm.name!=="AES-GCM")throw new Error("Stored conversation key is not a valid non-exportable AES-GCM key");
+      return existing;
+    }
+  }finally{db.close();}
+  const generated=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const db=await openDb();
+  try{
+    const tx=db.transaction("chat_keys","readwrite"),store=tx.objectStore("chat_keys");
+    const existing=await new Promise<CryptoKey|undefined>((resolve,reject)=>{
+      const r=store.get("aes-gcm:"+scopeKey);r.onsuccess=()=>resolve(r.result as CryptoKey|undefined);r.onerror=()=>reject(r.error);
+    });
+    const key=existing||generated;
+    if(!existing)store.put(generated,"aes-gcm:"+scopeKey);
+    await transactionDone(tx);
+    return key;
+  }finally{db.close();}
+}
+async function readEncryptedChatHistory(scopeKey:string):Promise<EncryptedChatHistory|null>{
+  const db=await openDb();
+  try{return await new Promise((resolve,reject)=>{
+    const r=db.transaction("chat_history","readonly").objectStore("chat_history").get("current:"+scopeKey);
+    r.onsuccess=()=>resolve((r.result as EncryptedChatHistory|undefined)||null);r.onerror=()=>reject(r.error);
+  });}finally{db.close();}
+}
+async function writeEncryptedChatHistory(scopeKey:string,value:EncryptedChatHistory):Promise<void>{
+  const db=await openDb();
+  try{const tx=db.transaction("chat_history","readwrite");tx.objectStore("chat_history").put(value,"current:"+scopeKey);await transactionDone(tx);}finally{db.close();}
+}
+async function deleteEncryptedChatHistory(scopeKey:string):Promise<void>{
+  const db=await openDb();
+  try{const tx=db.transaction("chat_history","readwrite");tx.objectStore("chat_history").delete("current:"+scopeKey);await transactionDone(tx);}finally{db.close();}
+}
+
 function transactionDone(tx:IDBTransaction):Promise<void>{
   return new Promise((resolve,reject)=>{
     tx.oncomplete=()=>resolve(); tx.onerror=()=>reject(tx.error); tx.onabort=()=>reject(tx.error||new Error("IndexedDB transaction aborted"));
@@ -309,6 +356,43 @@ export class NeoDeviceClient {
     }
     return {sent,remaining:(await readOutbox(this.scopeKey)).length,blocked_on:blockedOn};
   }
+
+  async loadLocalChatHistory():Promise<LocalChatMessage[]>{
+    const stored=await readEncryptedChatHistory(this.scopeKey);
+    if(!stored)return [];
+    const key=await loadChatKey(this.scopeKey);
+    const clear=await crypto.subtle.decrypt(
+      {name:"AES-GCM",iv:fromB64u(stored.iv),additionalData:enc.encode(this.scopeKey)},
+      key,fromB64u(stored.ciphertext),
+    );
+    const parsed=JSON.parse(new TextDecoder().decode(clear)) as unknown;
+    if(!Array.isArray(parsed)||parsed.length>100)throw new Error("Stored conversation history is invalid");
+    return parsed.map(item=>{
+      if(!item||typeof item!=="object")throw new Error("Stored conversation message is invalid");
+      const message=item as Record<string,unknown>;
+      if((message.role!=="user"&&message.role!=="assistant")||typeof message.content!=="string"||message.content.length>20000)
+        throw new Error("Stored conversation message is invalid");
+      return {role:message.role,content:message.content} as LocalChatMessage;
+    });
+  }
+  async saveLocalChatHistory(messages:LocalChatMessage[]):Promise<void>{
+    if(!Array.isArray(messages)||messages.length>100||messages.some(message=>
+      !message||(message.role!=="user"&&message.role!=="assistant")||typeof message.content!=="string"||message.content.length>20000))
+      throw new Error("Conversation history exceeds local safety limits");
+    const key=await loadChatKey(this.scopeKey);
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext=await crypto.subtle.encrypt(
+      {name:"AES-GCM",iv,additionalData:enc.encode(this.scopeKey)},
+      key,enc.encode(JSON.stringify(messages)),
+    );
+    await writeEncryptedChatHistory(this.scopeKey,{
+      key:"current:"+this.scopeKey,iv:toB64u(iv),ciphertext:toB64u(new Uint8Array(ciphertext)),updatedAt:Date.now(),
+    });
+  }
+  async clearLocalChatHistory():Promise<void>{
+    await deleteEncryptedChatHistory(this.scopeKey);
+  }
+
   async heartbeat(){
     const r=await this.request("/devices/heartbeat",{method:"POST",body:"{}"});
     if(!r.ok)throw new Error("Device heartbeat failed: "+r.status); return r.json();

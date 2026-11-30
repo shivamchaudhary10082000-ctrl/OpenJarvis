@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import org.robolectric.RobolectricTestRunner\nimport kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 class NeoDeviceLifecycleControllerTest {
@@ -25,7 +25,7 @@ class NeoDeviceLifecycleControllerTest {
         client.requireApproved("test protected operation")
     }
 
-    @Test fun lifecycleControllerPublishesTransitionsAndBlocksHeartbeat() {
+    @Test fun lifecycleControllerPublishesTransitionsAndBlocksHeartbeat() = runBlocking {
         val fake = FakeRepository()
         val controller = NeoDeviceLifecycleController(fake)
         assertEquals(NeoDeviceLifecycleState.PENDING, controller.enroll("test"))
@@ -41,7 +41,7 @@ class NeoDeviceLifecycleControllerTest {
         assertEquals(false, controller.heartbeatIfApproved())
     }
 
-    @Test fun lifecycleErrorsFailClosedAndExposeError() {
+    @Test fun lifecycleErrorsFailClosedAndExposeError() = runBlocking {
         val fake = FakeRepository().apply { failNext = true }
         val controller = NeoDeviceLifecycleController(fake)
         assertEquals(NeoDeviceLifecycleState.FAILED, controller.enroll("test"))

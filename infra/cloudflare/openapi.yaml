@@ -224,6 +224,42 @@ paths:
                     type: integer
                   server_time:
                     type: integer
+  /devices/{deviceId}/approve:
+    post:
+      operationId: approveDevice
+      summary: Approve a pending device from an already-approved device
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Pending device approved
+        "403":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /devices/{deviceId}/reject:
+    post:
+      operationId: rejectDevice
+      summary: Reject a pending device from an already-approved device
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Pending device rejected
+        "403":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /devices/{deviceId}:
     delete:
       operationId: revokeDevice
@@ -734,7 +770,10 @@ components:
         account_id:
           type: string
         status:
-          const: enrolled
+          enum: [enrolled, pending, rejected]
+        approval_status:
+          enum: [approved, pending, rejected]
+          description: Present when the device has not yet received an active browser session.
         session_type:
           const: browser
           description: Present only when a browser session cookie was issued.
@@ -749,9 +788,9 @@ components:
         platform:
           type: string
         status:
-          enum: [active, revoked]
+          enum: [approved, pending, rejected, revoked]
         presence:
-          enum: [online, offline, revoked]
+          enum: [online, offline, pending, rejected, revoked]
         capabilities:
           type: array
           items:

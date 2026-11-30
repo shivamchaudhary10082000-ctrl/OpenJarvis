@@ -41,6 +41,7 @@ class NeoTestActivity : Activity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var googleIdToken: String? = null
     private var connectedClient: NeoAndroidClient? = null
+    private var lifecycleController: NeoDeviceLifecycleController? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,20 +145,15 @@ class NeoTestActivity : Activity() {
                     accountScope = account
                 )
                 connectedClient = client
-                val enrollmentState = client.enrol("NEO Android Alpha", listOf("chat", "memory.sync")).use { enrolment ->
-                    if (!enrolment.isSuccessful) {
-                        throw IllegalStateException("Device enrolment failed: HTTP ${enrolment.code}")
-                    }
-                    val payload = JSONObject(enrolment.body?.string() ?: "{}")
-                    parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
-                }
-                // Pending/rejected/unknown states must not be treated as active.
-                if (enrollmentState == NeoDeviceApprovalState.APPROVED) {
+                val controller = NeoDeviceLifecycleController(client)
+                lifecycleController = controller
+                val lifecycleState = controller.enroll("NEO Android Alpha", listOf("chat", "memory.sync"))
+                if (controller.isApproved()) {
                     client.heartbeat().use { heartbeat ->
                         if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
                     }
                 }
-                output.text = "Device enrollment response received.\nState: ${enrollmentState.name}\n${approvalMessage(enrollmentState)}\nAccount scope: ${account.take(24)}…\nDevice ID: ${client.deviceId}\nP-256 private key remains in Android Keystore.\nNo AI provider was called."
+                output.text = "Enrollment result.\\nLifecycle: ${lifecycleState.name}\\n${controller.lastError ?: approvalMessage(client.currentApprovalState())}\\nAccount scope: ${account.take(24)}…\\nDevice ID: ${client.deviceId}\\nP-256 private key remains in Android Keystore.\\nNo AI provider was called."
             } catch (error: Exception) {
                 output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
             }
@@ -165,24 +161,26 @@ class NeoTestActivity : Activity() {
     }
 
     private fun refreshApproval() {
+        val controller = lifecycleController
         val client = connectedClient
-        if (client == null) {
+        if (controller == null || client == null) {
             output.text = "Sign in and enrol this device first."
             return
         }
         output.text = "Refreshing approval status…"
         activityScope.launch {
-            try {
-                val state = client.refreshApprovalStatus("NEO Android Alpha", listOf("chat", "memory.sync"))
-                if (state == NeoDeviceApprovalState.APPROVED) {
+            val lifecycleState = controller.refresh("NEO Android Alpha", listOf("chat", "memory.sync"))
+            if (controller.isApproved()) {
+                try {
                     client.heartbeat().use { heartbeat ->
                         if (!heartbeat.isSuccessful) throw IllegalStateException("Approved-device heartbeat failed: HTTP ${heartbeat.code}")
                     }
+                } catch (error: Exception) {
+                    output.text = "Approval verified but heartbeat failed.\\n${error.javaClass.simpleName}: ${error.message}"
+                    return@launch
                 }
-                output.text = "Approval status refreshed.\nState: ${state.name}\\n${approvalMessage(state)}\\nDevice ID: ${client.deviceId}\\nNo AI provider was called."
-            } catch (error: Exception) {
-                output.text = "Approval status refresh failed.\n${error.javaClass.simpleName}: ${error.message}"
             }
+            output.text = "Approval status refreshed.\\nLifecycle: ${lifecycleState.name}\\n${controller.lastError ?: approvalMessage(client.currentApprovalState())}\\nDevice ID: ${client.deviceId}\\nNo AI provider was called."
         }
     }
 

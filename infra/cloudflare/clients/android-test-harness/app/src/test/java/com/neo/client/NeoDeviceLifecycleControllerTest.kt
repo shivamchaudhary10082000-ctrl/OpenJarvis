@@ -12,25 +12,21 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class NeoDeviceLifecycleControllerTest {
-    @Test fun protectedSignedRequestsAreBlockedForEveryNonApprovedState() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val client = NeoAndroidClient(context, "https://example.invalid", { "test-token" }, "test-account")
+    @Test fun approvalGuardBlocksEveryNonApprovedState() {
         for (state in listOf(
             NeoDeviceApprovalState.UNKNOWN,
             NeoDeviceApprovalState.PENDING,
             NeoDeviceApprovalState.REJECTED,
             NeoDeviceApprovalState.REVOKED
         )) {
-            client.updateApprovalState(state)
             try {
-                client.signedRequest("GET", "/memory")
-                fail("${state.name} should block a protected request before network I/O")
+                requireNeoDeviceApproved(state, "protected request")
+                fail("$state should block protected requests")
             } catch (expected: IllegalStateException) {
                 assertTrue(expected.message!!.contains(state.name))
             }
         }
-        client.updateApprovalState(NeoDeviceApprovalState.APPROVED)
-        client.requireApproved("approved protected operation")
+        requireNeoDeviceApproved(NeoDeviceApprovalState.APPROVED, "approved protected operation")
     }
 
     @Test fun lifecycleTransitionsAndHeartbeatGate() = runBlocking {

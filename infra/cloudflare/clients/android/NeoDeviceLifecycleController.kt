@@ -40,6 +40,8 @@ class AndroidNeoDeviceRepository(private val client: NeoAndroidClient) : NeoDevi
     override suspend fun refresh(label: String, capabilities: List<String>): NeoDeviceApprovalState {
         try {
             return client.refreshApprovalStatus(label, capabilities)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             invalidateApproval()
             throw error
@@ -87,7 +89,10 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
         state = NeoDeviceLifecycleState.REFRESHING
         lastError = null
         try { publish(repository.refresh(label, capabilities)) }
-        catch (error: Exception) {
+        catch (cancelled: CancellationException) {
+            publish(repository.currentApprovalState())
+            throw cancelled
+        } catch (error: Exception) {
             repository.invalidateApproval()
             state = NeoDeviceLifecycleState.FAILED
             lastError = error.message ?: error.javaClass.simpleName

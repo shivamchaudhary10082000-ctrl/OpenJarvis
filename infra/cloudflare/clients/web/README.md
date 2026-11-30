@@ -21,6 +21,10 @@ npm run dev
 npm run build
 ```
 
+## Disposable rollout scope
+
+The marked application rollout for encrypted browser-local conversation history deploys only the Worker and browser assets to `neo-api-disposable-staging`. It does not request or run D1 migrations; the existing D1 schema is unchanged.
+
 ## Authentication and device identity
 
 - Google Identity Services returns an ID token using the configured Web OAuth client ID and a server-issued, one-time nonce.

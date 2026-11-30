@@ -26,6 +26,9 @@ const memoryRecordsNode = $("memory-records");
 const deviceRefreshButton = $("device-refresh") as HTMLButtonElement;
 const deviceStatus = $("device-status");
 const deviceRecordsNode = $("device-records");
+const modelRefreshButton = $("model-refresh") as HTMLButtonElement;
+const modelStatusNode = $("model-status");
+const modelResponseStatusNode = $("model-response-status");
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
@@ -47,6 +50,7 @@ function setConnected(label: string) {
   chatPanel.hidden = false;
   void refreshMemoryManagement();
   void refreshDeviceManagement();
+  void refreshModelDiagnostics();
 }
 function addMessage(role: "user" | "assistant", content: string) {
   const empty = messagesNode.querySelector(".empty-state");
@@ -200,6 +204,28 @@ async function refreshDeviceManagement() {
 }
 deviceRefreshButton.addEventListener("click", () => void refreshDeviceManagement());
 
+async function refreshModelDiagnostics() {
+  if (!client) return;
+  modelRefreshButton.disabled = true;
+  modelStatusNode.textContent = "Checking authenticated model configuration…";
+  try {
+    const status = await client.getModelStatus();
+    const primary = status.primary;
+    const backup = status.backup;
+    modelStatusNode.textContent =
+      "Primary: " + (primary.configured ? "configured" : "not configured") +
+      " · configured model: " + (primary.configured_model || "not reported") +
+      " | Backup: " + (backup.configured ? "configured" : "not configured") +
+      " · configured model: " + (backup.configured_model || "not reported") +
+      " | secrets/URLs exposed: " + (status.keys_exposed || status.provider_urls_exposed ? "unexpected" : "no");
+  } catch (error) {
+    modelStatusNode.textContent = error instanceof Error ? error.message : "Authenticated model diagnostics failed";
+  } finally {
+    modelRefreshButton.disabled = false;
+  }
+}
+modelRefreshButton.addEventListener("click", () => void refreshModelDiagnostics());
+
 async function connect() {
   clearError();
   connectionState.textContent = "Connecting…";
@@ -302,6 +328,12 @@ form.addEventListener("submit", async event => {
     const result = await client.chatCompletion({ messages: history, model: "auto", max_tokens: 256 });
     const answer = result.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("NEO returned an empty response");
+    const reported = result.neo?.provider_reported_model || "not supplied by provider";
+    modelResponseStatusNode.textContent =
+      "Live response verified · provider: " + (result.neo?.provider || "unknown") +
+      " · configured: " + (result.neo?.configured_model || result.neo?.model || "unknown") +
+      " · provider-reported model: " + reported +
+      (result.neo?.fallback_used ? " · fallback used" : "");
     history.push({ role: "assistant", content: answer });
     addMessage("assistant", answer);
   } catch (error) {

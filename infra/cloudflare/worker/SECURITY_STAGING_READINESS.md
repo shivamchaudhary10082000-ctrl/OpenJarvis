@@ -6,7 +6,7 @@
 
 - Repository: `shivamchaudhary10082000-ctrl/OpenJarvis`.
 - Branch: `neo/foundation-architecture`; PR #1 remains Draft, open, and unmerged.
-- Reviewed branch head: `87ae1c28e84fbe1ce39c01a332675f8fca925628`.
+- Reviewed branch head: `66bc239858c1956344627f082d9a4eeeb0c17b2f`.
 - `main`, production, billing, paid inference, and the separate Supabase project were not changed.
 
 ## Latest CI evidence
@@ -75,3 +75,18 @@ The current 12-file chain is also covered by the isolated SQLite rehearsal above
 - No independently replayed authenticated cross-device revocation test.
 - No live provider response, persistent chat, memory retrieval in AI, voice, offline or delegation completion.
 - No main merge, production deployment, billing change or paid inference.
+
+
+## Latest branch-head verification addendum (2026-11-30)
+
+Reviewed branch head: `66bc239858c1956344627f082d9a4eeeb0c17b2f` (commit message: `NEO: fix model status diagnostic syntax`).
+
+Fresh workflow evidence for this exact PR head:
+- [NEO Worker CI 46362030380](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030380): completed successfully. OpenAPI lint, TypeScript check, Wrangler dry-run, Worker tests and browser tests all passed.
+- [Exact D1 migration SQLite rehearsal 46362030403](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030403): completed successfully. This is isolated SQLite validation only; no remote D1 migration was run.
+- [Memory safety 46362030369](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030369), [Web Alpha 46362030460](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030460), [Frontend CI 46362030477](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030477), [backup rehearsal 46362030423](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030423), [Installer integration 46362030343](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030343), [Deploy Documentation 46362030379](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030379), and [Docker validation 46362030394](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030394) completed successfully.
+- The aggregate CI [46362030550](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030550), Android instrumentation [46362030456](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030456), and Desktop Build [46362030392](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46362030392) were still in progress at the time of this addendum. No final result is claimed for those workflows.
+- Latest actual Worker deployment remains [46305424246](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46305424246), deployed from `abb16925b89d07661fe4d4188bc680cfac061b19`. Its runner logs were freshly inspected: Worker deployment and `/v1/health` passed; browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance and unauthenticated device-list HTTP 401 passed. The migration job was skipped.
+- Latest deployment workflow trigger [46353771893](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46353771893) was skipped for commit `f307b7b9c0b96b2099ffc7032d4b4b8842bed653`, because its commit did not carry the explicit deployment marker. This was an intentional gate, not a deployment failure. The current head `66bc239858c1956344627f082d9a4eeeb0c17b2f` has no deployment marker in its commit message; no staging deployment was forced.
+
+No D1 migration, production action, billing change or paid-provider activation occurred in this review.

@@ -109,8 +109,16 @@ jobs:
         run: |
           set -euo pipefail
           base="https://neo-api-disposable-staging.${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev"
-          curl --fail --silent --show-error "$base/" -o /tmp/neo-browser-index.html
+          curl --fail --silent --show-error -D /tmp/neo-index-headers.txt "$base/" -o /tmp/neo-browser-index.html
           grep -Fq "NEO — Personal AI" /tmp/neo-browser-index.html
+          grep -Eiq '^content-security-policy:.*accounts.google.com/gsi/client' /tmp/neo-index-headers.txt
+          grep -Eiq '^strict-transport-security: max-age=31536000' /tmp/neo-index-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-index-headers.txt
+          grep -Eiq '^x-frame-options: DENY' /tmp/neo-index-headers.txt
+          grep -Eiq '^cross-origin-opener-policy: same-origin-allow-popups' /tmp/neo-index-headers.txt
+          curl --fail --silent --show-error -D /tmp/neo-api-headers.txt -o /dev/null "$base/v1/health"
+          grep -Eiq "^content-security-policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'" /tmp/neo-api-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-api-headers.txt
           curl --fail --silent --show-error "$base/v1/config" -o /tmp/neo-browser-config.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";

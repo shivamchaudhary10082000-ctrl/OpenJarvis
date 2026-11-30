@@ -1,5 +1,7 @@
 package com.neo.client
 
+import kotlinx.coroutines.CancellationException
+
 import org.json.JSONObject
 
 enum class NeoDeviceLifecycleState {
@@ -27,6 +29,8 @@ class AndroidNeoDeviceRepository(private val client: NeoAndroidClient) : NeoDevi
                 client.updateApprovalState(state)
                 return state
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             invalidateApproval()
             throw error
@@ -68,7 +72,10 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
         state = NeoDeviceLifecycleState.ENROLLING
         lastError = null
         try { publish(repository.enroll(label, capabilities)) }
-        catch (error: Exception) {
+        catch (cancelled: CancellationException) {
+            publish(repository.currentApprovalState())
+            throw cancelled
+        } catch (error: Exception) {
             repository.invalidateApproval()
             state = NeoDeviceLifecycleState.FAILED
             lastError = error.message ?: error.javaClass.simpleName
@@ -99,6 +106,8 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
                 state = NeoDeviceLifecycleState.FAILED
                 false
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             lastError = error.message ?: error.javaClass.simpleName
             repository.invalidateApproval()

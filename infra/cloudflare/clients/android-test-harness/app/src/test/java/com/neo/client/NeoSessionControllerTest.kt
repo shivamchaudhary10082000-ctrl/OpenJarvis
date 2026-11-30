@@ -1,5 +1,6 @@
 package com.neo.client
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,6 +56,20 @@ class NeoSessionControllerTest {
         } catch (expected: IllegalStateException) {
             assertTrue(expected.message!!.contains("signed out"))
         }
+    }
+
+    @Test fun coroutineCancellationDoesNotMarkAnActiveSessionUnavailable() = runBlocking {
+        val controller = NeoSessionController(NeoFreshIdentityTokenSource {
+            throw CancellationException("caller cancelled")
+        })
+        controller.activate()
+        try {
+            controller.freshToken()
+            throw AssertionError("cancellation must propagate")
+        } catch (expected: CancellationException) {
+            assertTrue(expected.message!!.contains("cancelled"))
+        }
+        assertEquals(NeoSessionState.READY, controller.state)
     }
 
     @Test fun signOutDuringCredentialAcquisitionRejectsReturnedToken() = runBlocking {

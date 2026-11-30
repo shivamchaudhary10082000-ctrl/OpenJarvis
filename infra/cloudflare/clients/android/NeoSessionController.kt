@@ -1,5 +1,7 @@
 package com.neo.client
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * App-owned identity/session boundary. Google Credential Manager remains the host UI
  * concern; this class deliberately keeps ID tokens transient and never persists them.
@@ -30,6 +32,11 @@ class NeoSessionController(private val source: NeoFreshIdentityTokenSource) {
             require(token.isNotBlank()) { "Identity token source returned an empty token" }
             state = NeoSessionState.READY
             return token
+        } catch (cancelled: CancellationException) {
+            // Coroutine cancellation is not an authentication failure. Preserve
+            // the active session state while still propagating structured cancellation.
+            state = if (active) NeoSessionState.READY else NeoSessionState.SIGNED_OUT
+            throw cancelled
         } catch (error: Exception) {
             state = if (active) NeoSessionState.TOKEN_UNAVAILABLE else NeoSessionState.SIGNED_OUT
             throw error

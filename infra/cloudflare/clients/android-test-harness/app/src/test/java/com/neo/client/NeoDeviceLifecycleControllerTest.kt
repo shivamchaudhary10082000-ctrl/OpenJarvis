@@ -2,6 +2,7 @@ package com.neo.client
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,15 +66,30 @@ class NeoDeviceLifecycleControllerTest {
         assertEquals(NeoDeviceApprovalState.UNKNOWN, fake.state)
     }
 
+    @Test fun coroutineCancellationPropagatesWithoutInvalidatingApprovedDevice() = runBlocking {
+        val fake = FakeRepository().apply { state = NeoDeviceApprovalState.APPROVED; cancelNext = true }
+        val controller = NeoDeviceLifecycleController(fake)
+        try {
+            controller.refresh("test")
+            fail("refresh cancellation must propagate")
+        } catch (expected: CancellationException) {
+            assertTrue(expected.message!!.contains("cancelled"))
+        }
+        assertEquals(NeoDeviceLifecycleState.APPROVED, controller.state)
+        assertEquals(NeoDeviceApprovalState.APPROVED, fake.state)
+    }
+
     private class FakeRepository : NeoDeviceRepository {
         var state = NeoDeviceApprovalState.PENDING
         var failNext = false
+        var cancelNext = false
         var heartbeatResult: Boolean? = null
         override suspend fun enroll(label: String, capabilities: List<String>): NeoDeviceApprovalState {
             if (failNext) { failNext = false; throw IllegalStateException("simulated enrollment failure") }
             return state
         }
         override suspend fun refresh(label: String, capabilities: List<String>): NeoDeviceApprovalState {
+            if (cancelNext) { cancelNext = false; throw CancellationException("refresh cancelled") }
             if (failNext) { failNext = false; throw IllegalStateException("simulated refresh failure") }
             return state
         }

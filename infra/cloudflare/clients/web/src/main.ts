@@ -51,6 +51,7 @@ function setConnected(label: string) {
   void refreshMemoryManagement();
   void refreshDeviceManagement();
   void refreshModelDiagnostics();
+  void restoreLocalChatHistory();
 }
 function addMessage(role: "user" | "assistant", content: string) {
   const empty = messagesNode.querySelector(".empty-state");
@@ -66,6 +67,20 @@ function addMessage(role: "user" | "assistant", content: string) {
   messagesNode.append(wrapper);
   messagesNode.scrollTop = messagesNode.scrollHeight;
 }
+
+async function restoreLocalChatHistory() {
+  if (!client) return;
+  try {
+    const saved = await client.loadLocalChatHistory();
+    if (!saved.length) return;
+    history = saved;
+    messagesNode.replaceChildren();
+    for (const message of saved) addMessage(message.role, message.content);
+  } catch {
+    showError("This browser could not decrypt its saved conversation. The encrypted local copy was left untouched.");
+  }
+}
+
 async function refreshMemoryManagement() {
   if (!client) return;
   memoryRefreshButton.setAttribute("disabled", "true");
@@ -335,7 +350,10 @@ form.addEventListener("submit", async event => {
       " · provider-reported model: " + reported +
       (result.neo?.fallback_used ? " · fallback used" : "");
     history.push({ role: "assistant", content: answer });
+    if (history.length > 100) history = history.slice(-100);
     addMessage("assistant", answer);
+    try { await client.saveLocalChatHistory(history); }
+    catch { showError("Reply received, but this browser could not save the encrypted local conversation."); }
   } catch (error) {
     history.pop();
     const message = error instanceof Error ? error.message : "Chat request failed";
@@ -353,8 +371,10 @@ form.addEventListener("submit", async event => {
     input.focus();
   }
 });
-clearButton.addEventListener("click", () => {
+clearButton.addEventListener("click", async () => {
   history = [];
+  try { await client?.clearLocalChatHistory(); }
+  catch { showError("The local conversation could not be cleared from encrypted browser storage."); }
   messagesNode.replaceChildren();
   const empty = document.createElement("div");
   empty.className = "empty-state";

@@ -1,112 +1,77 @@
 # NEO Worker security review and disposable staging readiness
 
-Status: 2026-11-28. This is an engineering readiness review, not a production-readiness approval.
+**Status date:** 2026-11-30. This is an engineering readiness review, not a production approval.
 
-## Scope
+## Scope and boundary
 
-- Repository: shivamchaudhary10082000-ctrl/OpenJarvis.
-- Branch: neo/foundation-architecture.
-- PR #1 remains Draft, open, unmerged, and targeted at main.
-- The main branch, production, billing, paid providers, and the separate Supabase project remain untouched.
+- Repository: `shivamchaudhary10082000-ctrl/OpenJarvis`.
+- Branch: `neo/foundation-architecture`; PR #1 remains Draft, open, and unmerged.
+- Reviewed branch head: `87ae1c28e84fbe1ce39c01a332675f8fca925628`.
+- `main`, production, billing, paid inference, and the separate Supabase project were not changed.
 
-## Current code-level verification
+## Latest CI evidence
 
-Worker CI run #46104374656 (run 406) completed successfully on the reviewed branch head before this documentation update:
+All listed workflows on the reviewed branch head completed successfully:
 
-- OpenAPI lint, TypeScript check, and Wrangler deployment dry-run passed.
-- Vitest: 3 files, 76 tests passed.
-- Browser persistence: 15/15 passed across Chromium, Firefox, and WebKit.
-
-The authentication integration tests use mocked OIDC/JWKS and local SQLite-backed D1. They exercise one-use challenge and nonce handling, a Google-shaped RS256 token, P-256 browser-device enrollment, hash-only session-token persistence, Secure/HttpOnly/SameSite=Strict browser session issuance, signed same-origin heartbeat, logout and revocation, cross-origin rejection, and the fail-closed no-provider chat response. They do not prove a real Google login, live Cloudflare D1, or live authenticated chat.
+- [CI run 46307338794](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338794): Python/Linux/Windows, Rust, lint, Bandit, Semgrep and dependency/advisory jobs passed.
+- [NEO Worker run 46307338673](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338673): OpenAPI lint, TypeScript checks, Wrangler dry-run, npm audit at moderate level and Vitest passed; browser persistence was **15/15** across Chromium, Firefox and WebKit.
+- [Exact migration-chain rehearsal 46307338788](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338788): all 12 SQL migrations ran against isolated SQLite; integrity and foreign-key checks passed; 34 schema objects and provider-budget, OIDC challenge-rate-limit, browser-session and memory-idempotency assertions passed. This was not a remote D1 write.
+- [Android harness 46307338706](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338706): unit and emulator-instrumentation jobs passed. This is emulator evidence, not a physical-phone sync or revocation test.
+- [Memory safety 46307338686](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338686), [Web Alpha 46307338866](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338866), [Frontend CI 46307338775](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338775), [Installer integration 46307338708](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338708), and [Docker validation 46307338825](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307338825) also completed successfully.
 
 ## Disposable Worker deployment and health
 
-A current engineering-branch deployment completed on 2026-11-29: workflow run #46221600638, deployed commit 1862b050bb349e4e2538f711971ad9fc43915797, Worker version 88ceb61a-9145-4966-82eb-6c2187871140. The deployment job built the browser assets, materialized the disposable config, deployed the Worker, and verified `/v1/health`. Its runner-side health probe returned:
+The latest deployment trigger at branch head, [run 46307335941](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307335941), was skipped. Its commit did not carry the explicit `[neo-staging-deploy]` marker; this is an intentional gate, not a failed deployment.
 
-- status: ok
-- environment: disposable-staging
+The latest actual deployment is [run 46305424246](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46305424246), deployed commit `abb16925b89d07661fe4d4188bc680cfac061b19`, Worker version `2bb5c2e1-7e5a-49e3-8d96-61c706dd5034`:
 
-The D1 migration job was skipped; no D1 schema was changed. This deployment and health response prove availability of the current branch Worker only. They do not prove the remote D1 schema is compatible, real Google OAuth, authenticated D1 operations, or live chat.
+- Runner-side live `GET /v1/health` returned `{"status":"ok","environment":"disposable-staging"}`.
+- Browser index/assets were served and the live Google Web client ID matched the configured repository variable.
+- D1-backed OIDC challenge issuance returned a nonce of the expected format and expiry.
+- An unauthenticated device-list request returned HTTP 401.
+- The D1 migration job was skipped.
 
-An independent probe from this environment could not resolve the workers.dev hostname. I am not claiming a second live probe.
+The health endpoint is a liveness check, not proof of authenticated database operations or memory/chat readiness. A separate probe from this execution's web-fetch environment could not access the workers.dev URL; the GitHub-runner checks above are the live evidence for this audit.
 
-## D1 migration status
+## D1 state and migration safety
 
-Exact source database:
+- Application staging D1: `neo-staging-db`, UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
+- [Remote migration run 46281250413](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46281250413) successfully applied the exact 12-file chain to that disposable D1 and verified the migration listing, critical tables, triggers and session indexes.
+- The current approval file is `PREFLIGHT_ONLY`. No migration was run during this audit.
+- [Source/recovery comparison run 46269676468](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46269676468) recorded matching schema and rows and a remote recovery foreign-key check with no violations. The compared source contained only `d1_migrations`; it was an uninitialized-source recovery exercise, not a populated application-data backup.
+- Local source-export SQLite integrity and foreign-key checks passed. Cloudflare denied remote `PRAGMA integrity_check` with `SQLITE_AUTH`; this remains a platform limitation, not a claim of remote integrity verification.
+- Recovery D1 remains separate and has not been migrated.
 
-- Database: neo-staging-db
-- UUID: dd4c03d6-a286-4ac9-abbc-8f162b692acc
+The current 12-file chain is also covered by the isolated SQLite rehearsal above. Never infer that local SQLite tests modify or prove the live D1.
 
-The latest retrieved read-only preflight is run #45910522233:
+## Authentication and device security
 
-- The exact source UUID was verified.
-- A Time Travel bookmark was obtained.
-- SQL export was completed on the ephemeral runner, with Wrangler output suppressed to avoid exposing a temporary signed URL.
-- At that time, migrations 0001–0011 were pending.
-- The preflight skipped all schema writes; no migration was applied.
+- The primary browser identity path is Google OIDC. The Worker validates RS256 signatures against Google JWKS, issuer, audience, time claims and the one-use challenge/nonce.
+- Browser sessions use the `__Host-neo_session` cookie with Secure, HttpOnly and SameSite=Strict attributes, idle and absolute expiry, hashed server-side token persistence, device/key binding and revocation checks.
+- Protected device requests require P-256 proof, a timestamp window and one-use nonce; account-level rate limits are enforced.
+- Code-level OIDC/session/security tests use mocked provider tokens and local SQLite-backed D1. The staging smoke test above verifies challenge issuance and unauthenticated rejection, but does not verify all authenticated operations.
+- PR #1 records owner-side Google sign-in, browser-session resolution and first-browser enrolment on 30 November. That owner test is not independently replayed by the deployment job. Cross-device revocation propagation, live session resume/logout and authenticated memory/chat operations remain unverified.
 
-Migration 0012 was added after that preflight. The remote migration list has not been rechecked against the current 12-file chain. Do not assume a current pending count until another read-only preflight.
+## AI-provider isolation and privacy
 
-The migration approval file remains NO. The restore attestation remains RESTORE_VERIFIED=NO.
+- The deployed Worker configuration is still fail-closed: provider model/URL are unset, monthly spend and token limits are zero, voice budgets are zero, and the chat path returns `model_unconfigured`. No API key was supplied or configured.
+- The branch's newer disposable template is prepared for a **Gemini Free Tier test only**, with an internal paid-tier-equivalent shadow ceiling of $0.10/month, 50,000 input tokens, 10,000 output tokens, 8,000 prompt bytes and 256 output tokens per request. Voice and backup providers remain disabled. That template has not been deployed.
+- Before any test-provider activation, the owner must verify in AI Studio that the key/project is Free Tier and Google Cloud Billing is not linked. Google's Free Tier may use prompts/responses for product improvement and human review; do not submit patient/health, confidential, credential or private-memory data.
+- No billing change, paid provider, or inference activation occurred.
 
-## Migration and recovery verification on an isolated environment
+## Remaining work / blockers
 
-NEO exact D1 migration SQLite rehearsal run #46104374713 passed:
-
-- The remote migration gate's allow-list matches the exact 12-file migration chain.
-- All 12 migration SQL files executed against isolated SQLite.
-- 34 schema objects were created.
-- Foreign-key checks and SQLite integrity check passed.
-- The rehearsal verified provider reservation accounting, over-budget rejection, settlement, release, and migration 0012's immutable terminal-reservation trigger.
-
-This is isolated SQLite evidence only. It did not connect to or change Cloudflare D1.
-
-NEO encrypted D1 backup artifact rehearsal run #46104374770 also passed:
-
-- SQL-import sanitizer removed transaction wrappers and the reserved _cf_KV table in a synthetic fixture.
-- A synthetic database was encrypted before artifact upload.
-- Artifact download and checksum verification passed.
-- Tampering was detected.
-- Decryption, isolated SQLite restore, integrity, and foreign-key validation passed.
-
-This is a synthetic pipeline rehearsal, not a backup or restore of the real staging D1.
-
-## Backup and recovery gate
-
-The recovery design does not depend on R2:
-
-- The backup-only workflow requires a separate, narrowly scoped source-D1 export credential and the owner's public age recipient.
-- It exports SQL, encrypts before upload, and uploads ciphertext, checksum, and metadata only.
-- The private age identity remains owner-held and offline; it must never be placed in GitHub, repository files, chat, or runner storage.
-- The owner-local restore script requires a separate token scoped only to the recovery D1. It validates the exact target UUID and empty-target precondition, restores only to the recovery database, and compares schema and table contents with the decrypted source.
-- Migration apply remains separate and requires the exact backup artifact plus owner-local restore attestation. The current approval label is APPLY_0001_0012; both approval and restore attestation remain NO.
-
-No real staging backup, owner-local decryption, or restore to the recovery D1 has been demonstrated.
-
-## Authentication readiness
-
-- The Google Web client ID variable was present and passed the format check during staging preflight.
-- Real Google browser OAuth, authorized-origin behavior, test-user configuration, and session issuance/resume/revocation against live D1 have not been verified.
-- The code-level OIDC/security tests are mocked and local-D1 tests.
-- The current deployed Worker is stale relative to the branch; the live health probe did not exercise the current branch's authentication or D1 schema.
-
-## Provider isolation and spending
-
-The disposable Worker configuration keeps provider URLs and model names unset and all spend/token/voice budgets at zero. The tested chat path returns model_unconfigured without an upstream call. No paid provider or billing activation was performed.
-
-## Required next steps
-
-1. Confirm or create a source-D1 export token scoped only to neo-staging-db and a separate recovery-D1 token scoped only to neo-staging-recovery-test. Do not reuse the previously inspected account-wide D1 Write token.
-2. Create/retain the owner-held age identity offline and place only its public recipient in the GitHub variable.
-3. Run the separate backup-only workflow, download the exact ciphertext artifact to the owner's device, and verify its checksum.
-4. Decrypt locally and restore to the separate recovery D1; capture schema, row comparison, integrity, and foreign-key evidence.
-5. Only after that evidence is reviewed, obtain explicit owner approval for a fresh preflight and any migration apply. No apply is authorized here.
-6. After remote migration and schema verification, perform a real Google OAuth round-trip, device enrollment, session issue/resume/logout/revocation, and authenticated safe no-provider smoke test.
+1. Owner-side verification of the AI Studio Free Tier and unlinked-billing state before any provider key is configured.
+2. Live authenticated session resume/logout and server-side revocation, including propagation to a second device.
+3. Complete encrypted-memory approve/reject/delete lifecycle, chat retrieval and persistent conversation history.
+4. Physical Android enrollment/sync/reboot/offline/replay and revocation checks.
+5. Voice, offline model fallback, delegation and cross-device continuity.
+6. Review CSP/security headers and perform an independent security assessment before wider use.
 
 ## Explicit non-claims
 
-- No remote D1 migration has been applied.
-- No durable real-staging backup or recovery restore has been proven.
-- No real Google sign-in or live session/authenticated chat has been proven.
-- The current branch Worker has not been deployed to staging.
-- No paid AI provider, billing, production, main-branch merge, or separate Supabase project has been touched.
+- No production-ready or independent penetration-test approval.
+- No populated user-data backup/recovery rehearsal.
+- No independently replayed authenticated cross-device revocation test.
+- No live provider response, persistent chat, memory retrieval in AI, voice, offline or delegation completion.
+- No main merge, production deployment, billing change or paid inference.

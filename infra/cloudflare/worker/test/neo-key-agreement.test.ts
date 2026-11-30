@@ -27,10 +27,14 @@ describe("NEO P-256 ECDH key agreement", () => {
     const recipient = await createDeviceKeyAgreementIdentity(), other = await createDeviceKeyAgreementIdentity();
     const envelope = await wrapAccountMemoryKey(crypto.getRandomValues(new Uint8Array(32)), recipient.publicKeyJwk, account, deviceA, 1);
     await expect(unwrapAccountMemoryKey(envelope, other.privateKey, account, deviceA, 1)).rejects.toThrow();
-    const changedSalt = { ...envelope, hkdf_salt: envelope.hkdf_salt.slice(0, -1) + (envelope.hkdf_salt.endsWith("A") ? "B" : "A") };
+    const changedSalt = { ...envelope, hkdf_salt: (envelope.hkdf_salt.startsWith("A") ? "B" : "A") + envelope.hkdf_salt.slice(1) };
     await expect(unwrapAccountMemoryKey(changedSalt, recipient.privateKey, account, deviceA, 1)).rejects.toThrow();
-    const changedCiphertext = { ...envelope, ciphertext: envelope.ciphertext.slice(0, -1) + (envelope.ciphertext.endsWith("A") ? "B" : "A") };
+    const changedCiphertext = { ...envelope, ciphertext: (envelope.ciphertext.startsWith("A") ? "B" : "A") + envelope.ciphertext.slice(1) };
     await expect(unwrapAccountMemoryKey(changedCiphertext, recipient.privateKey, account, deviceA, 1)).rejects.toThrow();
+    const changedNonce = { ...envelope, nonce: (envelope.nonce.startsWith("A") ? "B" : "A") + envelope.nonce.slice(1) };
+    await expect(unwrapAccountMemoryKey(changedNonce, recipient.privateKey, account, deviceA, 1)).rejects.toThrow();
+    const changedEphemeral = { ...envelope, ephemeral_public_key_jwk: { ...envelope.ephemeral_public_key_jwk, x: (String(envelope.ephemeral_public_key_jwk.x).startsWith("A") ? "B" : "A") + String(envelope.ephemeral_public_key_jwk.x).slice(1) } };
+    await expect(unwrapAccountMemoryKey(changedEphemeral, recipient.privateKey, account, deviceA, 1)).rejects.toThrow();
   });
   it("rejects invalid account keys and malformed public JWKs", async () => {
     const recipient = await createDeviceKeyAgreementIdentity();

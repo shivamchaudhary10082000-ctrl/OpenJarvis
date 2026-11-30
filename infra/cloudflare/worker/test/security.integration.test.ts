@@ -279,7 +279,7 @@ describe("D1-backed Access and device proof", () => {
     }), googleBindings);
     expect(enrolled.status).toBe(201);
     const setCookie = enrolled.headers.get("set-cookie") || "";
-    expect(setCookie).toMatch(/^__Host-neo_session=[a-f0-9]{48}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
+    expect(setCookie).toMatch(/^__Host-neo_session=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/);
     const rawSession = setCookie.split(";")[0].split("=")[1];
     const sessionHash = await sha256Text(rawSession);
     const stored = await bindings.DB.prepare("SELECT session_hash,account_id,device_id,public_key_hash,expires_at,absolute_expires_at FROM browser_sessions WHERE session_hash=?")

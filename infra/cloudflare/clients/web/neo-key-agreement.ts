@@ -5,7 +5,10 @@ export type DeviceKeyAgreementIdentity = { privateKey: CryptoKey; publicKeyJwk: 
 export type AccountKeyEnvelope = { protocol: typeof KEY_ENVELOPE_PROTOCOL; algorithm: typeof KEY_AGREEMENT_ALGORITHM; account_id: string; recipient_device_id: string; key_version: number; ephemeral_public_key_jwk: JsonWebKey; hkdf_salt: string; nonce: string; ciphertext: string };
 const encoder = new TextEncoder();
 const toB64u = (bytes: Uint8Array) => { let binary = ""; for (const byte of bytes) binary += String.fromCharCode(byte); return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""); };
-const fromB64u = (value: string) => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
+const fromB64u = (value: string) => {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid base64url value");
+  return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
+};
 const ownedBuffer = (bytes: Uint8Array): ArrayBuffer => { const copy = new Uint8Array(bytes.byteLength); copy.set(bytes); return copy.buffer; };
 export function canonicalEcdhPublicJwk(value: JsonWebKey): JsonWebKey {
   if (!value || value.kty !== "EC" || value.crv !== "P-256" || typeof value.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.x) || typeof value.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.y) || typeof value.d === "string") throw new Error("Invalid P-256 ECDH public key");

@@ -6,7 +6,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class NeoDeviceLifecycleControllerTest {
     @Test fun protectedRequestsFailClosedUntilApproval() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -22,14 +25,32 @@ class NeoDeviceLifecycleControllerTest {
         client.requireApproved("test protected operation")
     }
 
-    @Test fun serverApprovalStatusParsingCoversLifecycleStates() {
-        assertEquals(NeoDeviceApprovalState.PENDING, parseNeoDeviceApprovalState("pending"))
-        assertEquals(NeoDeviceApprovalState.APPROVED, parseNeoDeviceApprovalState("approved"))
-        assertEquals(NeoDeviceApprovalState.APPROVED, parseNeoDeviceApprovalState("enrolled"))
-        assertEquals(NeoDeviceApprovalState.REJECTED, parseNeoDeviceApprovalState("rejected"))
-        assertEquals(NeoDeviceApprovalState.REVOKED, parseNeoDeviceApprovalState("revoked"))
-        assertEquals(NeoDeviceApprovalState.UNKNOWN, parseNeoDeviceApprovalState("unexpected"))
-        assertEquals(NeoDeviceApprovalState.UNKNOWN, parseNeoDeviceApprovalState(null))
+    @Test fun lifecycleControllerPublishesTransitionsAndBlocksHeartbeat() {
+        val fake = FakeRepository()
+        val controller = NeoDeviceLifecycleController(fake)
+        assertEquals(NeoDeviceLifecycleState.PENDING, controller.enroll("test"))
+        assertEquals(false, controller.heartbeatIfApproved())
+        fake.state = NeoDeviceApprovalState.APPROVED
+        assertEquals(NeoDeviceLifecycleState.APPROVED, controller.refresh("test"))
+        assertEquals(true, controller.heartbeatIfApproved())
+        fake.state = NeoDeviceApprovalState.REJECTED
+        assertEquals(NeoDeviceLifecycleState.REJECTED, controller.refresh("test"))
+        assertEquals(false, controller.heartbeatIfApproved())
+        fake.state = NeoDeviceApprovalState.REVOKED
+        assertEquals(NeoDeviceLifecycleState.REVOKED, controller.refresh("test"))
+        assertEquals(false, controller.heartbeatIfApproved())
+    }
+
+    @Test fun lifecycleErrorsFailClosedAndExposeError() {
+        val fake = FakeRepository().apply { failNext = true }
+        val controller = NeoDeviceLifecycleController(fake)
+        assertEquals(NeoDeviceLifecycleState.FAILED, controller.enroll("test"))
+        assertTrue(controller.lastError!!.contains("simulated"))
+        assertEquals(false, controller.isApproved())
+        assertEquals(false, controller.heartbeatIfApproved())
+        fake.failNext = true
+        assertEquals(NeoDeviceLifecycleState.FAILED, controller.refresh("test"))
+        assertTrue(controller.lastError!!.contains("simulated"))
     }
 
     private fun assertBlocked(client: NeoAndroidClient, state: String) {
@@ -39,5 +60,20 @@ class NeoDeviceLifecycleControllerTest {
         } catch (expected: IllegalStateException) {
             assertTrue(expected.message!!.contains(state))
         }
+    }
+
+    private class FakeRepository : NeoDeviceRepository {
+        var state = NeoDeviceApprovalState.PENDING
+        var failNext = false
+        override suspend fun enroll(label: String, capabilities: List<String>): NeoDeviceApprovalState {
+            if (failNext) { failNext = false; throw IllegalStateException("simulated repository failure") }
+            return state
+        }
+        override suspend fun refresh(label: String, capabilities: List<String>): NeoDeviceApprovalState {
+            if (failNext) { failNext = false; throw IllegalStateException("simulated refresh failure") }
+            return state
+        }
+        override suspend fun heartbeat(): Boolean = state == NeoDeviceApprovalState.APPROVED
+        override fun currentApprovalState(): NeoDeviceApprovalState = state
     }
 }

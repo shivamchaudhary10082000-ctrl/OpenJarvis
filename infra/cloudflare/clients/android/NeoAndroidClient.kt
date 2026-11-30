@@ -72,7 +72,8 @@ class NeoAndroidClient(
     accountScope: String,
     private val identity: NeoDeviceIdentity = NeoDeviceIdentity("neo-device-p256-${neoAccountScopeHash(accountScope)}"),
     private val http: OkHttpClient = OkHttpClient(),
-    private val offlineStore: NeoOfflineStore = NeoOfflineStore(context, accountScope)
+    private val offlineStore: NeoOfflineStore = NeoOfflineStore(context, accountScope),
+    private val keyAgreement: NeoDeviceKeyAgreement = NeoDeviceKeyAgreement("neo-device-ecdh-${neoAccountScopeHash(accountScope)}")
 ) {
     companion object {
         /**
@@ -121,6 +122,24 @@ class NeoAndroidClient(
             .put("public_key_jwk", JSONObject(identity.publicJwk()))
             .put("capabilities", org.json.JSONArray(capabilities))
             .toString()
+    }
+
+    /** Bind the separate ECDH public key after successful device enrollment. */
+    suspend fun bindKeyAgreement(): JSONObject {
+        val body = JSONObject()
+            .put("protocol", NeoDeviceKeyAgreement.KEY_AGREEMENT_PROTOCOL)
+            .put("algorithm", NeoDeviceKeyAgreement.ALGORITHM)
+            .put("public_key_jwk", keyAgreement.publicJwk())
+            .toString()
+        val response = signedRequest("POST", "/devices/key-agreement", body.toByteArray(Charsets.UTF_8), "application/json")
+        response.use {
+            if (!it.isSuccessful) throw IllegalStateException("NEO ECDH key binding failed: HTTP ${it.code}")
+            val payload = JSONObject(it.body?.string() ?: "{}")
+            require(payload.optString("fingerprint") == keyAgreement.fingerprint()) {
+                "NEO returned a mismatched ECDH public-key fingerprint"
+            }
+            return payload
+        }
     }
 
     suspend fun enrol(label: String, capabilities: List<String> = emptyList()): okhttp3.Response {

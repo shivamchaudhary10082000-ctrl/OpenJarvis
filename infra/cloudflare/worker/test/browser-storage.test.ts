@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NeoDeviceClient } from "../../clients/web/neo-client";
+import { ecdhPublicKeyFingerprint } from "../../clients/web/neo-key-agreement";
 
 // Node's WebCrypto CryptoKey is not structured-cloneable in every Node runtime,
 // while real browsers support storing CryptoKey in IndexedDB. Preserve CryptoKey
@@ -143,18 +144,25 @@ describe("browser IndexedDB persistence and recovery", () => {
 
   it("uses same-origin Access cookies for first device enrolment without a JavaScript bearer token", async () => {
     const client = await NeoDeviceClient.create("https://neo.test", undefined, account());
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(
-      JSON.stringify({ status: "enrolled" }),
-      { status: 201, headers: { "content-type": "application/json" } },
-    ));
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/devices/key-agreement")) {
+        const body = JSON.parse(String(init?.body)) as { public_key_jwk: JsonWebKey };
+        return new Response(JSON.stringify({ fingerprint: await ecdhPublicKeyFingerprint(body.public_key_jwk) }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: "enrolled", session_type: "browser" }), { status: 201 });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await client.enrol("Browser cookie device", "browser");
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(init.credentials).toBe("same-origin");
-    expect(new Headers(init.headers).get("authorization")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://neo.test/v1/devices");
+    expect(String(fetchMock.mock.calls[1][0])).toBe("https://neo.test/v1/devices/key-agreement");
+    for (const call of fetchMock.mock.calls) {
+      const init = call[1] as RequestInit;
+      expect(init.credentials).toBe("same-origin");
+      expect(new Headers(init.headers).get("authorization")).toBeNull();
+    }
   });
 
   it.each([401, 403])("keeps queued ciphertext intact when authentication is blocked with HTTP %s", async (status) => {
@@ -214,26 +222,26 @@ describe("browser IndexedDB persistence and recovery", () => {
     let issued = 0;
     const accessToken = async () => `ephemeral-access-token-${++issued}`;
     const client = await NeoDeviceClient.create("https://neo.test", accessToken, scope);
-    const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "enrolled" }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      }))
-      .mockResolvedValue(new Response("{}", { status: 200 }));
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/devices/key-agreement")) {
+        const body = JSON.parse(String(init?.body)) as { public_key_jwk: JsonWebKey };
+        return new Response(JSON.stringify({ fingerprint: await ecdhPublicKeyFingerprint(body.public_key_jwk) }), { status: 200 });
+      }
+      if (String(input).endsWith("/devices")) return new Response(JSON.stringify({ status: "enrolled" }), { status: 201 });
+      return new Response("{}", { status: 200 });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
-    await client.enrol("Browser token device", "browser");
+    await client.enrol("Android token device", "android");
     await client.request("/health");
     await client.request("/health");
 
-    expect(issued).toBe(3);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization"))
-      .toBe("Bearer ephemeral-access-token-1");
-    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("authorization"))
-      .toBe("Bearer ephemeral-access-token-2");
-    expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get("authorization"))
-      .toBe("Bearer ephemeral-access-token-3");
+    expect(issued).toBe(4);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (let index = 0; index < 4; index++) {
+      expect(new Headers(fetchMock.mock.calls[index][1]?.headers).get("authorization"))
+        .toBe("Bearer ephemeral-access-token-" + (index + 1));
+    }
 
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open("neo-device-identity", 3);

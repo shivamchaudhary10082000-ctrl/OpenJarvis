@@ -9,7 +9,7 @@
 
 Each device has two independent P-256 key pairs: ECDSA for NEO API request signatures, and ECDH for key agreement only. Never reuse one key pair for both purposes.
 
-The browser generates an ECDH pair with WebCrypto, exports only the public JWK, re-imports the private half as a non-exportable CryptoKey, and persists it in IndexedDB. Android should generate the private key in Android Keystore (hardware-backed when available).
+The browser generates an ECDH pair with WebCrypto, exports only the public JWK, re-imports the private half as a non-exportable CryptoKey, and persists it in IndexedDB. Android uses the separate `NeoDeviceKeyAgreement` Android Keystore alias and exports only its public JWK. `NeoAndroidClient.bindKeyAgreement()` submits that public key using the existing ECDSA-signed request. Android API 31+ supports Keystore `PURPOSE_AGREE_KEY`; older versions must fail closed unless a separate software-key policy is reviewed.
 
 Canonical public JWK is compact JSON, exact property order `kty,crv,x,y`, no whitespace:
 `{"kty":"EC","crv":"P-256","x":"<base64url-32-byte-x>","y":"<base64url-32-byte-y>"}`
@@ -66,7 +66,7 @@ The deterministic shared fixture is `test/fixtures/neo-key-agreement-v1.json`. I
 
 Browser and Android must both: decrypt the deterministic fixture to bytes `00..1f`; round-trip a fresh 32-byte key; reject wrong recipient private key; reject account/device/key-version substitution; reject modified ephemeral JWK, salt, nonce, AAD or ciphertext; reject malformed/non-P-256/private JWKs; verify fingerprint consistency; reject silent key replacement; and prove private ECDH key never leaves IndexedDB/Android Keystore or appears in logs/requests.
 
-The browser suite currently tests generation/non-extractability, round-trip, identity substitution, wrong key, salt/ciphertext tampering, malformed inputs, and the deterministic fixture. Worker integration tests exercise signed binding, idempotence, replacement conflict, and private/unauthenticated submission rejection.
+The browser suite tests generation/non-extractability, round-trip, identity substitution, wrong key, salt/ciphertext tampering, malformed inputs, and the deterministic fixture. Android JVM tests consume the same fixture, check fingerprint parity, and exercise round-trip/tampering; an instrumentation test checks Keystore non-exportability. Worker integration tests exercise signed binding, idempotence, replacement conflict, and private/unauthenticated submission rejection.
 
 ## Not implemented
 

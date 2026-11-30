@@ -12,6 +12,7 @@ class NeoSessionControllerTest {
             calls++
             "fresh-token-$calls"
         })
+        controller.activate()
         assertEquals("fresh-token-1", controller.freshToken())
         assertEquals(NeoSessionState.READY, controller.state)
         assertEquals("fresh-token-2", controller.tokenProvider().invoke())
@@ -24,6 +25,7 @@ class NeoSessionControllerTest {
             if (fail) throw IllegalStateException("credential unavailable")
             "fresh-token"
         })
+        controller.activate()
         assertEquals("fresh-token", controller.freshToken())
         fail = true
         try {
@@ -37,6 +39,7 @@ class NeoSessionControllerTest {
 
     @Test fun blankTokenFailsClosedAndSignOutResetsState() = runBlocking {
         val controller = NeoSessionController(NeoFreshIdentityTokenSource { " " })
+        controller.activate()
         try {
             controller.freshToken()
             throw AssertionError("blank token must fail")
@@ -45,6 +48,28 @@ class NeoSessionControllerTest {
         }
         assertEquals(NeoSessionState.TOKEN_UNAVAILABLE, controller.state)
         controller.signOut()
+        assertEquals(NeoSessionState.SIGNED_OUT, controller.state)
+        try {
+            controller.freshToken()
+            throw AssertionError("signed-out controller must not provide a token")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message!!.contains("signed out"))
+        }
+    }
+
+    @Test fun signOutDuringCredentialAcquisitionRejectsReturnedToken() = runBlocking {
+        lateinit var controller: NeoSessionController
+        controller = NeoSessionController(NeoFreshIdentityTokenSource {
+            controller.signOut()
+            "late-token"
+        })
+        controller.activate()
+        try {
+            controller.freshToken()
+            throw AssertionError("late token after sign-out must be rejected")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message!!.contains("ended"))
+        }
         assertEquals(NeoSessionState.SIGNED_OUT, controller.state)
     }
 }

@@ -673,7 +673,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (!row) return fail(404,"not_found","Memory not found");
       const t=now();
       await env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at,tombstoned_at) VALUES(?,?,?,'deleted',?,?,?,?,?,?,?,?)").bind(remove[1],expected+1,account,new Uint8Array([0]),row.payload_nonce,row.key_version,device.device_id,"tombstone",t,t,t).run();
-      return new Response(null,{status:204});
+      return new Response(null,{status:204,headers:{...apiSecurityHeaders,"cache-control":"no-store"}});
     }
     if (path === "/tasks" && req.method === "POST") {
       const x=await bodyJson<any>(req,env);

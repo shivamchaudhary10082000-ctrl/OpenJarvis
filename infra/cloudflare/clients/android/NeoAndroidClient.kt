@@ -65,6 +65,24 @@ internal fun buildNeoChatCompletionBody(
     return body.toString()
 }
 
+enum class NeoDeviceApprovalState { PENDING, APPROVED, REJECTED, REVOKED, UNKNOWN }
+
+internal fun parseNeoDeviceApprovalState(status: String?): NeoDeviceApprovalState = when (status?.lowercase()) {
+    "pending" -> NeoDeviceApprovalState.PENDING
+    "approved", "enrolled" -> NeoDeviceApprovalState.APPROVED
+    "rejected" -> NeoDeviceApprovalState.REJECTED
+    "revoked" -> NeoDeviceApprovalState.REVOKED
+    else -> NeoDeviceApprovalState.UNKNOWN
+}
+
+internal fun approvalMessage(state: NeoDeviceApprovalState): String = when (state) {
+    NeoDeviceApprovalState.PENDING -> "Pending approval. This device cannot access protected NEO features yet."
+    NeoDeviceApprovalState.APPROVED -> "Approved. This device is authorized."
+    NeoDeviceApprovalState.REJECTED -> "Rejected. Access is blocked; enrol a new device only if you trust it."
+    NeoDeviceApprovalState.REVOKED -> "Revoked. Access has been disabled."
+    NeoDeviceApprovalState.UNKNOWN -> "Unknown device state. Fail closed; protected access is unavailable."
+}
+
 class NeoAndroidClient(
     context: Context,
     private val baseUrl: String,

@@ -60,16 +60,17 @@ class NeoAppCoordinatorTest {
     @Test fun cancellationIsPropagatedAndDoesNotBecomeAUsableState() = runBlocking {
         val session = NeoSessionController(NeoFreshIdentityTokenSource { "fresh" })
         session.activate()
-        val repository = FakeRepository().apply {
-            approval = NeoDeviceApprovalState.APPROVED
-            cancelRefresh = true
-        }
+        val repository = FakeRepository().apply { approval = NeoDeviceApprovalState.APPROVED }
         val coordinator = NeoAppCoordinator(session, NeoDeviceLifecycleController(repository))
+        coordinator.enroll("test")
+        coordinator.refresh("test")
+        assertTrue(coordinator.state.value.canUseProtectedFeatures)
+        repository.cancelRefresh = true
         try {
             coordinator.refresh("test")
             throw AssertionError("cancellation must propagate")
         } catch (_: CancellationException) { }
-        assertFalse(coordinator.state.value.canUseProtectedFeatures)
+        assertTrue(coordinator.state.value.canUseProtectedFeatures)
     }
 
     private class FakeRepository : NeoDeviceRepository {

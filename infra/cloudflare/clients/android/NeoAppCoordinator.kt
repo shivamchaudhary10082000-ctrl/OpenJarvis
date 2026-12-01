@@ -13,8 +13,7 @@ data class NeoAppState(
     val lastError: String? = null
 ) {
     val canUseProtectedFeatures: Boolean
-        get() = session != NeoSessionState.SIGNED_OUT &&
-            session != NeoSessionState.TOKEN_UNAVAILABLE &&
+        get() = session == NeoSessionState.READY &&
             approval == NeoDeviceApprovalState.APPROVED &&
             device == NeoDeviceLifecycleState.APPROVED
 }

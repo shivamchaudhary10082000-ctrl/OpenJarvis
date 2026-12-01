@@ -38,6 +38,16 @@ class NeoGoogleIdTokenStoreTest {
         }
     }
 
+    @Test fun invalidReplacementCannotLeaveAnOlderTokenUsable() {
+        val store = NeoGoogleIdTokenStore { 1_000L }
+        val valid = tokenWithExpiry(1_200L)
+        store.replace(valid)
+        assertThrows(IllegalArgumentException::class.java) { store.replace("invalid") }
+        assertThrows(NeoIdentityReauthenticationRequiredException::class.java) {
+            store.requireUsableToken()
+        }
+    }
+
     @Test fun rejectsMalformedTokensWithoutRetainingThem() {
         val store = NeoGoogleIdTokenStore { 1_000L }
         assertThrows(IllegalArgumentException::class.java) { store.replace("not-a-jwt") }

@@ -18,6 +18,7 @@ class NeoGoogleIdTokenStore(
 
     @Synchronized
     fun replace(idToken: String) {
+        clear()
         val parts = idToken.split(".")
         require(parts.size == 3) { "Credential Manager returned a malformed Google ID token" }
         val payload = try {
@@ -34,6 +35,7 @@ class NeoGoogleIdTokenStore(
         expiresAt = expiry
     }
 
+    @Synchronized
     fun requireUsableToken(): String {
         val current = token ?: throw NeoIdentityReauthenticationRequiredException()
         if (expiresAt <= nowEpochSeconds() + EXPIRY_SAFETY_WINDOW_SECONDS) {

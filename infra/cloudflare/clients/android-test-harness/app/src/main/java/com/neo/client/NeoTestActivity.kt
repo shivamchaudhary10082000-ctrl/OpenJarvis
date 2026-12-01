@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.credentials.CredentialManager
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import com.neo.client.testharness.BuildConfig
@@ -33,7 +34,8 @@ class NeoTestActivity : Activity() {
     private val store by storeLazy
     private lateinit var output: TextView
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    @Volatile private var googleIdToken: String? = null
+    private val googleIdTokenStore = NeoGoogleIdTokenStore()
+    private val credentialManager by lazy { CredentialManager.create(this) }
     private var session: NeoSessionController? = null
     private var connectedClient: NeoAndroidClient? = null
     private var lifecycleController: NeoDeviceLifecycleController? = null
@@ -86,17 +88,17 @@ class NeoTestActivity : Activity() {
                 val option = GetGoogleIdOption.Builder().setFilterByAuthorizedAccounts(false)
                     .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID).setNonce(nonce).setAutoSelectEnabled(false).build()
                 val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-                val result = CredentialManager.create(this@NeoTestActivity).getCredential(this@NeoTestActivity, request)
+                val result = credentialManager.getCredential(this@NeoTestActivity, request)
                 val credential = result.credential
                 if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
                     throw IllegalStateException("Google Credential Manager returned an unsupported credential type")
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-                googleIdToken = token
+                googleIdTokenStore.replace(token)
                 // This controller centralizes token availability and fail-closed state.
                 // Credential Manager acquisition is UI-driven; this source returns the token for the current
                 // sign-in session and does not claim to silently refresh an expired token.
                 val sessionController = NeoSessionController(NeoFreshIdentityTokenSource {
-                    googleIdToken ?: throw IllegalStateException("Signed out; reauthenticate through Credential Manager")
+                    googleIdTokenStore.requireUsableToken()
                 })
                 sessionController.activate()
                 session = sessionController
@@ -114,7 +116,7 @@ class NeoTestActivity : Activity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                session?.signOut(); session = null; googleIdToken = null; appCoordinator = null
+                session?.signOut(); session = null; googleIdTokenStore.clear(); appCoordinator = null
                 connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
                 connectedClient = null; lifecycleController = null
                 output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
@@ -141,11 +143,15 @@ class NeoTestActivity : Activity() {
         appCoordinator?.signOut() ?: session?.signOut()
         connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
         session = null
-        googleIdToken = null
+        googleIdTokenStore.clear()
         connectedClient = null
         lifecycleController = null
         appCoordinator = null
         output.text = "Signed out locally. In-memory identity token cleared; protected operations require a new sign-in and enrolment."
+        activityScope.launch {
+            try { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+            catch (_: Exception) { /* Local sign-out remains complete; next sign-in is explicit. */ }
+        }
     }
 
     private fun checkIdentity() {

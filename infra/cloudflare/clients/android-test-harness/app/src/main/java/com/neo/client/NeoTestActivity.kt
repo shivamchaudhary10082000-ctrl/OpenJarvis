@@ -37,6 +37,7 @@ class NeoTestActivity : Activity() {
     private var session: NeoSessionController? = null
     private var connectedClient: NeoAndroidClient? = null
     private var lifecycleController: NeoDeviceLifecycleController? = null
+    private var appCoordinator: NeoAppCoordinator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -105,13 +106,15 @@ class NeoTestActivity : Activity() {
                 connectedClient = client
                 val controller = NeoDeviceLifecycleController(AndroidNeoDeviceRepository(client))
                 lifecycleController = controller
-                val lifecycleState = controller.enroll("NEO Android Alpha", listOf("chat", "memory.sync"))
-                if (controller.isApproved() && !controller.heartbeatIfApproved()) throw IllegalStateException("Approved-device heartbeat failed")
+                val coordinator = NeoAppCoordinator(sessionController, controller)
+                appCoordinator = coordinator
+                val lifecycleState = coordinator.enroll("NEO Android Alpha", listOf("chat", "memory.sync"))
+                if (coordinator.state.value.canUseProtectedFeatures && !coordinator.heartbeatIfApproved()) throw IllegalStateException("Approved-device heartbeat failed")
                 output.text = "Enrollment result.\nSession: ${sessionController.state}\nLifecycle: ${lifecycleState.name}\n${controller.lastError ?: approvalMessage(client.currentApprovalState())}\nAccount scope: ${account.take(24)}…\nDevice ID: ${client.deviceId}\nP-256 private key remains in Android Keystore.\nNo AI provider was called."
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                session?.signOut(); session = null; googleIdToken = null
+                session?.signOut(); session = null; googleIdToken = null; appCoordinator = null
                 connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
                 connectedClient = null; lifecycleController = null
                 output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
@@ -120,14 +123,14 @@ class NeoTestActivity : Activity() {
     }
 
     private fun refreshApproval() {
-        val controller = lifecycleController; val client = connectedClient
-        if (controller == null || client == null || session?.state == NeoSessionState.SIGNED_OUT) {
+        val controller = lifecycleController; val client = connectedClient; val coordinator = appCoordinator
+        if (controller == null || client == null || coordinator == null || session?.state == NeoSessionState.SIGNED_OUT) {
             output.text = "Sign in and enrol this device first."; return
         }
         output.text = "Refreshing approval status…"
         activityScope.launch {
-            val lifecycleState = controller.refresh("NEO Android Alpha", listOf("chat", "memory.sync"))
-            if (controller.isApproved() && !controller.heartbeatIfApproved()) {
+            val lifecycleState = coordinator.refresh("NEO Android Alpha", listOf("chat", "memory.sync"))
+            if (coordinator.state.value.canUseProtectedFeatures && !coordinator.heartbeatIfApproved()) {
                 output.text = "Approved-device heartbeat failed; authorization was invalidated."; return@launch
             }
             output.text = "Approval status refreshed.\nSession: ${session?.state}\nLifecycle: ${lifecycleState.name}\n${controller.lastError ?: approvalMessage(client.currentApprovalState())}\nDevice ID: ${client.deviceId}\nNo AI provider was called."
@@ -135,12 +138,13 @@ class NeoTestActivity : Activity() {
     }
 
     private fun signOut() {
-        session?.signOut()
+        appCoordinator?.signOut() ?: session?.signOut()
         connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
         session = null
         googleIdToken = null
         connectedClient = null
         lifecycleController = null
+        appCoordinator = null
         output.text = "Signed out locally. In-memory identity token cleared; protected operations require a new sign-in and enrolment."
     }
 

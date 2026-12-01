@@ -121,5 +121,11 @@ class NeoDeviceLifecycleController(private val repository: NeoDeviceRepository) 
         }
     }
 
+    fun invalidateForSignOut() {
+        repository.invalidateApproval()
+        state = NeoDeviceLifecycleState.UNKNOWN
+        lastError = null
+    }
+
     fun isApproved(): Boolean = state == NeoDeviceLifecycleState.APPROVED
 }

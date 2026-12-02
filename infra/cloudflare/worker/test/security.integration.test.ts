@@ -766,14 +766,29 @@ describe("D1-backed Access and device proof", () => {
     expect(remaining.results.map(row => row.nonce)).toEqual(["live-nonce-123456789"]);
   });
 
-  it("enforces the D1-backed per-account fixed-window request limit", async () => {
+  it("enforces and resets the D1-backed per-account fixed-window request limit", async () => {
     const device = await enrolDevice("rate-" + crypto.randomUUID(), "Rate test device");
-    for (let index = 0; index < 59; index++) {
-      const response = await call(device, "/v1/devices");
-      expect(response.status).toBe(200);
+    const fixedNow = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(fixedNow);
+    const rateLimitBindings = { ...bindings, MAX_REQUESTS_PER_MINUTE: "1" } as Env;
+    try {
+      // Enrollment itself consumes a request; clear that row so this test starts
+      // from a deterministic empty window and does not depend on wall-clock timing.
+      await bindings.DB.prepare("DELETE FROM api_rate_limits WHERE account_id=?").bind(device.account).run();
+
+      const allowed = await worker.fetch(await signedRequest(device, "/v1/devices"), rateLimitBindings);
+      expect(allowed.status).toBe(200);
+
+      const limited = await worker.fetch(await signedRequest(device, "/v1/devices"), rateLimitBindings);
+      expect(limited.status).toBe(429);
+
+      // The next fixed window must reset the counter and allow a fresh request.
+      clock.mockReturnValue(fixedNow + 60_000);
+      const nextWindow = await worker.fetch(await signedRequest(device, "/v1/devices"), rateLimitBindings);
+      expect(nextWindow.status).toBe(200);
+    } finally {
+      clock.mockRestore();
     }
-    const limited = await call(device, "/v1/devices");
-    expect(limited.status).toBe(429);
   });
 });
 

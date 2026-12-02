@@ -4,14 +4,20 @@ Updated: 2026-12-02
 
 ## Current verified state
 
-- Engineering branch: `neo/foundation-architecture`; PR #1 remains draft, open and unmerged.
-- Latest successful live read-only staging probe: [run 46811257981](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811257981). The already-deployed Worker returned the expected healthy disposable-staging response; browser entry asset, CSP/HSTS/nosniff headers, public Google OAuth client configuration and unauthenticated API boundaries passed.
-- The same run explicitly skipped both `deploy-disposable-staging` and `migrate-disposable-d1`. No Worker deployment, OIDC challenge issuance or D1 write was performed by the probe.
-- Latest known successful actual deployment remains [run 46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815), source commit `a598b733354424e857cf5e53ca881777a286f2e1`, Worker version `136bdfdb-2132-4b34-8532-1c3356699105`. It is older than the current engineering head.
-- Worker CI [run 46811027527](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811027527) passed: dependency audit reported zero vulnerabilities, 93 Worker tests passed, and 18 native-browser persistence tests passed across Chromium, Firefox and WebKit.
-- Frontend CI [run 46811027809](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811027809) passed: npm audit reported zero vulnerabilities, 126 tests passed, TypeScript checking passed and the production build completed.
-- Exact D1 migration rehearsal [run 46811258032](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811258032) passed its gate checks and 13-file isolated SQLite rehearsal. This is not a remote D1 migration.
-- Android unit and instrumentation checks are still queued on the latest run; the Robolectric test-runner correction is committed but must not be marked verified until those jobs complete.
+Review checkpoint: 2 December 2026, 10:35 IST.
+
+- Engineering branch: `neo/foundation-architecture`; PR #1 remains draft, open and unmerged. Reviewed head: `84c7c509e5336dd7064e32a1f5d1ab0d3d59d0ae`.
+- Latest-head workflow set: 12 of 13 workflows completed successfully. The only outstanding workflow is Desktop Build & Release [run 46813734165](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734165): validation passed; the Windows ARM64 test-installer build was still running at this checkpoint. Release/publish jobs were skipped by their workflow conditions.
+- Worker CI [run 46813734265](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734265) passed: 93 Worker tests, 18 native-browser persistence tests across Chromium/Firefox/WebKit, and npm audit with zero vulnerabilities.
+- Frontend CI [run 46813734221](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734221), Web Alpha [run 46813734195](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734195), main CI [run 46813734294](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734294), Docker validation [run 46813734111](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734111), documentation [run 46813734157](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734157), memory safety [run 46813734128](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734128), and the remaining completed checks on this head passed.
+- Android unit and instrumentation jobs both passed on [run 46813734123](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734123). Installer integration passed all five matrix jobs on [run 46813734291](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734291).
+- Latest live read-only staging probe: [run 46813734158](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734158). Its runner parsed the health response as `status=ok` and `environment=disposable-staging`; browser entry asset, CSP/HSTS/nosniff headers, public Google OAuth client configuration and unauthenticated `/v1/devices` and `/v1/model/status` HTTP 401 boundaries passed.
+- In that staging run, `deploy-disposable-staging`, `audit-staging-provider-secret-names` and `migrate-disposable-d1` were all skipped. It performed no deployment, secret-name audit, OIDC challenge issuance or D1 write. The read-only probe does not report the deployed commit or Worker version.
+- Latest known successful actual deployment remains [run 46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815), source commit `a598b733354424e857cf5e53ca881777a286f2e1`, Worker version `136bdfdb-2132-4b34-8532-1c3356699105`. It predates the reviewed engineering head.
+- Exact D1 migration rehearsal [run 46813734354](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734354) passed all 13 migration files against isolated SQLite, including migration 0013 legacy-device preservation, foreign-key checks and SQLite integrity. This is not a remote D1 migration.
+- Encrypted backup/recovery rehearsal [run 46813734219](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734219) passed only with a synthetic SQLite fixture and ephemeral test key; it used no Cloudflare credentials and did not access remote D1.
+- Remote staging D1 remains at the last verified 0001–0012 baseline; migration 0013 is pending. `D1_MIGRATION_APPROVAL.txt` is `PREFLIGHT_ONLY`, `D1_BACKUP_EXECUTION_APPROVAL.txt` is `NO`, and `D1_RESTORE_ATTESTATION.txt` is `RESTORE_VERIFIED=NO`. The historical backup was invalidated because it predates the 0001–0012 schema baseline.
+- The previous deployed Worker is documented as having a Gemini model name/URL, a USD 0.10 monthly ceiling and non-zero token/pricing limits. Whether a provider API-key secret exists is unknown because the read-only secret-name audit was skipped. The current branch's disposable config sets model names to `unset`, URLs empty and spend/token/voice ceilings to zero, but that config is not deployed. This review did not enable inference, billing or a paid provider.
 
 ## Authentication and device security
 
@@ -58,12 +64,12 @@ A manual read-only secret-name audit is available in the staging workflow. Run i
 
 ## Remaining release gates
 
-1. Complete the queued Android unit and instrumentation jobs after the Robolectric runner fix.
-2. Complete the remaining latest-head CI workflows.
-3. Run the read-only provider secret-name audit; if a provider key exists, keep the live Worker out of inference until the disabled configuration is deployed.
-4. Obtain explicit authorization before deploying the current engineering head to disposable staging. Deployment must keep the D1 migration job disabled.
-5. After that deployment, verify the deployed commit, Worker version, health, browser assets, OAuth config and authentication boundaries.
-6. Complete the real two-device authorization and revocation cycle.
-7. Before migration 0013, obtain separate backup-only approval, perform a fresh post-baseline backup/restore, and obtain separate explicit migration approval.
+1. Complete Desktop Build & Release [run 46813734165](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46813734165) and inspect its Windows ARM64 installer result.
+2. Obtain explicit owner authorization for the read-only provider secret-name audit. The workflow inputs must be `confirm_provider_secret_audit=true` and `confirm_disposable_staging=false`; the job reports only whether the two model-key names exist and never retrieves values.
+3. Do not deploy the current Worker head yet. The current deployment workflow explicitly refuses deployment unless migration 0013 has been approved, a fresh owner-local restore is attested, and a successful ancestor run applied migrations 0001–0013. A deployment-only dispatch with the migration job skipped cannot satisfy this gate.
+4. Before any remote D1 migration, separately approve backup execution, perform a fresh encrypted backup after the 0001–0012 schema baseline, complete and attest an owner-local restore, and then separately approve the exact 0001–0013 migration using the scoped migration credential. None of these approvals or operations has been performed in this review.
+5. After the required migration gate is satisfied and a separate staging-deployment authorization is given, deploy only to the disposable Worker and verify the exact source commit, Worker version, health, browser assets, OAuth config and authentication boundaries.
+6. Complete the real two-device enrollment, approval, rejection, revocation and already-issued-session invalidation cycle. Automated integration tests do not replace this physical test.
+7. Confirm the interactive Google sign-in/session-resume flow in a real browser under the deployed CSP.
 
-Production, `main`, paid AI activation and remote D1 migrations remain out of scope.
+Production, `main`, paid AI activation and unapproved remote D1 migrations remain out of scope.

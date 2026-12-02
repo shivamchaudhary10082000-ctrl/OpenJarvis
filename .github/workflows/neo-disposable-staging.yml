@@ -392,18 +392,25 @@ jobs:
           file=infra/cloudflare/D1_RESTORE_ATTESTATION.txt
           backup_run_id="$(sed -n 's/^BACKUP_RUN_ID=//p' "$file")"
           backup_sha256="$(sed -n 's/^BACKUP_SHA256=//p' "$file")"
+          baseline_run_id="$(sed -n 's/^SOURCE_SCHEMA_BASELINE_RUN_ID=//p' "$file")"
           [[ "$backup_run_id" =~ ^[0-9]+$ ]] || { echo "::error::Restore attestation must include a numeric backup run ID."; exit 1; }
           [[ "$backup_sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Restore attestation must include a SHA-256 hash."; exit 1; }
+          [[ "$baseline_run_id" =~ ^[0-9]+$ ]] || { echo "::error::Restore attestation must identify the latest successful remote schema-migration run."; exit 1; }
           echo "backup_run_id=$backup_run_id" >> "$GITHUB_OUTPUT"
           echo "backup_sha256=$backup_sha256" >> "$GITHUB_OUTPUT"
+          echo "baseline_run_id=$baseline_run_id" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$backup_run_id" > /tmp/neo-backup-run.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run_id" > /tmp/neo-d1-baseline-run.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";
           const r=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));
+          const baseline=JSON.parse(fs.readFileSync("/tmp/neo-d1-baseline-run.json","utf8"));
           if(r.path!==".github/workflows/neo-encrypted-d1-backup.yml")throw new Error("Restore attestation references a run that is not the encrypted D1 backup workflow");
           if(r.conclusion!=="success"||r.status!=="completed")throw new Error("Referenced encrypted backup run did not succeed");
           if(r.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(r.event))throw new Error("Referenced backup run was not created on the engineering branch by an allowed event");
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, "backup_commit="+r.head_sha+"\nbackup_attempt="+r.run_attempt+"\n");
+          if(baseline.path!==".github/workflows/neo-disposable-staging.yml"||baseline.conclusion!=="success"||baseline.status!=="completed"||baseline.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(baseline.event))throw new Error("Source schema baseline does not reference a successful disposable migration workflow on the engineering branch");
+          if(!baseline.completed_at||Date.parse(r.created_at)<=Date.parse(baseline.completed_at))throw new Error("Encrypted backup predates the latest recorded remote schema migration; create and restore a fresh backup first");
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, "backup_commit="+r.head_sha+"\nbackup_attempt="+r.run_attempt+"\nbaseline_completed_at="+baseline.completed_at+"\n");
           NODE
 
       - name: Download the exact backup artifact cited by restore attestation
@@ -443,6 +450,8 @@ jobs:
             echo "- Encrypted backup SHA-256: $actual"
             echo "- Source D1 UUID: $EXPECTED_D1_ID"
             echo "- Recovery D1 UUID: a426343d-7c85-4441-a46a-7b7cead38ceb"
+            echo "- Latest schema baseline workflow: ${{ steps.restore_attestation.outputs.baseline_run_id }}"
+            echo "- Baseline completed UTC: ${{ steps.restore_attestation.outputs.baseline_completed_at }}"
             echo "- Owner-local restore: explicitly attested"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -483,7 +492,7 @@ jobs:
 
       - name: Cleanup backup attestation download
         if: always()
-        run: rm -rf /tmp/neo-staging-restore-attestation /tmp/neo-backup-run.json
+        run: rm -rf /tmp/neo-staging-restore-attestation /tmp/neo-backup-run.json /tmp/neo-d1-baseline-run.json
 
       - name: Confirm preflight-only run made no schema changes
         if: steps.approval.outputs.apply != 'true'

@@ -51,19 +51,22 @@ jobs:
           assert gate_files == migration_files, f"Remote gate allow-list differs from tested migrations: {gate_files}"
           baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
           assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
-          assert "12/12 migrations pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the isolated rehearsal result"
-          assert "all 12 migrations were successfully applied to the disposable application staging D1" in baseline, "Baseline must document the verified staging application"
+          assert "13/13 migration files pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the exact 13-file isolated rehearsal result"
+          assert "migrations 0001–0012 were successfully applied to the disposable application staging D1; migration 0013 remains pending" in baseline, "Baseline must distinguish the remote 12-migration schema from pending 0013"
           assert "Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
           assert "APPLY_0001_0013" in gate, "Migration approval label is not aligned to 0013"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
           assert approval == "PREFLIGHT_ONLY", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"
-          attestation = open("infra/cloudflare/D1_RESTORE_ATTESTATION.txt", encoding="utf-8").read().splitlines()
-          assert "RESTORE_VERIFIED=YES" in attestation, "Recovery attestation must reflect verified recovery"
-          assert "SOURCE_D1_UUID=dd4c03d6-a286-4ac9-abbc-8f162b692acc" in attestation
-          assert "RECOVERY_D1_UUID=a426343d-7c85-4441-a46a-7b7cead38ceb" in attestation
+          attestation = dict(line.split("=", 1) for line in open("infra/cloudflare/D1_RESTORE_ATTESTATION.txt", encoding="utf-8").read().splitlines() if "=" in line)
+          assert attestation.get("RESTORE_VERIFIED") == "NO", "Stale pre-migration recovery proof must remain invalidated"
+          assert attestation.get("BACKUP_RUN_ID") == "" and attestation.get("BACKUP_SHA256") == "", "Invalidated recovery proof must not retain an active backup identity"
+          assert attestation.get("SOURCE_SCHEMA_BASELINE_RUN_ID") == "46281250413", "Restore proof must identify the latest successful remote schema migration"
+          assert attestation.get("INVALIDATED_BACKUP_RUN_ID") == "46057674341", "Historical pre-migration backup identity must remain auditable"
+          assert attestation.get("SOURCE_D1_UUID") == "dd4c03d6-a286-4ac9-abbc-8f162b692acc"
+          assert attestation.get("RECOVERY_D1_UUID") == "a426343d-7c85-4441-a46a-7b7cead38ceb"
           print(f"PASS migration gate allow-list matches {len(migration_files)} exact files")
-          print("PASS remote migration approval remains NO and restore attestation remains NO")
+          print("PASS remote migration approval remains PREFLIGHT_ONLY and restore attestation remains NO")
           PY
 
       - name: Execute exact migration files against isolated SQLite

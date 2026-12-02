@@ -1,70 +1,69 @@
-# NEO Worker security review and disposable staging readiness
+# NEO disposable staging security readiness
 
-**Status date:** 30 November 2026  
-**Engineering branch:** `neo/foundation-architecture`  
-**PR #1:** Draft, open, unmerged.  
-**Scope:** disposable Cloudflare staging and browser Alpha only; not production approval.
+Updated: 2026-12-02
 
-## Latest test evidence
+## Current verified state
 
-- Worker CI [46370729840](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729840): passed OpenAPI lint, TypeScript, Wrangler dry-run, 83 Worker tests, 18 browser persistence tests across Chromium/Firefox/WebKit, and explicit `npm audit --audit-level=moderate`; audit reported 0 vulnerabilities.
-- Web Alpha [46370729906](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729906): passed browser build and verified the Cloudflare `_headers` file is present in `dist`.
-- Memory safety [46370729825](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729825): passed.
-- Exact 12-file migration chain [46370729758](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729758): passed isolated SQLite rehearsal; no remote D1 write.
-- Encrypted backup artifact rehearsal [46370729912](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46370729912): passed with a synthetic database fixture and ephemeral key. This does not prove populated live application-data recovery.
+- Engineering branch: `neo/foundation-architecture`; PR #1 remains draft, open and unmerged.
+- Latest successful live read-only staging probe: [run 46811257981](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811257981). The already-deployed Worker returned the expected healthy disposable-staging response; browser entry asset, CSP/HSTS/nosniff headers, public Google OAuth client configuration and unauthenticated API boundaries passed.
+- The same run explicitly skipped both `deploy-disposable-staging` and `migrate-disposable-d1`. No Worker deployment, OIDC challenge issuance or D1 write was performed by the probe.
+- Latest known successful actual deployment remains [run 46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815), source commit `a598b733354424e857cf5e53ca881777a286f2e1`, Worker version `136bdfdb-2132-4b34-8532-1c3356699105`. It is older than the current engineering head.
+- Worker CI [run 46811027527](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811027527) passed: dependency audit reported zero vulnerabilities, 93 Worker tests passed, and 18 native-browser persistence tests passed across Chromium, Firefox and WebKit.
+- Frontend CI [run 46811027809](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811027809) passed: npm audit reported zero vulnerabilities, 126 tests passed, TypeScript checking passed and the production build completed.
+- Exact D1 migration rehearsal [run 46811258032](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46811258032) passed its gate checks and 13-file isolated SQLite rehearsal. This is not a remote D1 migration.
+- Android unit and instrumentation checks are still queued on the latest run; the Robolectric test-runner correction is committed but must not be marked verified until those jobs complete.
 
-## Latest disposable deployment
+## Authentication and device security
 
-Deployment [46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815) succeeded. Deployed Worker version: `136bdfdb-2132-4b34-8532-1c3356699105`.
+Automated Worker integration coverage includes:
 
-Runner-side live checks verified:
-- `GET /v1/health` returned `{"status":"ok","environment":"disposable-staging"}`;
-- browser index/assets and Google Web OAuth client configuration;
-- D1-backed OIDC challenge nonce format and expiry;
-- unauthenticated device and model-diagnostics endpoints returned HTTP 401;
-- static browser CSP, HSTS, nosniff, X-Frame-Options and COOP headers;
-- restrictive CSP and nosniff on Worker-generated API responses.
+- Google OIDC issuer, audience, signature, expiry, nonce and single-use challenge checks.
+- Browser session creation, hashing, expiry and logout.
+- P-256 device request proofs and replay rejection.
+- Pending device enrollment and trusted-device approval.
+- Device rejection and account isolation.
+- Device revocation, revocation of device sessions and rejection of subsequent requests.
+- Per-account fixed-window rate limiting.
+- Provider budget and reservation enforcement.
 
-The `migrate-disposable-d1` job was skipped. No D1 migration was run.
+The rate-limit integration test was made deterministic: it now uses a one-request test limit, a fixed clock, and verifies both rejection within the window and reset in the next window. The current Worker CI run passed all 93 tests.
 
-## Browser and API response headers
+Automated integration tests are not a substitute for the remaining physical two-device cycle. Real enrollment, approval, rejection, revocation propagation and already-issued-session invalidation still require two independent device/session contexts.
 
-- Cloudflare Workers static assets support a `_headers` file in the configured assets directory; those rules apply to static asset responses, not responses generated by Worker code. The project therefore sets static headers in `clients/web/public/_headers` and API headers in the Worker response helpers.
-- Static policy includes `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, same-origin form actions, Google Identity Services script/style/frame/connect endpoints, HSTS, nosniff, frame denial, referrer policy, COOP and a limited Permissions-Policy.
-- `script-src` does not allow inline scripts. `style-src` allows inline styles for Google button compatibility; remove this allowance only after a tested nonce/hash strategy is in place.
-- Worker-generated JSON, 204 and audio responses receive security headers directly. API CSP is restrictive (`default-src 'none'`, no framing, no base URI).
-- Header presence is verified live. Interactive Google sign-in / popup compatibility under the new CSP still needs owner-side browser confirmation.
+## D1 migration boundary
 
-## Authentication and device revocation
+- Remote application staging D1 has migrations 0001–0012 applied by successful workflow run `46281250413`.
+- Migration `0013_trusted_device_approval.sql` remains pending and has not been applied remotely.
+- `D1_MIGRATION_APPROVAL.txt` remains `PREFLIGHT_ONLY`.
+- `D1_BACKUP_EXECUTION_APPROVAL.txt` remains `NO`.
+- `D1_RESTORE_ATTESTATION.txt` is now `RESTORE_VERIFIED=NO`. Historical backup run `46057674341` predates the 0001–0012 remote migration and contained only the `d1_migrations` table with zero rows. It cannot authorize a later schema change.
+- A fresh encrypted backup and owner-local recovery restore, created after the latest successful remote schema-migration workflow, are required before any future migration. The migration workflow now checks this timestamp ordering.
+- No remote D1 migration was executed in this review.
+- Remote `PRAGMA integrity_check` was previously denied with `SQLITE_AUTH`; local exported-source integrity and foreign-key checks passed. Remote integrity must not be claimed.
 
-- Google OIDC signature/issuer/audience/time/nonce validation, one-use login challenge, P-256 device proof, timestamp window, nonce replay protection and account rate limits are implemented.
-- Browser sessions use a hashed opaque token in D1 and a Secure, HttpOnly, SameSite=Strict `__Host-` cookie, bound to account, device and signing-key fingerprint.
-- Logout and device revocation invalidate browser sessions. The Worker integration suite tests a second enrolled device revoking a target device and verifies the target's bearer request and browser session are denied.
-- This is test-binding evidence, not a live cross-device owner test. Physical Android enrollment, sync, revocation and offline/replay remain unverified.
+## AI provider and spending boundary
 
-## Memory and data confidentiality
+The previous successful live deployment's Worker bindings included a Gemini model name and Google Generative Language API URL, a monthly spend ceiling of USD 0.10, and non-zero token limits/pricing. The deployment workflow does not set `MODEL_PRIMARY_API_KEY`, but the presence of a manually configured Cloudflare Worker secret has not yet been verified. Therefore live inference cannot yet be declared disabled, and actual provider spend was not verified.
 
-- D1 stores encrypted memory payloads and server-visible lifecycle metadata. Pending writes, revisioned approval/rejection and tombstones are implemented.
-- Browser can review/manage encrypted records; the chat path does not yet decrypt or recall approved memories.
-- Browser conversation history uses a separate local-only AES-256-GCM key in IndexedDB. It is not a cloud memory key and is not cross-device.
-- Account-level memory encryption/key distribution is design-only in [MEMORY_KEY_LIFECYCLE_DESIGN.md](MEMORY_KEY_LIFECYCLE_DESIGN.md). It requires separate P-256 ECDH keys, explicit trusted-device approval, authenticated envelopes, recovery, rotation and cross-platform test vectors. No migration or key material was created.
-- Do not forward private memory to a provider until its data use, retention, training/review and spending controls are reviewed and the owner explicitly opts in. Free-tier tests must use non-sensitive prompts only.
+The engineering branch now:
+- sets primary and backup model names to `unset`;
+- clears provider URLs;
+- sets monthly spend, token and provider-pricing budgets to zero;
+- sets voice costs to zero; and
+- rejects a disposable-staging deployment if these disabled settings are changed.
 
-## D1 and backup/recovery
+This configuration has **not** been deployed to the live Worker. No model inference, billing activation or paid provider call was performed during this review.
 
-- Disposable application D1: `neo-staging-db`, UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
-- The existing 12 migrations were previously applied in run 46281250413. No new migration was run during this review; approval remains `PREFLIGHT_ONLY`.
-- Exact migration tests are isolated SQLite rehearsals, not remote D1 writes.
-- Latest encrypted backup/recovery rehearsal passed on a synthetic database fixture. Earlier source/recovery comparison used a source containing only `d1_migrations`, not populated application data.
-- Remote Cloudflare `PRAGMA integrity_check` was denied with `SQLITE_AUTH`; local exported-source integrity and foreign-key checks passed. Do not claim remote integrity verification.
+A manual read-only secret-name audit is available in the staging workflow. Run it with `confirm_provider_secret_audit=true` and `confirm_disposable_staging=false`. It reports only whether `MODEL_PRIMARY_API_KEY` or `MODEL_BACKUP_API_KEY` exists; it never retrieves or prints values.
 
-## Dependency posture and remaining risks
+## Remaining release gates
 
-- Worker cryptography uses platform WebCrypto; no external runtime crypto package is present in the Worker package.
-- The explicit npm audit gate passes with 0 reported vulnerabilities. No Worker package lockfile is committed, so resolved versions can drift; commit a reviewed lockfile before treating dependency resolution as reproducible.
-- CSP includes inline styles for Google button compatibility; browser compatibility must be checked after staging deploy.
-- Live cross-device revocation, authenticated staging operations, populated-data restore, physical Android enrollment/sync, independent penetration review and account memory key lifecycle remain release blockers.
+1. Complete the queued Android unit and instrumentation jobs after the Robolectric runner fix.
+2. Complete the remaining latest-head CI workflows.
+3. Run the read-only provider secret-name audit; if a provider key exists, keep the live Worker out of inference until the disabled configuration is deployed.
+4. Obtain explicit authorization before deploying the current engineering head to disposable staging. Deployment must keep the D1 migration job disabled.
+5. After that deployment, verify the deployed commit, Worker version, health, browser assets, OAuth config and authentication boundaries.
+6. Complete the real two-device authorization and revocation cycle.
+7. Before migration 0013, obtain separate backup-only approval, perform a fresh post-baseline backup/restore, and obtain separate explicit migration approval.
 
-## Release boundary
-
-No merge to `main`, production deployment, billing activation, paid inference, new remote D1 migration or R2 dependency.
+Production, `main`, paid AI activation and remote D1 migrations remain out of scope.

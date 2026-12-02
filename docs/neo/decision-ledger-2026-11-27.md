@@ -13,7 +13,8 @@ This is a deliberate decision, not a temporary step to be repeatedly reconsidere
 - Continue only on `neo/foundation-architecture` / Draft PR #1.
 - Keep `main`, production and releases untouched.
 - Existing disposable Cloudflare Worker and D1 resources are already provisioned; do not create additional Cloudflare resources or enable billing as part of this work.
-- No paid AI provider or provider billing activation.
+- No provider billing activation or inference call was performed during this review. The last successful live staging deployment exposed a Gemini model name/URL and a $0.10 monthly spend ceiling in its Worker bindings. The deployment workflow does not set `MODEL_PRIMARY_API_KEY`, but the current live Worker secret-name listing has not yet been verified; do not claim live inference is disabled until that read-only audit completes.
+- The engineering branch template now sets primary/backup model names to `unset`, provider URLs to empty, spend/token/pricing budgets to zero, and the staging deploy gate rejects non-disabled inference settings. This disabled template has **not** been deployed to the live Worker yet.
 - No Supabase modifications; it is a separate project.
 - Application staging D1 `neo-staging-db` (`dd4c03d6-a286-4ac9-abbc-8f162b692acc`) has migrations 0001–0012 applied by successful workflow run `46281250413`.
 - Migration 0013 (`0013_trusted_device_approval.sql`) is pending and has not been applied remotely.
@@ -46,7 +47,7 @@ Remote Cloudflare `PRAGMA integrity_check` was previously denied with `SQLITE_AU
 
 ## Next engineering work
 
-1. Finish and verify the current Worker rate-limit test, Android token-store test, and frontend dependency audit fixes on the engineering branch.
+1. Finish fresh CI verification for the Worker, Android token-store test, and frontend dependency audit fixes on the engineering branch.
 2. Obtain explicit authorization before deploying the current engineering head to disposable staging; keep the migration job disabled.
 3. Verify the current-head Worker health, browser assets, OAuth configuration and authentication boundaries after that deployment.
 4. Complete a real two-device approval, rejection and revocation cycle.

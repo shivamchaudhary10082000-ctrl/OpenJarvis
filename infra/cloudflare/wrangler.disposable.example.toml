@@ -1,15 +1,11 @@
 # Disposable NEO staging template.
-# Gemini Free Tier test mode only: do not link Cloud Billing or submit sensitive/private data.
-# Paid-list-equivalent rates below are an internal shadow cap, not a claim that Free Tier is billed.
-# AI inference is intentionally disabled in disposable staging. Do not add provider URLs, keys or positive budgets without separate owner approval.
-# Dedicated disposable staging configuration for the owner's NEO D1 database.
-# Gemini activation staging redeployment requested [neo-staging-deploy].
-# Keep scheduled maintenance disabled until migrations 0001-0010 have been
-# explicitly applied to this disposable database and the schema is verified.
-# Google OIDC is configured with the public Web client ID at deploy time.
-# Optional Cloudflare Access fallback remains unset. Gemini Free Tier test-mode budget is configured below; no API key is stored here.
-name = "neo-api-disposable-staging"
-main = "worker/src/index.ts"
+# AI inference and voice are intentionally disabled in this environment.
+# Model names are unset, provider URLs are empty, and all spend/token/voice ceilings are zero.
+# Do not add provider URLs, credentials, positive budgets, or billing configuration without separate owner approval.
+# This configuration targets only the disposable NEO Worker and staging D1 database below.
+# Google OIDC uses the public Web client ID substituted by the staging deployment workflow.
+# Scheduled maintenance remains disabled; no cron trigger is configured in this template.
+# Provider secret names are audited separately through an explicitly authorized read-only workflow.
 compatibility_date = "2026-11-20"
 workers_dev = true
 

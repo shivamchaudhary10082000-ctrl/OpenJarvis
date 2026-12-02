@@ -6,6 +6,8 @@
 # Google OIDC uses the public Web client ID substituted by the staging deployment workflow.
 # Scheduled maintenance remains disabled; no cron trigger is configured in this template.
 # Provider secret names are audited separately through an explicitly authorized read-only workflow.
+name = "neo-api-disposable-staging"
+main = "worker/src/index.ts"
 compatibility_date = "2026-11-20"
 workers_dev = true
 

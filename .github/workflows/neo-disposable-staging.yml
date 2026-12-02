@@ -86,6 +86,24 @@ jobs:
               !config.includes('name = "neo-api-disposable-staging"')) {
             throw new Error("Refusing to deploy: disposable NEO resource identity does not match the approved staging target");
           }
+          const disabledProviderSettings = [
+            'MAX_MONTHLY_SPEND_USD_MICROS = "0"',
+            'MAX_MONTHLY_INPUT_TOKENS = "0"',
+            'MAX_MONTHLY_OUTPUT_TOKENS = "0"',
+            'MODEL_PRIMARY_NAME = "unset"',
+            'MODEL_PRIMARY_URL = ""',
+            'MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "0"',
+            'MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "0"',
+            'MODEL_BACKUP_NAME = "unset"',
+            'MODEL_BACKUP_URL = ""',
+            'MODEL_BACKUP_INPUT_USD_MICROS_PER_1M = "0"',
+            'MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M = "0"',
+            'VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"',
+            'VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"'
+          ];
+          if (disabledProviderSettings.some(setting => !config.includes(setting))) {
+            throw new Error("Refusing to deploy: disposable staging inference and voice providers must remain disabled until separately approved");
+          }
           fs.writeFileSync(path, config);
           NODE
 

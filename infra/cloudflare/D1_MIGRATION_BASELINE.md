@@ -6,8 +6,8 @@
 
 ## Decision
 
-- **Migration chain:** 12/12 migrations pass the isolated SQLite rehearsal.
-- **Remote migration state:** all 12 migrations were successfully applied to the disposable application staging D1 in workflow run `46281250413`.
+- **Migration chain:** 13/13 migration files pass the isolated SQLite rehearsal.
+- **Remote migration state:** migrations 0001–0012 were successfully applied to the disposable application staging D1; migration 0013 remains pending in workflow run `46281250413`.
 - **Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY` after successful initialization.
 - **Historical restore attestation:** the pre-initialization backup/restore was verified for the original empty source, but it is now invalidated for future migrations (`RESTORE_VERIFIED=NO`) because the backup predates remote migration run `46281250413`.
 - **Remote schema writes:** only the approved 0001–0012 migration set was applied to the exact disposable staging D1 UUID; no other database was targeted.

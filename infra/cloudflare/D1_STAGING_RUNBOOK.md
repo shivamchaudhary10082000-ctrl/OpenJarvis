@@ -102,8 +102,10 @@ Execution order:
 1. On `neo/foundation-architecture`, manually dispatch **NEO encrypted disposable D1 backup** with `confirm_backup=true`. This exports staging and does not apply migrations.
 2. Confirm the run succeeds. Download the artifact named `neo-staging-d1-encrypted-backup-<run-id>` from that exact run and extract it on the owner's Android device.
 3. Run the owner-local restore script from the checked-out repository, passing the extracted artifact directory. It verifies the ciphertext checksum and source UUID, decrypts locally using the owner-held identity, validates the SQL in local SQLite, checks the exact remote recovery UUID and empty-target precondition, imports only into the recovery database, compares schema definitions and every table's row content with the decrypted source, then runs remote integrity and foreign-key checks.
-4. Preserve the run ID, backup checksum and script output as the recovery evidence. A successful local restore is required before staging migration can be considered.
-5. Do not change `D1_MIGRATION_APPROVAL.txt` from `NO` until the separate migration authorization gate is reviewed again.
+4. Preserve the run ID, backup checksum and script output as the recovery evidence. A successful local restore is required before staging migration can be considered. Update `D1_RESTORE_ATTESTATION.txt` with `RESTORE_VERIFIED=YES`, the exact source and recovery UUIDs, the encrypted backup run ID and SHA-256, and `SOURCE_SCHEMA_BASELINE_RUN_ID` set to the latest successful remote migration workflow run.
+5. The encrypted backup workflow run must have started **after** the recorded schema-baseline migration workflow completed. The migration gate checks this ordering through GitHub Actions metadata; a pre-migration backup cannot authorize a later schema change.
+6. Do not change `D1_MIGRATION_APPROVAL.txt` from `PREFLIGHT_ONLY` to `APPLY_0001_0013` until the separate migration authorization gate is reviewed and explicitly approved.
+7. After a successful migration, immediately reset `D1_MIGRATION_APPROVAL.txt` to `PREFLIGHT_ONLY`, set `RESTORE_VERIFIED=NO`, and update `SOURCE_SCHEMA_BASELINE_RUN_ID` to that successful migration workflow run. A fresh encrypted backup and owner-local restore are required before the next migration.
 
 The backup artifact is retained for 30 days. It is encrypted before upload, but artifact availability is not permanent. The owner-held private age identity remains the recovery root of trust.
 

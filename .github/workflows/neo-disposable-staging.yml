@@ -146,6 +146,65 @@ jobs:
           done
           echo "Browser assets, Google OAuth configuration, D1-backed OIDC challenge issuance, and unauthenticated device/model-diagnostic rejection passed."
 
+
+  verify-existing-disposable-staging:
+    if: |
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/neo/foundation-architecture' &&
+       !contains(github.event.head_commit.message, '[neo-staging-deploy]') &&
+       !contains(github.event.head_commit.message, '[neo-d1-preflight]') &&
+       !contains(github.event.head_commit.message, '[neo-d1-apply]')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging != true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+      NEO_GOOGLE_WEB_CLIENT_ID: ${{ vars.NEO_GOOGLE_WEB_CLIENT_ID }}
+    steps:
+      - name: Read-only probe of the already-deployed disposable Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::CLOUDFLARE_WORKERS_SUBDOMAIN is missing; cannot locate the existing disposable Worker."; exit 1; }
+          base="https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev"
+
+          curl --fail --silent --show-error --retry 2 --retry-delay 2 --max-time 20 \
+            -D /tmp/neo-health-headers.txt "$base/v1/health" -o /tmp/neo-health.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const health = JSON.parse(fs.readFileSync("/tmp/neo-health.json", "utf8"));
+          if (health.status !== "ok" || health.environment !== "disposable-staging") {
+            throw new Error("Existing Worker health response does not identify healthy disposable staging");
+          }
+          NODE
+          grep -Eiq '^content-security-policy:' /tmp/neo-health-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-health-headers.txt
+
+          curl --fail --silent --show-error --max-time 20 \
+            -D /tmp/neo-index-headers.txt "$base/" -o /tmp/neo-browser-index.html
+          grep -Fq "NEO — Personal AI" /tmp/neo-browser-index.html
+          grep -Eiq '^content-security-policy:' /tmp/neo-index-headers.txt
+          grep -Eiq '^strict-transport-security: max-age=31536000' /tmp/neo-index-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-index-headers.txt
+
+          test -n "$NEO_GOOGLE_WEB_CLIENT_ID" || { echo "::error::NEO_GOOGLE_WEB_CLIENT_ID is missing; cannot verify live public OAuth configuration."; exit 1; }
+          curl --fail --silent --show-error --max-time 20 "$base/v1/config" -o /tmp/neo-live-config.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = JSON.parse(fs.readFileSync("/tmp/neo-live-config.json", "utf8"));
+          if (config.google_web_client_id !== process.env.NEO_GOOGLE_WEB_CLIENT_ID) {
+            throw new Error("Live Worker Google Web client ID does not match the configured public client ID");
+          }
+          NODE
+
+          for endpoint in devices model/status; do
+            status="$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "$base/v1/$endpoint")"
+            test "$status" = "401" || { echo "::error::Unauthenticated /v1/$endpoint should return HTTP 401; received $status"; exit 1; }
+          done
+
+          echo "Read-only live staging checks passed: Worker health, browser asset, security headers, OAuth client configuration, and unauthenticated API boundaries. No deployment, challenge issuance, or D1 write was performed."
+          rm -f /tmp/neo-health-headers.txt /tmp/neo-health.json /tmp/neo-index-headers.txt /tmp/neo-browser-index.html /tmp/neo-live-config.json
+
   migrate-disposable-d1:
     if: |
       github.event_name == 'push' &&

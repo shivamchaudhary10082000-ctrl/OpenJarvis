@@ -11,6 +11,11 @@ on:
     paths:
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/neo-disposable-staging.yml"
+      - "infra/cloudflare/**"
   workflow_dispatch:
     inputs:
       confirm_disposable_staging:
@@ -154,7 +159,8 @@ jobs:
        !contains(github.event.head_commit.message, '[neo-staging-deploy]') &&
        !contains(github.event.head_commit.message, '[neo-d1-preflight]') &&
        !contains(github.event.head_commit.message, '[neo-d1-apply]')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging != true)
+      (github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging != true) ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'neo/foundation-architecture')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

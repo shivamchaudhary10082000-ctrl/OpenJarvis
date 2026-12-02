@@ -23,6 +23,11 @@ on:
         required: true
         type: boolean
         default: false
+      confirm_provider_secret_audit:
+        description: "I authorize a read-only list of secret names for neo-api-disposable-staging. Secret values will not be read or printed."
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -227,6 +232,51 @@ jobs:
 
           echo "Read-only live staging checks passed: Worker health, browser asset, security headers, OAuth client configuration, and unauthenticated API boundaries. No deployment, challenge issuance, or D1 write was performed."
           rm -f /tmp/neo-health-headers.txt /tmp/neo-health.json /tmp/neo-index-headers.txt /tmp/neo-browser-index.html /tmp/neo-live-config.json
+
+
+  audit-staging-provider-secret-names:
+    if: |
+      (github.event_name == 'push' &&
+       github.ref == 'refs/heads/neo/foundation-architecture' &&
+       contains(github.event.head_commit.message, '[neo-staging-secret-audit]')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.confirm_provider_secret_audit == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install pinned Wrangler
+        working-directory: infra/cloudflare/worker
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Read secret names only; never retrieve or print secret values
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::CLOUDFLARE_API_TOKEN is missing."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::CLOUDFLARE_ACCOUNT_ID is missing."; exit 1; }
+          npx wrangler secret list --name neo-api-disposable-staging --format json > /tmp/neo-worker-secret-names.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const secrets = JSON.parse(fs.readFileSync("/tmp/neo-worker-secret-names.json", "utf8"));
+          if (!Array.isArray(secrets) || secrets.some(item => typeof item?.name !== "string")) {
+            throw new Error("Cloudflare returned an unexpected secret-name listing");
+          }
+          const primary = secrets.some(item => item.name === "MODEL_PRIMARY_API_KEY");
+          const backup = secrets.some(item => item.name === "MODEL_BACKUP_API_KEY");
+          console.log("MODEL_PRIMARY_API_KEY present: " + (primary ? "yes" : "no"));
+          console.log("MODEL_BACKUP_API_KEY present: " + (backup ? "yes" : "no"));
+          console.log("Secret values were not requested, read, or printed.");
+          if (primary || backup) {
+            console.log("::warning::A model provider key is present on the current live Worker; the current deployed provider configuration must be treated as potentially usable until disabled.");
+          }
+          NODE
+          rm -f /tmp/neo-worker-secret-names.json
 
   migrate-disposable-d1:
     concurrency:

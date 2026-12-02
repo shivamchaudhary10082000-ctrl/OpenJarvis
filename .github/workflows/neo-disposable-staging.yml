@@ -28,12 +28,11 @@ permissions:
   contents: read
   actions: read
 
-concurrency:
-  group: neo-disposable-staging-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy-disposable-staging:
+    concurrency:
+      group: neo-disposable-staging-deploy
+      cancel-in-progress: false
     if: |
       (github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging == true) ||
       (github.event_name == 'push' && contains(github.event.head_commit.message, '[neo-staging-deploy]') && !contains(github.event.head_commit.message, '[neo-d1-preflight]') && !contains(github.event.head_commit.message, '[neo-d1-apply]'))
@@ -212,6 +211,9 @@ jobs:
           rm -f /tmp/neo-health-headers.txt /tmp/neo-health.json /tmp/neo-index-headers.txt /tmp/neo-browser-index.html /tmp/neo-live-config.json
 
   migrate-disposable-d1:
+    concurrency:
+      group: neo-disposable-staging-deploy
+      cancel-in-progress: false
     if: |
       github.event_name == 'push' &&
       github.ref == 'refs/heads/neo/foundation-architecture' &&

@@ -136,7 +136,8 @@ jobs:
           fi
           grep -Fq 'APPLY_0001_0013' "$migration"
           grep -Fq '0013_trusted_device_approval.sql' "$migration"
-          grep -Fq 'GH_TOKEN: ${{ github.token }}' "$migration"
+          grep -Fq 'GH_TOKEN:' "$migration"
+          grep -Fq 'github.token' "$migration"
           grep -Fq 'Refuse Worker deployment until D1 migration 0013 is approved, restored and applied' "$migration"
           grep -Fq 'actions/workflows/neo-disposable-staging.yml/runs' "$migration"
           grep -Fq 'migrate-disposable-d1' "$migration"

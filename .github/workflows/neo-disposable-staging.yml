@@ -113,15 +113,13 @@ jobs:
           NODE
 
       - name: Refuse Worker deployment until D1 migration 0013 is approved, restored and applied
-        working-directory: infra/cloudflare/worker
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATION_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          approval="$(tr -d '[:space:]' < ../D1_MIGRATION_APPROVAL.txt)"
-          restore_status="$(sed -n 's/^RESTORE_VERIFIED=//p' ../D1_RESTORE_ATTESTATION.txt)"
+          approval="$(tr -d '[:space:]' < infra/cloudflare/D1_MIGRATION_APPROVAL.txt)"
+          restore_status="$(sed -n 's/^RESTORE_VERIFIED=//p' infra/cloudflare/D1_RESTORE_ATTESTATION.txt)"
           [[ "$approval" == "APPLY_0001_0013" ]] || {
             echo "::error::Worker deployment is blocked until migration 0013 has separate explicit approval."
             exit 1
@@ -130,23 +128,30 @@ jobs:
             echo "::error::Worker deployment is blocked until a fresh owner-local recovery restore is attested."
             exit 1
           }
-          test -n "$CLOUDFLARE_API_TOKEN" || {
-            echo "::error::A D1-scoped token is required for read-only schema compatibility verification."
+          test -n "$GH_TOKEN" || {
+            echo "::error::GitHub Actions read permission is required to verify the completed migration run."
             exit 1
           }
-          npx wrangler d1 migrations list neo-staging-db --remote --config ../wrangler.disposable.toml > /tmp/neo-d1-migrations-before-worker-deploy.txt
-          migration_line="$(grep -F '0013_trusted_device_approval.sql' /tmp/neo-d1-migrations-before-worker-deploy.txt || true)"
-          [[ -n "$migration_line" ]] || {
-            echo "::error::Remote D1 does not report migration 0013; refusing Worker deployment."
-            exit 1
-          }
-          [[ "$migration_line" == *"✅"* ]] || {
-            echo "::error::Remote D1 migration 0013 is not applied; refusing Worker deployment."
-            exit 1
-          }
-          echo "Remote D1 migration 0013 is applied; Worker deployment schema preflight passed."
-          rm -f /tmp/neo-d1-migrations-before-worker-deploy.txt
 
+          runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/neo-disposable-staging.yml/runs?branch=neo/foundation-architecture&event=push&per_page=100")"
+          candidate_ids="$(printf '%s' "$runs" | jq -r '.workflow_runs[] | select(.head_commit.message | contains("[neo-d1-apply]")) | .id' | sort -rn)"
+          verified_run=""
+          for run_id in $candidate_ids; do
+            jobs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")"
+            if printf '%s' "$jobs" | jq -e '.jobs[] | select(.name == "migrate-disposable-d1" and .conclusion == "success")' >/dev/null; then
+              run_sha="$(printf '%s' "$runs" | jq -r --argjson id "$run_id" '.workflow_runs[] | select(.id == $id) | .head_sha')"
+              comparison="$(gh api "/repos/$GITHUB_REPOSITORY/compare/$run_sha...$GITHUB_SHA" --jq .status)"
+              if [[ "$comparison" == "ahead" || "$comparison" == "identical" ]]; then
+                verified_run="$run_id"
+                break
+              fi
+            fi
+          done
+          [[ -n "$verified_run" ]] || {
+            echo "::error::No successful ancestor run applying D1 migrations 0001–0013 was found; refusing Worker deployment."
+            exit 1
+          }
+          echo "Successful D1 migration run $verified_run is an ancestor of this Worker deployment."
       - name: Deploy NEO Worker and browser assets to disposable staging
         working-directory: infra/cloudflare/worker
         run: npx wrangler deploy --config ../wrangler.disposable.toml

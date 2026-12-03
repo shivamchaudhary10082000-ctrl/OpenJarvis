@@ -318,6 +318,82 @@ jobs:
           NODE
           rm -f /tmp/neo-worker-secret-names.json
 
+      - name: Read effective non-secret settings and deployed version
+        shell: bash
+        env:
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/neo-api-disposable-staging"
+          # These GET requests read metadata/settings only. Secret values are never requested or emitted.
+          settings_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-settings.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/settings")"
+          test "$settings_status" = "200" || { echo "::error::Cloudflare settings read failed (HTTP $settings_status); no response body was printed."; exit 1; }
+          deployments_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-deployments.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments")"
+          test "$deployments_status" = "200" || { echo "::error::Cloudflare deployment metadata read failed (HTTP $deployments_status); no response body was printed."; exit 1; }
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::Workers subdomain variable is missing."; exit 1; }
+          curl --fail --silent --show-error --max-time 20 "https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev/v1/health" -o /tmp/neo-worker-health.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const read = p => JSON.parse(fs.readFileSync(p, "utf8"));
+          const settingsResponse = read("/tmp/neo-worker-settings.json");
+          const deploymentsResponse = read("/tmp/neo-worker-deployments.json");
+          const health = read("/tmp/neo-worker-health.json");
+          if (settingsResponse.success !== true || deploymentsResponse.success !== true) {
+            throw new Error("Cloudflare API did not confirm successful metadata reads");
+          }
+          if (health.status !== "ok" || health.environment !== "disposable-staging") {
+            throw new Error("Public health endpoint did not confirm the disposable-staging identity");
+          }
+          const settings = settingsResponse.result ?? {};
+          const bindings = Array.isArray(settings.bindings) ? settings.bindings : [];
+          const safeNames = new Set([
+            "NEO_ENV", "MODEL_PRIMARY_NAME", "MODEL_PRIMARY_URL", "MODEL_BACKUP_NAME", "MODEL_BACKUP_URL",
+            "MAX_MONTHLY_SPEND_USD_MICROS", "MAX_MONTHLY_INPUT_TOKENS", "MAX_MONTHLY_OUTPUT_TOKENS",
+            "VOICE_TRANSCRIBE_MAX_COST_USD_MICROS", "VOICE_SYNTHESIS_MAX_COST_USD_MICROS",
+            "MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M", "MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M",
+            "MODEL_BACKUP_INPUT_USD_MICROS_PER_1M", "MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M"
+          ]);
+          const values = {};
+          for (const b of bindings) {
+            if (b && typeof b.name === "string" && safeNames.has(b.name) && b.type === "plain_text") {
+              values[b.name] = typeof b.text === "string" ? b.text : "";
+            }
+          }
+          if (!Object.hasOwn(values, "NEO_ENV")) throw new Error("Effective NEO_ENV binding was not available as a plain-text setting");
+          const required = ["MODEL_PRIMARY_URL","MODEL_BACKUP_URL","MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS","VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"];
+          const missing = required.filter(k => !Object.hasOwn(values,k));
+          if (missing.length) throw new Error("Effective settings missing required non-secret bindings: " + missing.join(", "));
+          const deployment = Array.isArray(deploymentsResponse.result) ? deploymentsResponse.result[0] : null;
+          if (!deployment || typeof deployment.id !== "string" || !Array.isArray(deployment.versions) || !deployment.versions.length) {
+            throw new Error("No active deployment/version metadata was returned for the staging Worker");
+          }
+          const activeVersions = deployment.versions.map(v => ({
+            version_id: v.version_id ?? null,
+            percentage: v.percentage ?? null
+          }));
+          if (activeVersions.some(v => typeof v.version_id !== "string")) throw new Error("Deployment version ID was missing");
+          console.log("Worker: neo-api-disposable-staging");
+          console.log("Health identity: " + health.environment + " (status " + health.status + ")");
+          console.log("NEO_ENV: " + values.NEO_ENV);
+          console.log("Latest deployment ID: " + deployment.id);
+          console.log("Deployment created_on: " + (deployment.created_on ?? "not supplied"));
+          console.log("Deployed version(s): " + JSON.stringify(activeVersions));
+          for (const key of safeNames) {
+            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
+          }
+          const primaryUrl = values.MODEL_PRIMARY_URL.trim();
+          const backupUrl = values.MODEL_BACKUP_URL.trim();
+          const spendZero = ["MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS"].every(k => Number(values[k]) === 0);
+          const voiceZero = ["VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"].every(k => Number(values[k]) === 0);
+          console.log("Model inference config gate: " + (!primaryUrl && !backupUrl && spendZero ? "BLOCKED (no provider URL and zero spend/token limits)" : "NOT PROVEN BLOCKED"));
+          console.log("Voice config gate: " + (!primaryUrl && voiceZero ? "BLOCKED (no primary provider URL and zero voice cost limits)" : "NOT PROVEN BLOCKED"));
+          if (values.NEO_ENV !== "disposable-staging") throw new Error("Effective NEO_ENV does not match disposable-staging");
+          if (primaryUrl || backupUrl || !spendZero || !voiceZero) {
+            console.log("::warning::At least one effective provider setting is not in the required disabled state; do not treat inference/voice as disabled.");
+          }
+          NODE
+          rm -f /tmp/neo-worker-settings.json /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json
+
   migrate-disposable-d1:
     concurrency:
       group: neo-disposable-staging-deploy

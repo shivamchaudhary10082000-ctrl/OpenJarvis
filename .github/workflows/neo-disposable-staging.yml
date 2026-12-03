@@ -363,19 +363,23 @@ jobs:
           const required = ["MODEL_PRIMARY_URL","MODEL_BACKUP_URL","MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS","VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"];
           const missing = required.filter(k => !Object.hasOwn(values,k));
           if (missing.length) throw new Error("Effective settings missing required non-secret bindings: " + missing.join(", "));
-          const deployment = Array.isArray(deploymentsResponse.result) ? deploymentsResponse.result[0] : null;
+          console.log("Worker: neo-api-disposable-staging");
+          console.log("Health identity: " + health.environment + " (status " + health.status + ")");
+          console.log("NEO_ENV: " + values.NEO_ENV);
+          for (const key of safeNames) {
+            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
+          }
+          const deploymentList = deploymentsResponse.result?.deployments;
+          const deployment = Array.isArray(deploymentList) ? deploymentList[0] : null;
           if (!deployment || typeof deployment.id !== "string" || !Array.isArray(deployment.versions) || !deployment.versions.length) {
-            throw new Error("No active deployment/version metadata was returned for the staging Worker");
+            throw new Error("Cloudflare returned no active deployment/version metadata in result.deployments");
           }
           const activeVersions = deployment.versions.map(v => ({
             version_id: v.version_id ?? null,
             percentage: v.percentage ?? null
           }));
           if (activeVersions.some(v => typeof v.version_id !== "string")) throw new Error("Deployment version ID was missing");
-          console.log("Worker: neo-api-disposable-staging");
-          console.log("Health identity: " + health.environment + " (status " + health.status + ")");
-          console.log("NEO_ENV: " + values.NEO_ENV);
-          console.log("Latest deployment ID: " + deployment.id);
+          console.log("Latest active deployment ID: " + deployment.id);
           console.log("Deployment created_on: " + (deployment.created_on ?? "not supplied"));
           console.log("Deployed version(s): " + JSON.stringify(activeVersions));
           for (const key of safeNames) {

@@ -673,4 +673,4 @@ jobs:
         if: steps.approval.outputs.apply != 'true'
         run: echo "Read-only preflight completed. No D1 migrations were applied." >> "$GITHUB_STEP_SUMMARY"
 # Read-only audit trigger: this workflow-path update allows the existing
-# [neo-staging-secret-audit] push marker to run the secret-name-only audit.
+# [neo-staging-secret-audit] push marker to execute the secret-name-only audit.

@@ -122,3 +122,8 @@ Implemented and covered by Worker tests on the clean branch:
 - Encrypted memory payload crypto and bounded approved-only context construction are implemented as client primitives. Chat integration and actual provider-policy enforcement remain blocked.
 
 The local migration rehearsal validates all 14 SQL files in an isolated SQLite database. The remote migration approval remains PREFLIGHT_ONLY; the remote allow-list still excludes 0014. No D1 migration or deployment was performed.
+
+
+### Provider privacy enforcement
+
+The client memory-chat method selects one exact configured provider and sends with fallback disabled. The Worker rejects the request unless the signed-in client request carries matching owner consent and the corresponding server-side flags are explicitly set: MODEL_PRIMARY_MEMORY_POLICY_REVIEWED=true plus MODEL_PRIMARY_MEMORY_OWNER_OPT_IN=true for the primary provider, or MODEL_BACKUP_MEMORY_POLICY_REVIEWED=true plus MODEL_BACKUP_MEMORY_OWNER_OPT_IN=true for the backup. All flags default to unset/deny. No live Cloudflare configuration has been changed; provider private-memory forwarding remains disabled until the provider's current data-use/retention policy is reviewed and the owner separately approves that exact provider.

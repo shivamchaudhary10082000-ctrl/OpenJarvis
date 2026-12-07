@@ -1,5 +1,5 @@
 import { NeoDeviceClient } from "../neo-client";
-import { encryptMemoryPayload, type MemoryCategory } from "../neo-memory-crypto";
+import { decryptMemoryPayload, encryptMemoryPayload, type MemoryCategory } from "../neo-memory-crypto";
 import "./style.css";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -136,7 +136,9 @@ async function refreshMemoryManagement() {
       memoryStatus.textContent = "No cloud memory records found.";
       return;
     }
-    memoryStatus.textContent = records.length + " encrypted record revisions loaded. Content stays encrypted on this device.";
+    memoryStatus.textContent = records.length + " latest encrypted memory records loaded. Decryption happens locally in this browser.";
+    const keyCache = new Map<number, Uint8Array | null>();
+    try {
     for (const record of records) {
       const memoryId = typeof record.memory_id === "string" ? record.memory_id : "";
       const revision = typeof record.revision === "number" ? record.revision : 0;
@@ -149,7 +151,39 @@ async function refreshMemoryManagement() {
       title.textContent = memoryId.slice(0, 12) + (memoryId.length > 12 ? "…" : "");
       const meta = document.createElement("span");
       meta.textContent = "Revision " + revision + " · " + state;
-      details.append(title, meta);
+      const preview = document.createElement("p");
+      preview.className = "memory-content";
+      if (state === "deleted") {
+        preview.textContent = "Deleted memory";
+      } else {
+        const keyVersion = Number(record.key_version);
+        const nonce = record.payload_nonce;
+        const ciphertext = record.payload_ciphertext;
+        if (!Number.isSafeInteger(keyVersion) || keyVersion < 1 || typeof nonce !== "string" || typeof ciphertext !== "string") {
+          preview.textContent = "Encrypted content has an invalid record format.";
+        } else {
+          if (!keyCache.has(keyVersion)) keyCache.set(keyVersion, await client!.loadAccountMemoryKey(keyVersion));
+          const memoryKey = keyCache.get(keyVersion);
+          if (!memoryKey) {
+            preview.textContent = "Encrypted content unavailable here. Restore this device's account memory key to view it.";
+          } else {
+            try {
+              const payload = await decryptMemoryPayload({
+                protocol: "neo-memory-payload/v1",
+                account_id: client!.accountId,
+                memory_id: memoryId,
+                key_version: keyVersion,
+                nonce,
+                ciphertext,
+              }, memoryKey, client!.accountId, memoryId, keyVersion);
+              preview.textContent = "[" + payload.category + "] " + payload.content;
+            } catch {
+              preview.textContent = "This memory could not be decrypted with the locally available key.";
+            }
+          }
+        }
+      }
+      details.append(title, meta, preview);
       const actions = document.createElement("div");
       actions.className = "memory-actions";
       const actionButton = (label: string, action: () => Promise<void>, danger = false) => {
@@ -175,6 +209,9 @@ async function refreshMemoryManagement() {
       }
       row.append(details, actions);
       memoryRecordsNode.append(row);
+    }
+    } finally {
+      for (const key of keyCache.values()) key?.fill(0);
     }
   } catch (error) {
     memoryStatus.textContent = error instanceof Error ? error.message : "Could not load cloud memory";

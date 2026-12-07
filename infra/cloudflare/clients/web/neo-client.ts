@@ -283,6 +283,7 @@ export class NeoDeviceClient {
     return new NeoDeviceClient(baseUrl.endsWith("/") ? baseUrl.slice(0,-1) : baseUrl,accessToken,identity,scopeKey,accountScope);
   }
   get deviceId(){return this.identity.deviceId;}
+  get accountScope(){return this.accountId;}
   async storeAccountMemoryKey(keyVersion:number,key:Uint8Array):Promise<void>{await storeAccountMemoryKey(this.scopeKey,keyVersion,key);}
   async loadAccountMemoryKey(keyVersion:number):Promise<Uint8Array|null>{return loadAccountMemoryKey(this.scopeKey,keyVersion);}
   async deleteAccountMemoryKey(keyVersion:number):Promise<void>{await deleteAccountMemoryKey(this.scopeKey,keyVersion);}

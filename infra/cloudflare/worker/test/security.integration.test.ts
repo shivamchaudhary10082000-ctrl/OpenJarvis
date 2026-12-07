@@ -423,7 +423,7 @@ describe("D1-backed Access and device proof", () => {
 
     const revoked = await call(owner, "/devices/" + target.id, { method: "DELETE" });
     expect(revoked.status).toBe(204);
-    expect((await call(target, "/memory/key/envelope")).status).toBe(401);
+    expect((await call(target, "/memory/key/envelope")).status).toBe(403);
     expect((await call(owner, "/devices/" + target.id + "/key-agreement")).status).toBe(404);
   });
 

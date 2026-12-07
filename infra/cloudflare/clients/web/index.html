@@ -28,6 +28,23 @@
             <div id="memory-status" class="memory-status" role="status">Memory has not been loaded.</div>
             <div id="memory-records" class="memory-records"></div>
           </section>
+          <section class="memory-manager" aria-labelledby="memory-create-title">
+            <div class="memory-manager-heading"><div><h3 id="memory-create-title">Save a memory</h3><p>Encrypt on this device · new memories require your approval</p></div></div>
+            <form id="memory-create-form" class="memory-create-form">
+              <label for="memory-create-category">Category</label>
+              <select id="memory-create-category" required>
+                <option value="identity">Identity</option>
+                <option value="preferences">Preferences</option>
+                <option value="goals">Goals</option>
+                <option value="knowledge">Knowledge</option>
+                <option value="episodic">Experience</option>
+                <option value="project">Project</option>
+              </select>
+              <label for="memory-create-content">What should NEO remember?</label>
+              <textarea id="memory-create-content" rows="3" maxlength="6000" placeholder="Write one useful fact, preference, goal or project detail…" required></textarea>
+              <div class="memory-create-footer"><span id="memory-create-status" class="memory-status" role="status">Requires an initialized account memory key.</span><button id="memory-create-button" class="button button-primary" type="submit">Encrypt and save</button></div>
+            </form>
+          </section>
           <section class="memory-manager" aria-labelledby="memory-key-title">
             <div class="memory-manager-heading"><div><h3 id="memory-key-title">Encrypted memory key</h3><p>Set up recovery and grant memory access to approved devices</p></div><button id="memory-key-refresh" class="button button-outline" type="button">Refresh</button></div>
             <div id="memory-key-status" class="memory-status" role="status">Memory key status has not been checked.</div>

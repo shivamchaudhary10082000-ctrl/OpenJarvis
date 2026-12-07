@@ -3,7 +3,7 @@
 **Updated:** 7 December 2026  
 **Repository:** `shivamchaudhary10082000-ctrl/OpenJarvis`  
 **Active branch:** `neo/clean-engineering-2026-12-07`  
-**Latest branch head before this handover update:** `5507bf7dd9f0a8d39a69f77903f321aefd160e51`  
+**Latest branch head before this handover update:** `a87474a4837a61361fea49f5ca42adbec33fe001`  
 **Active PR:** [#2 — NEO clean engineering](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2), Draft/open/unmerged, base `main`.  
 **Historical PR:** [#1](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1), preserved untouched, Draft/open/unmerged.
 
@@ -33,10 +33,10 @@ All 13 workflows completed successfully or were safely skipped:
 - Disposable staging [47891403855]: safely skipped.
 - Web Alpha [47891403627], Worker [47891403891], Android [47891403897], encrypted backup [47891403642], migration rehearsal [47891403881], root CI [47891403799], Docker [47891403800], Installer [47891403730] and Desktop [47891403811] were queued/in progress at last observation. No result is claimed for them.
 
-### Current code head — `5507bf7dd9f0a8d39a69f77903f321aefd160e51`
+### Current code head — `a87474a4837a61361fea49f5ca42adbec33fe001`
 
-- This head includes the Browser Alpha memory-capture and local memory-preview implementation described below, plus a public read-only `accountScope` getter needed by the UI.
-- At last check, `fetch_commit_workflow_runs` returned no workflow runs and the combined commit status contained no statuses for this exact SHA. Do not claim current-head CI is green. Trigger/obtain fresh PR CI for this exact code before relying on it. Do not use older SHA results as current-head proof.
+- This head includes the Browser Alpha memory-capture and local memory-preview implementation described below, plus the public read-only `accountScope` getter and nullable-client guard.
+- Fresh workflows for this exact head were created: Web Alpha [47892107132], Worker [47892107418], Frontend CI [47892107245], memory safety [47892107343], Android [47892107197], backup rehearsal [47892107556], migration rehearsal [47892107556? see run list below], root CI [47892107397], Docker [47892107632], Installer [47892107221] and Desktop [47892107162]. At last observation, Web Alpha, Worker, Android, backup, migration, Docker, Installer and root CI were queued/pending; Frontend CI and Desktop were in progress; staging [47892107070] was skipped. No current-head pass is claimed until these complete.
 
 ## Implemented foundations
 
@@ -49,6 +49,24 @@ All 13 workflows completed successfully or were safely skipped:
 - Worker routes support AMK state/bootstrap, per-device envelope retrieval/distribution, recovery-envelope retrieval and approved-device ECDH public-key retrieval. Worker integration tests cover bootstrap, recovery envelope persistence, trusted-device distribution and rejection of untrusted recipients.
 - AMK revocation invalidates the revoked device's key binding/envelope access, but a device that already copied an AMK can retain it. AMK rotation and memory re-encryption are therefore still required.
 - Browser memory payload crypto supports AES-GCM with account/memory/key-version AAD, bounded approved-memory context construction, expiry filtering and exact-provider consent checks. Worker provider gate requires request consent plus owner-controlled policy-review and opt-in flags; disabled by default.
+
+## Actual failure found and corrected
+
+The Web Alpha workflow on predecessor head `8e9242a8f4567077ac28e281d98f2921535facb2` failed TypeScript build with:
+- `TS18047`: nullable `client` at outbox flush in `setConnected`.
+- `TS2341`: UI accessed private `NeoDeviceClient.accountId`.
+
+Corrections on current code head `a87474a4837a61361fea49f5ca42adbec33fe001`:
+- Capture `activeClient = client` and return if null before outbox sync.
+- Expose read-only `accountScope` getter and use it in Browser Alpha encryption/decryption.
+- Fresh Web Alpha CI for the corrected head is still queued; do not call it fixed/verified until that build passes.
+
+Predecessor-head evidence:
+- Worker `npm test`: 108 tests passed; Playwright install was still running and browser test stage had not completed at last check.
+- Android unit tests passed; instrumentation remained in progress.
+- Exact SQLite rehearsal and encrypted backup artifact rehearsal passed. The latter is a synthetic fixture, not owner-local real D1 restore.
+- Docker, Desktop and root CI were cancelled; Installer was queued.
+- Staging was skipped.
 
 ## Browser Alpha work in this session
 
@@ -91,7 +109,7 @@ Offline writes are stored in the encrypted browser outbox and retried on reconne
 
 ## Next exact actions
 
-1. Obtain fresh CI on the current latest PR head `5507bf7...`. Prioritize NEO Web Alpha build, Worker (including AMK integration tests), memory safety and backup/migration rehearsals. The disposable staging and remote migration guards must remain fail-closed.
+1. Obtain fresh CI on the current latest PR head `a87474a...`. Prioritize NEO Web Alpha build, Worker (including AMK integration tests and browser persistence), memory safety and backup/migration rehearsals. The disposable staging and remote migration guards must remain fail-closed.
 2. Fix any genuine current-head failures only; do not repeat the already-passing Rust dependency repair or the 22eb1f6 full CI checkpoint unless relevant code changes.
 3. After CI passes, continue Browser Alpha by verifying local memory capture/list/decrypt/review end-to-end and real browser authentication. Keep private-memory provider forwarding disabled until exact-provider policy review and owner opt-in.
 4. Then implement AMK rotation/re-encryption design and tests, without applying migration 0014 remotely.

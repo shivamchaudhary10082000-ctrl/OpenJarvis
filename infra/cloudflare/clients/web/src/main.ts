@@ -170,12 +170,12 @@ async function refreshMemoryManagement() {
             try {
               const payload = await decryptMemoryPayload({
                 protocol: "neo-memory-payload/v1",
-                account_id: client!.accountId,
+                account_id: client!.accountScope,
                 memory_id: memoryId,
                 key_version: keyVersion,
                 nonce,
                 ciphertext,
-              }, memoryKey, client!.accountId, memoryId, keyVersion);
+              }, memoryKey, client!.accountScope, memoryId, keyVersion);
               preview.textContent = "[" + payload.category + "] " + payload.content;
             } catch {
               preview.textContent = "This memory could not be decrypted with the locally available key.";
@@ -248,7 +248,7 @@ memoryCreateForm.addEventListener("submit", async event => {
       source: "user",
       confidence: 1,
       created_at: Math.floor(Date.now() / 1000),
-    }, key, client.accountId, memoryId, state.active_key_version);
+    }, key, client.accountScope, memoryId, state.active_key_version);
     const saved = await client.createMemory({
       memory_id: memoryId,
       payload_ciphertext: encrypted.ciphertext,

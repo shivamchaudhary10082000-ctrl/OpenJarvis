@@ -156,10 +156,22 @@ describe("safe model status diagnostics", () => {
   expect(status.primary.configured).toBe(true);
   expect(status.primary.configured_model).toBe("gemini-3.1-flash-lite");
   expect(status.backup.configured).toBe(false);
+  expect(status.primary.private_memory_enabled).toBe(false);
   expect(JSON.stringify(status)).not.toContain("secret");
   expect(JSON.stringify(status)).not.toContain("provider.invalid");
  });
  it("sanitizes configured identifiers", () => {
   expect(modelStatus({MODEL_PRIMARY_URL:"x",MODEL_PRIMARY_API_KEY:"k",MODEL_PRIMARY_NAME:"unsafe name"} as any).primary.configured_model).toBeNull();
  });
+ it("reports private-memory readiness only when both server owner gates are explicitly true", () => {
+  expect(modelStatus({
+   MODEL_PRIMARY_URL:"https://provider.invalid",MODEL_PRIMARY_API_KEY:"secret",
+   MODEL_PRIMARY_MEMORY_POLICY_REVIEWED:"true",MODEL_PRIMARY_MEMORY_OWNER_OPT_IN:"false",
+  } as any).primary.private_memory_enabled).toBe(false);
+  expect(modelStatus({
+   MODEL_PRIMARY_URL:"https://provider.invalid",MODEL_PRIMARY_API_KEY:"secret",
+   MODEL_PRIMARY_MEMORY_POLICY_REVIEWED:"true",MODEL_PRIMARY_MEMORY_OWNER_OPT_IN:"true",
+  } as any).primary.private_memory_enabled).toBe(true);
+ });
+
 });

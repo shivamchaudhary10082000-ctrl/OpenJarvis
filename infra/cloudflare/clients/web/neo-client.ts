@@ -522,6 +522,7 @@ export class NeoDeviceClient {
       if(!existing||existing.length!==prepared.memory_key_material.length||existing.some((b,i)=>b!==prepared.memory_key_material[i])){existing?.fill(0);throw new Error("A different local AMK already exists for this version");}
       existing.fill(0);
     }
+    let completed=false;
     try{
       try{await this.bootstrapMemoryKey(prepared.device_envelope,prepared.recovery_envelope);}
       catch(error){
@@ -530,8 +531,9 @@ export class NeoDeviceClient {
         const remote=await this.getMemoryKeyEnvelope();
         if(remote.ciphertext!==prepared.device_envelope.ciphertext||remote.nonce!==prepared.device_envelope.nonce||remote.hkdf_salt!==prepared.device_envelope.hkdf_salt)throw error;
       }
+      completed=true;
       return {key_version:prepared.key_version,recovery_key:prepared.recovery_key};
-    }finally{prepared.memory_key_material.fill(0);}
+    }finally{if(completed)prepared.memory_key_material.fill(0);}
   }
   async recoverMemoryKeyFromUserSecret(recoveryKey:string):Promise<void>{
     const state=await this.getMemoryKeyState();

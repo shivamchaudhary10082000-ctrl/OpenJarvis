@@ -3,7 +3,7 @@
 **Updated:** 8 December 2026  
 **Repository:** `shivamchaudhary10082000-ctrl/OpenJarvis`  
 **Active branch:** `neo/clean-engineering-2026-12-07`  
-**Latest verified code head before this handover update:** `88f659b8c390bb47627d2f749c0ab5ac851bd0e7`  
+**Latest verified code head before this handover update:** `56b242fafc62c4eec510bf16c117d286132d9fea`  
 **Active PR:** [#2 — NEO clean engineering](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2), Draft/open/unmerged, base `main`.  
 **Historical PR:** [#1](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1), preserved untouched, Draft/open/unmerged.
 
@@ -232,3 +232,24 @@ The Browser Alpha UI calls the encrypted load method after authenticated client 
 5. Keep live AI and private-memory forwarding disabled until explicit provider, pricing, budget and data-policy approval.
 
 No merge, production deployment, remote D1 migration, paid-service activation or R2 setup occurred.
+
+
+## 8 December 2026 — account-isolated conversation persistence verified
+
+**Code head:** `56b242fafc62c4eec510bf16c117d286132d9fea`  
+**Worker run:** [47922851804](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851804) — SUCCESS on exact PR head.
+
+- Worker TypeScript check, dependency audit, OpenAPI lint, Wrangler dry-run and `npm test` passed.
+- **112/112 tests passed across 7 files.** `browser-storage.test.ts` now has 14 tests, including the new `isolates encrypted conversation history between account scopes` test. `security.integration.test.ts` has 58 passing tests, including the full encrypted-memory approval/retrieval/provider-recall integration.
+- **18/18 native-browser tests passed** across Chromium, Firefox and WebKit. Conversation history encryption-at-rest, non-exportable AES-GCM key persistence, reload/decrypt and clear-history passed in all three engines.
+- The new account-isolation test verifies that a second device in the same account can restore the same encrypted local history; a different account cannot read it; clearing the first account's history does not erase the second account's history.
+- Web Alpha [47922851567](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851567), Frontend CI [47922851802](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851802), memory safety [47922851601](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851601), exact D1 rehearsal [47922851544](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851544), encrypted backup artifact rehearsal [47922851525](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851525) and docs deployment [47922851769](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47922851769) passed. Root CI, Android, Desktop and Docker were still running; Installer was queued. Staging was skipped.
+- This does not add cloud conversation persistence or cross-device history synchronization. Chat history remains encrypted and browser-profile local. Same-account browser storage on the same device profile remains local; a different browser/device does not receive conversation history.
+- No app/provider activation, production deployment, remote D1 migration or paid service action occurred.
+
+### Next exact Browser Alpha work
+
+1. Finish pending CI on code head `56b242fafc62c4eec510bf16c117d286132d9fea`; inspect only genuine failures.
+2. Add a real UI-level test for signed-in chat restore/send/save/clear (the current native-browser test exercises the encrypted persistence layer and the app's wiring is verified by code inspection).
+3. Owner-side Google sign-in/session acceptance is still needed; do not invent owner acceptance from CI.
+4. Design cross-device conversation sync only after defining account encryption, key rotation, device revocation and deletion semantics. Do not store plaintext conversation history server-side.

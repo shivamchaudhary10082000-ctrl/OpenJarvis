@@ -515,13 +515,6 @@ export class NeoDeviceClient {
   }
   async completeMemoryKeyBootstrap(prepared:InitializedAccountMemoryKey):Promise<{key_version:number;recovery_key:string}>{
     if(prepared.key_version!==1||prepared.device_envelope.account_id!==this.accountId||prepared.device_envelope.recipient_device_id!==this.deviceId)throw new Error("Prepared AMK bootstrap belongs to another account or device");
-    try{await this.storeAccountMemoryKey(prepared.key_version,prepared.memory_key_material);}
-    catch(error){
-      if(!(error instanceof Error)||!error.message.includes("refusing silent replacement"))throw error;
-      const existing=await this.loadAccountMemoryKey(prepared.key_version);
-      if(!existing||existing.length!==prepared.memory_key_material.length||existing.some((b,i)=>b!==prepared.memory_key_material[i])){existing?.fill(0);throw new Error("A different local AMK already exists for this version");}
-      existing.fill(0);
-    }
     let completed=false;
     try{
       try{await this.bootstrapMemoryKey(prepared.device_envelope,prepared.recovery_envelope);}
@@ -529,7 +522,14 @@ export class NeoDeviceClient {
         const state=await this.getMemoryKeyState();
         if(!state.initialized||state.active_key_version!==prepared.key_version)throw error;
         const remote=await this.getMemoryKeyEnvelope();
-        if(remote.ciphertext!==prepared.device_envelope.ciphertext||remote.nonce!==prepared.device_envelope.nonce||remote.hkdf_salt!==prepared.device_envelope.hkdf_salt)throw error;
+        if(remote.ciphertext!==prepared.device_envelope.ciphertext||remote.nonce!==prepared.device_envelope.nonce||remote.hkdf_salt!==prepared.device_envelope.hkdf_salt||remote.recipient_device_id!==prepared.device_envelope.recipient_device_id)throw error;
+      }
+      try{await this.storeAccountMemoryKey(prepared.key_version,prepared.memory_key_material);}
+      catch(error){
+        if(!(error instanceof Error)||!error.message.includes("refusing silent replacement"))throw error;
+        const existing=await this.loadAccountMemoryKey(prepared.key_version);
+        if(!existing||existing.length!==prepared.memory_key_material.length||existing.some((b,i)=>b!==prepared.memory_key_material[i])){existing?.fill(0);throw new Error("A different local AMK already exists for this version");}
+        existing.fill(0);
       }
       completed=true;
       return {key_version:prepared.key_version,recovery_key:prepared.recovery_key};

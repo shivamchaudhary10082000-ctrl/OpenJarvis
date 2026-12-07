@@ -4,3 +4,5 @@
 
 .memory-create-form{display:grid;grid-template-columns:1fr;gap:8px}.memory-create-form label{font-size:11px;color:#bdb7ac}.memory-create-form select,.memory-create-form textarea{width:100%;border:1px solid #ffffff24;border-radius:8px;background:#202127;color:#f4f0e8;padding:10px;font:12px system-ui,sans-serif}.memory-create-form textarea{resize:vertical;min-height:68px}.memory-create-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}.memory-create-footer .memory-status{flex:1}.memory-create-footer .button{white-space:nowrap}
 @media(max-width:560px){.memory-create-footer{align-items:stretch;flex-direction:column}.memory-create-footer .button{width:100%}}
+
+.memory-content{font-size:11px;line-height:1.45;color:#c8c2b8;margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.4em;overflow:auto}

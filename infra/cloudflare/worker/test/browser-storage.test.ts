@@ -246,7 +246,7 @@ describe("browser IndexedDB persistence and recovery", () => {
     }
 
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("neo-device-identity", 3);
+      const request = indexedDB.open("neo-device-identity", 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

@@ -16,6 +16,7 @@ type OutboxItem = {
 };
 type CachedMemory = { key:string; record:Record<string,unknown> };
 const enc = new TextEncoder();
+const ownedArrayBuffer=(value:Uint8Array):ArrayBuffer=>{const copy=new Uint8Array(value.byteLength);copy.set(value);return copy.buffer;};
 const toB64u = (bytes:Uint8Array) => {
   let binary=""; for(const b of bytes) binary+=String.fromCharCode(b);
   return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
@@ -64,7 +65,7 @@ function memoryKeyAad(scopeKey:string,keyVersion:number){return enc.encode(["neo
 async function storeAccountMemoryKey(scopeKey:string,keyVersion:number,raw:Uint8Array):Promise<void>{
  if(!Number.isSafeInteger(keyVersion)||keyVersion<1||!(raw instanceof Uint8Array)||raw.length!==32)throw new Error("Invalid Account Memory Key or version");
  const wrap=await getLocalMemoryWrapKey(scopeKey),nonce=crypto.getRandomValues(new Uint8Array(12));
- const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:memoryKeyAad(scopeKey,keyVersion),tagLength:128},wrap,raw);
+ const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv:ownedArrayBuffer(nonce),additionalData:ownedArrayBuffer(memoryKeyAad(scopeKey,keyVersion)),tagLength:128},wrap,ownedArrayBuffer(raw));
  const db=await openDb();
  try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").add({key:"amk:"+scopeKey+":"+keyVersion,key_version:keyVersion,nonce:toB64u(nonce),ciphertext:toB64u(new Uint8Array(ciphertext)),created_at:Date.now()} satisfies StoredAccountMemoryKey,"amk:"+scopeKey+":"+keyVersion);await transactionDone(tx);}
  catch(error){if(error instanceof DOMException&&error.name==="ConstraintError")throw new Error("An account memory key already exists for this version; refusing silent replacement");throw error;}
@@ -78,7 +79,7 @@ async function loadAccountMemoryKey(scopeKey:string,keyVersion:number):Promise<U
  if(!row)return null;if(row.key_version!==keyVersion)throw new Error("Stored account memory key version mismatch");
  const wrap=await getLocalMemoryWrapKey(scopeKey),nonce=fromB64u(row.nonce),cipher=fromB64u(row.ciphertext);
  if(nonce.length!==12||cipher.length!==48)throw new Error("Stored account memory key is malformed");
- const raw=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:memoryKeyAad(scopeKey,keyVersion),tagLength:128},wrap,cipher));
+ const raw=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:ownedArrayBuffer(nonce),additionalData:ownedArrayBuffer(memoryKeyAad(scopeKey,keyVersion)),tagLength:128},wrap,ownedArrayBuffer(cipher)));
  if(raw.length!==32){raw.fill(0);throw new Error("Stored account memory key has invalid length");}
  return raw;
 }

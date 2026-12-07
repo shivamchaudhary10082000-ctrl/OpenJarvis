@@ -34,45 +34,56 @@ function openDb():Promise<IDBDatabase>{
       if(!db.objectStoreNames.contains("chat_keys"))db.createObjectStore("chat_keys");
       if(!db.objectStoreNames.contains("chat_history"))db.createObjectStore("chat_history");
       if(!db.objectStoreNames.contains("memory_keys"))db.createObjectStore("memory_keys");
+      if(!db.objectStoreNames.contains("memory_key_wrap_keys"))db.createObjectStore("memory_key_wrap_keys");
     };
     r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error);
   });
 }
 
-type StoredAccountMemoryKey = { key: string; key_version: number; crypto_key: CryptoKey; created_at: number };
-async function storeAccountMemoryKey(scopeKey:string,keyVersion:number,key:CryptoKey):Promise<void>{
-  if(!Number.isSafeInteger(keyVersion)||keyVersion<1||key.extractable||key.algorithm.name!=="AES-GCM"||
-     !key.usages.includes("encrypt")||!key.usages.includes("decrypt"))throw new Error("Only a non-exportable AES-GCM account memory key can be stored");
-  const db=await openDb();
-  try{
-    const tx=db.transaction("memory_keys","readwrite");
-    tx.objectStore("memory_keys").add({key:"amk:"+scopeKey+":"+keyVersion,key_version:keyVersion,crypto_key:key,created_at:Date.now()} satisfies StoredAccountMemoryKey);
-    await transactionDone(tx);
-  }catch(error){
-    if(error instanceof DOMException&&error.name==="ConstraintError")throw new Error("An account memory key already exists for this version; refusing silent replacement");
-    throw error;
-  }finally{db.close();}
+type StoredAccountMemoryKey = { key: string; key_version: number; nonce: string; ciphertext: string; created_at: number };
+async function getLocalMemoryWrapKey(scopeKey:string):Promise<CryptoKey>{
+ const db=await openDb();
+ try{
+  const found=await new Promise<CryptoKey|undefined>((resolve,reject)=>{const r=db.transaction("memory_key_wrap_keys","readonly").objectStore("memory_key_wrap_keys").get("local-wrap:"+scopeKey);r.onsuccess=()=>resolve(r.result as CryptoKey|undefined);r.onerror=()=>reject(r.error);});
+  if(found){if(found.extractable||found.algorithm.name!=="AES-GCM")throw new Error("Local memory wrapping key failed integrity checks");return found;}
+ }finally{db.close();}
+ const generated=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+ const write=await openDb();
+ try{
+  const tx=write.transaction("memory_key_wrap_keys","readwrite"),store=tx.objectStore("memory_key_wrap_keys");
+  store.add(generated,"local-wrap:"+scopeKey);
+  await transactionDone(tx);
+  return generated;
+ }catch(error){
+  if(error instanceof DOMException&&error.name==="ConstraintError"){const existingDb=await openDb();try{return await new Promise<CryptoKey>((resolve,reject)=>{const r=existingDb.transaction("memory_key_wrap_keys","readonly").objectStore("memory_key_wrap_keys").get("local-wrap:"+scopeKey);r.onsuccess=()=>r.result?resolve(r.result as CryptoKey):reject(new Error("Local memory wrapping key race failed"));r.onerror=()=>reject(r.error);});}finally{existingDb.close();}}
+  throw error;
+ }finally{write.close();}
 }
-async function loadAccountMemoryKey(scopeKey:string,keyVersion:number):Promise<CryptoKey|null>{
-  if(!Number.isSafeInteger(keyVersion)||keyVersion<1)throw new Error("Invalid account memory key version");
-  const db=await openDb();
-  try{
-    const row=await new Promise<StoredAccountMemoryKey|undefined>((resolve,reject)=>{
-      const r=db.transaction("memory_keys","readonly").objectStore("memory_keys").get("amk:"+scopeKey+":"+keyVersion);
-      r.onsuccess=()=>resolve(r.result as StoredAccountMemoryKey|undefined);r.onerror=()=>reject(r.error);
-    });
-    if(!row)return null;
-    const key=row.crypto_key;
-    if(row.key_version!==keyVersion||key.extractable||key.algorithm.name!=="AES-GCM"||
-       !key.usages.includes("encrypt")||!key.usages.includes("decrypt"))throw new Error("Stored account memory key failed integrity checks");
-    return key;
-  }finally{db.close();}
+function memoryKeyAad(scopeKey:string,keyVersion:number){return enc.encode(["neo-local-amk/v1",scopeKey,String(keyVersion)].join("\n"));}
+async function storeAccountMemoryKey(scopeKey:string,keyVersion:number,raw:Uint8Array):Promise<void>{
+ if(!Number.isSafeInteger(keyVersion)||keyVersion<1||!(raw instanceof Uint8Array)||raw.length!==32)throw new Error("Invalid Account Memory Key or version");
+ const wrap=await getLocalMemoryWrapKey(scopeKey),nonce=crypto.getRandomValues(new Uint8Array(12));
+ const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:memoryKeyAad(scopeKey,keyVersion),tagLength:128},wrap,raw);
+ const db=await openDb();
+ try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").add({key:"amk:"+scopeKey+":"+keyVersion,key_version:keyVersion,nonce:toB64u(nonce),ciphertext:toB64u(new Uint8Array(ciphertext)),created_at:Date.now()} satisfies StoredAccountMemoryKey);await transactionDone(tx);}
+ catch(error){if(error instanceof DOMException&&error.name==="ConstraintError")throw new Error("An account memory key already exists for this version; refusing silent replacement");throw error;}
+ finally{db.close();}
+}
+async function loadAccountMemoryKey(scopeKey:string,keyVersion:number):Promise<Uint8Array|null>{
+ if(!Number.isSafeInteger(keyVersion)||keyVersion<1)throw new Error("Invalid account memory key version");
+ const db=await openDb();let row:StoredAccountMemoryKey|undefined;
+ try{row=await new Promise<StoredAccountMemoryKey|undefined>((resolve,reject)=>{const r=db.transaction("memory_keys","readonly").objectStore("memory_keys").get("amk:"+scopeKey+":"+keyVersion);r.onsuccess=()=>resolve(r.result as StoredAccountMemoryKey|undefined);r.onerror=()=>reject(r.error);});}
+ finally{db.close();}
+ if(!row)return null;if(row.key_version!==keyVersion)throw new Error("Stored account memory key version mismatch");
+ const wrap=await getLocalMemoryWrapKey(scopeKey),nonce=fromB64u(row.nonce),cipher=fromB64u(row.ciphertext);
+ if(nonce.length!==12||cipher.length!==48)throw new Error("Stored account memory key is malformed");
+ const raw=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce,additionalData:memoryKeyAad(scopeKey,keyVersion),tagLength:128},wrap,cipher));
+ if(raw.length!==32){raw.fill(0);throw new Error("Stored account memory key has invalid length");}
+ return raw;
 }
 async function deleteAccountMemoryKey(scopeKey:string,keyVersion:number):Promise<void>{
-  const db=await openDb();
-  try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").delete("amk:"+scopeKey+":"+keyVersion);await transactionDone(tx);}finally{db.close();}
+ const db=await openDb();try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").delete("amk:"+scopeKey+":"+keyVersion);await transactionDone(tx);}finally{db.close();}
 }
-
 type LocalChatMessage = { role:"system"|"user"|"assistant"; content:string };
 type EncryptedChatHistory = { key:string; iv:string; ciphertext:string; updatedAt:number };
 async function loadChatKey(scopeKey:string):Promise<CryptoKey>{
@@ -269,8 +280,8 @@ export class NeoDeviceClient {
     return new NeoDeviceClient(baseUrl.endsWith("/") ? baseUrl.slice(0,-1) : baseUrl,accessToken,identity,scopeKey);
   }
   get deviceId(){return this.identity.deviceId;}
-  async storeAccountMemoryKey(keyVersion:number,key:CryptoKey):Promise<void>{await storeAccountMemoryKey(this.scopeKey,keyVersion,key);}
-  async loadAccountMemoryKey(keyVersion:number):Promise<CryptoKey|null>{return loadAccountMemoryKey(this.scopeKey,keyVersion);}
+  async storeAccountMemoryKey(keyVersion:number,key:Uint8Array):Promise<void>{await storeAccountMemoryKey(this.scopeKey,keyVersion,key);}
+  async loadAccountMemoryKey(keyVersion:number):Promise<Uint8Array|null>{return loadAccountMemoryKey(this.scopeKey,keyVersion);}
   async deleteAccountMemoryKey(keyVersion:number):Promise<void>{await deleteAccountMemoryKey(this.scopeKey,keyVersion);}
   async bindKeyAgreement(){
     if(!this.identity.agreementPrivateKey||!this.identity.agreementPublicJwk)throw new Error("This device has no ECDH key-agreement identity");

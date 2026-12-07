@@ -11,6 +11,10 @@ export interface Env {
   MODEL_BACKUP_URL?: string;
   MODEL_BACKUP_NAME?: string;
   MODEL_BACKUP_API_KEY?: string;
+  MODEL_PRIMARY_MEMORY_POLICY_REVIEWED?: string;
+  MODEL_PRIMARY_MEMORY_OWNER_OPT_IN?: string;
+  MODEL_BACKUP_MEMORY_POLICY_REVIEWED?: string;
+  MODEL_BACKUP_MEMORY_OWNER_OPT_IN?: string;
   NEO_ENV?: string;
   MAX_BODY_BYTES?: string;
   MAX_REQUESTS_PER_MINUTE?: string;
@@ -873,6 +877,22 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
   const candidates=routing.explicit
     ? choices.filter(p=>p.name===routing.requestedModel)
     : routing.automaticFallback ? choices : choices.filter(p=>p.name===primary.name);
+  if (x.neo_memory_context !== undefined && typeof x.neo_memory_context !== "boolean") return fail(400,"invalid_memory_context_policy","neo_memory_context must be a boolean");
+  if (x.neo_memory_context === true) {
+    const consent = x.neo_memory_consent as {provider_id?:unknown;policy_reviewed?:unknown;user_opt_in?:unknown;consented_at?:unknown}|undefined;
+    if (!routing.explicit || routing.automaticFallback || candidates.length !== 1 ||
+        !consent || consent.provider_id !== candidates[0].name || consent.policy_reviewed !== true ||
+        consent.user_opt_in !== true || !Number.isSafeInteger(consent.consented_at) ||
+        Number(consent.consented_at) <= 0 || Number(consent.consented_at) > Math.floor(Date.now()/1000)) {
+      return fail(403,"memory_provider_consent_required","Private memory requires explicit owner consent for one exact provider with fallback disabled");
+    }
+    const primarySelected = candidates[0].name === primary.name;
+    const policyReviewed = primarySelected ? env.MODEL_PRIMARY_MEMORY_POLICY_REVIEWED : env.MODEL_BACKUP_MEMORY_POLICY_REVIEWED;
+    const ownerOptIn = primarySelected ? env.MODEL_PRIMARY_MEMORY_OWNER_OPT_IN : env.MODEL_BACKUP_MEMORY_OWNER_OPT_IN;
+    if (policyReviewed !== "true" || ownerOptIn !== "true") {
+      return fail(403,"memory_provider_not_enabled","The selected provider has not been explicitly approved for private-memory processing");
+    }
+  }
   if (!candidates.length) return fail(503,"model_unconfigured","No primary model is configured and automatic fallback is disabled");
   const configuredOutput=positiveConfig(env.MAX_OUTPUT_TOKENS)||1024;
   const requestedOutput=x.max_completion_tokens ?? x.max_tokens ?? configuredOutput;
@@ -899,6 +919,8 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
       const started=Date.now();
       const forwarded:Record<string,unknown>={...x,model:p.name,stream:false};
       delete forwarded.allow_fallback;
+      delete forwarded.neo_memory_context;
+      delete forwarded.neo_memory_consent;
       if(Object.prototype.hasOwnProperty.call(x,"max_completion_tokens")){
         forwarded.max_completion_tokens=requestedOutput;
         delete forwarded.max_tokens;

@@ -1,0 +1,211 @@
+name: NEO read-only D1 recovery equivalence
+
+on:
+  push:
+    branches:
+      - neo/foundation-architecture
+    paths:
+      - ".github/workflows/neo-d1-recovery-equivalence.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neo-d1-recovery-equivalence
+  cancel-in-progress: false
+
+jobs:
+  verify-source-and-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_MIGRATION_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install SQLite and pinned Wrangler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sqlite3
+          cd infra/cloudflare/worker
+          npm install --ignore-scripts --no-audit --no-fund
+      - name: Materialize D1-only configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          cat > /tmp/neo-d1-recovery-check.toml <<'TOML'
+          name = "neo-d1-recovery-equivalence-check"
+          compatibility_date = "2026-11-20"
+          [[d1_databases]]
+          binding = "SOURCE_DB"
+          database_name = "neo-staging-db"
+          database_id = "dd4c03d6-a286-4ac9-abbc-8f162b692acc"
+          [[d1_databases]]
+          binding = "RECOVERY_DB"
+          database_name = "neo-staging-recovery-test"
+          database_id = "a426343d-7c85-4441-a46a-7b7cead38ceb"
+          TOML
+      - name: Verify both exact D1 identities
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 info neo-staging-db --json --config /tmp/neo-d1-recovery-check.toml > /tmp/source-info.json
+          npx wrangler d1 info neo-staging-recovery-test --json --config /tmp/neo-d1-recovery-check.toml > /tmp/recovery-info.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const cases = [
+            ["/tmp/source-info.json", "dd4c03d6-a286-4ac9-abbc-8f162b692acc"],
+            ["/tmp/recovery-info.json", "a426343d-7c85-4441-a46a-7b7cead38ceb"]
+          ];
+          for (const [file, expected] of cases) {
+            const value = JSON.parse(fs.readFileSync(file, "utf8"));
+            const ids = [];
+            function walk(x) {
+              if (!x || typeof x !== "object") return;
+              for (const [key, child] of Object.entries(x)) {
+                if (["uuid", "database_id", "databaseId"].includes(key) && typeof child === "string") ids.push(child);
+                walk(child);
+              }
+            }
+            walk(value);
+            if (!ids.includes(expected)) throw new Error("D1 identity mismatch for " + file);
+          }
+          console.log("PASS: source and recovery UUIDs match the two approved disposable databases.");
+          NODE
+      - name: Export source snapshot to ephemeral runner
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! npx wrangler d1 export neo-staging-db --remote --output=/tmp/neo-source.sql --config /tmp/neo-d1-recovery-check.toml >/tmp/neo-export.log 2>&1; then
+            echo "::error::Source export failed; CLI output withheld."
+            exit 1
+          fi
+          test -s /tmp/neo-source.sql
+          sqlite3 /tmp/neo-source.db < /tmp/neo-source.sql
+          test "$(sqlite3 /tmp/neo-source.db 'PRAGMA integrity_check;')" = "ok"
+          test -z "$(sqlite3 /tmp/neo-source.db 'PRAGMA foreign_key_check;')"
+          echo "PASS: source export is readable; local integrity and foreign-key checks pass."
+      - name: Compare recovery schema and every table record to current source
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {spawnSync} from "node:child_process";
+          const db="/tmp/neo-source.db";
+          const target="neo-staging-recovery-test";
+          const config="/tmp/neo-d1-recovery-check.toml";
+          function local(sql) {
+            const r=spawnSync("sqlite3",["-json",db,sql],{encoding:"utf8"});
+            if(r.status!==0) throw new Error("Local SQLite query failed: "+r.stderr);
+            return JSON.parse(r.stdout||"[]");
+          }
+          function remote(sql) {
+            const r=spawnSync("npx",["wrangler","d1","execute",target,"--remote","--config",config,"--command",sql,"--json"],{encoding:"utf8"});
+            if(r.status!==0) throw new Error("Recovery D1 query failed: "+r.stderr);
+            const j=JSON.parse(r.stdout), candidates=[];
+            function walk(x) {
+              if(!x||typeof x!=="object") return;
+              if(Array.isArray(x)) { for(const v of x) walk(v); return; }
+              for(const [k,v] of Object.entries(x)) {
+                if(k==="results" && Array.isArray(v) && v.every(row=>row&&typeof row==="object"&&!Array.isArray(row)&&!("results" in row))) candidates.push(v);
+                walk(v);
+              }
+            }
+            walk(j);
+            if(!candidates.length) throw new Error("Could not parse recovery D1 rows for query: "+sql);
+            return candidates.sort((a,b)=>b.length-a.length)[0];
+          }
+          const q=s=>'"'+String(s).replaceAll('"','""')+'"';
+          const filter=" AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'";
+          const schemaSql="SELECT type,name,tbl_name,COALESCE(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger','view')"+filter+" ORDER BY type,name";
+          const a=local(schemaSql), b=remote(schemaSql);
+          // Cloudflare may reformat CREATE statements when importing SQL.
+          // Normalize whitespace outside quoted SQL text, preserving literal
+          // and identifier contents, before comparing schema definitions.
+          function normalizeSql(sql) {
+            let out="", pendingSpace=false, quote=null;
+            for(let i=0;i<sql.length;i++) {
+              const ch=sql[i];
+              if(quote) {
+                out+=ch;
+                if(ch===quote) {
+                  if(sql[i+1]===quote) out+=sql[++i];
+                  else quote=null;
+                }
+              } else if(ch==="'"||ch==='"'||ch==="\x60") {
+                if(pendingSpace&&out.length) out+=" ";
+                pendingSpace=false;
+                quote=ch;
+                out+=ch;
+              } else if(/\s/.test(ch)) {
+                pendingSpace=true;
+              } else {
+                if(pendingSpace&&out.length) out+=" ";
+                pendingSpace=false;
+                out+=ch;
+              }
+            }
+            return out.trim();
+          }
+          const canonical = rows => rows.map(row => ({...row,sql:normalizeSql(row.sql||"")}));
+          if(JSON.stringify(canonical(a))!==JSON.stringify(canonical(b))) throw new Error("Recovery schema differs from current source D1 export. Source="+JSON.stringify(a)+" Recovery="+JSON.stringify(b));
+          const tables=local("SELECT name FROM sqlite_master WHERE type='table'"+filter+" ORDER BY name").map(x=>x.name);
+          for(const table of tables) {
+            const cols=local("PRAGMA table_info("+q(table)+")").map(x=>x.name);
+            if(!cols.length) throw new Error("Could not inspect source columns for "+table);
+            const projection=cols.map((c,i)=>"quote("+q(c)+") AS c"+i).join(",");
+            const order=cols.map(q).join(",");
+            const sql="SELECT "+projection+" FROM "+q(table)+" ORDER BY "+order;
+            const left=local(sql), right=remote(sql);
+            if(JSON.stringify(left)!==JSON.stringify(right)) throw new Error("Recovery rows differ from current source in "+table);
+          }
+          console.log("PASS: schema objects match ("+a.length+").");
+          console.log("PASS: row-by-row contents match ("+tables.length+" user tables).");
+          console.log("Source user tables: "+tables.join(", "));
+          NODE
+      - name: Check recovery foreign keys and report remote integrity-check support
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute neo-staging-recovery-test --remote --json --command "PRAGMA foreign_key_check;" --config /tmp/neo-d1-recovery-check.toml > /tmp/recovery-fk.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const j=JSON.parse(fs.readFileSync("/tmp/recovery-fk.json","utf8")), rows=[];
+          function walk(x) {
+            if(!x||typeof x!=="object") return;
+            if(Array.isArray(x)) { for(const v of x) walk(v); return; }
+            for(const [k,v] of Object.entries(x)) {
+              if(k==="results"&&Array.isArray(v)&&v.every(row=>row&&typeof row==="object"&&!Array.isArray(row)&&!("results" in row))) rows.push(v);
+              walk(v);
+            }
+          }
+          walk(j);
+          if(!rows.length||rows.some(x=>x.length!==0)) throw new Error("Recovery foreign_key_check did not return an empty result.");
+          console.log("PASS: recovery foreign_key_check returned no violations.");
+          NODE
+          if npx wrangler d1 execute neo-staging-recovery-test --remote --json --command "PRAGMA integrity_check;" --config /tmp/neo-d1-recovery-check.toml > /tmp/recovery-integrity.json 2>/tmp/recovery-integrity.err; then
+            node --input-type=module <<'NODE'
+            import fs from "node:fs";
+            const j=JSON.parse(fs.readFileSync("/tmp/recovery-integrity.json","utf8")), strings=[];
+            function walk(x) { if(!x||typeof x!=="object") return; if(Array.isArray(x)){for(const v of x)walk(v);return;} for(const v of Object.values(x)){if(typeof v==="string")strings.push(v);walk(v);} }
+            walk(j);
+            if(!strings.includes("ok")) throw new Error("Remote integrity_check did not return ok.");
+            console.log("PASS: remote integrity_check returned ok.");
+          NODE
+          else
+            echo "::warning::Cloudflare D1 denied remote PRAGMA integrity_check; row-by-row source equivalence, local source integrity, and remote foreign-key checks remain required evidence."
+            grep -E "SQLITE_AUTH|not authorized" /tmp/recovery-integrity.err || true
+          fi
+      - name: Cleanup ephemeral verification files
+        if: always()
+        run: rm -f /tmp/neo-source.sql /tmp/neo-source.db /tmp/neo-d1-recovery-check.toml /tmp/source-info.json /tmp/recovery-info.json /tmp/neo-export.log /tmp/recovery-fk.json /tmp/recovery-integrity.json /tmp/recovery-integrity.err

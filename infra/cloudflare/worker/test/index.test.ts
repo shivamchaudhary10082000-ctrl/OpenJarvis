@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import worker, { modelStatus, providerReportedModel, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
+const env = {} as any;
+describe("NEO Worker unauthenticated surface", () => {
+  it("exposes a minimal health response without authentication", async () => {
+    const response = await worker.fetch(new Request("https://neo.example/v1/health"), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "ok" });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+  });
+  it("rejects protected endpoints, including model diagnostics, without device authentication", async () => {
+    for (const path of ["/v1/devices", "/v1/model/status"]) {
+      const response = await worker.fetch(new Request("https://neo.example" + path), env);
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
+    }
+  });
+});
+
+
+describe("NEO memory sync cursor", () => {
+  it("round-trips monotonically increasing D1 row ids", () => {
+    for (const rowId of [0, 1, 199, 200, Number.MAX_SAFE_INTEGER]) {
+      const token = encodeMemoryCursor(rowId);
+      expect(decodeMemoryCursor(token)).toBe(rowId);
+      expect(token).not.toMatch(/[+/=]/);
+    }
+  });
+
+  it("rejects malformed, negative, fractional, and unsafe cursors", () => {
+    for (const token of ["not-a-cursor", btoa(JSON.stringify({ n: -1 })), btoa(JSON.stringify({ n: 1.5 })), btoa(JSON.stringify({ n: Number.MAX_SAFE_INTEGER + 1 }))]) {
+      expect(decodeMemoryCursor(token)).toBeNull();
+    }
+  });
+
+  it("rejects invalid row ids before encoding", () => {
+    expect(() => encodeMemoryCursor(-1)).toThrow("Invalid memory cursor row id");
+    expect(() => encodeMemoryCursor(1.25)).toThrow("Invalid memory cursor row id");
+  });
+});
+
+
+describe("NEO model route disclosure", () => {
+  it("labels an explicitly selected backup as backup without claiming fallback", () => {
+    expect(modelRouteMetadata("backup-model", "primary-model", false, true, "not_used", 12)).toEqual({
+      tier: "backup", fallback_used: false, fallback_reason: null, latency_ms: 12, account_scope: "private",
+    });
+  });
+
+  it("discloses automatic failover when the primary was available but failed", () => {
+    expect(modelRouteMetadata("backup-model", "primary-model", true, true, "provider_http_503", 34)).toEqual({
+      tier: "backup", fallback_used: true, fallback_reason: "provider_http_503", latency_ms: 34, account_scope: "private",
+    });
+  });
+
+  it("does not claim fallback when only the backup is configured", () => {
+    expect(modelRouteMetadata("backup-model", "primary-model", true, false, "not_used", 20).fallback_used).toBe(false);
+  });
+});
+
+
+describe("bounded request body reader", () => {
+  it("accepts a body exactly at the configured limit", async () => {
+    const req = new Request("https://neo.example/upload", { method: "POST", body: "12345" });
+    const body = await readRequestBodyBounded(req, 5);
+    expect(new TextDecoder().decode(body)).toBe("12345");
+  });
+
+  it("rejects a streamed body that exceeds the limit without buffering the remainder", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("1234"));
+        controller.enqueue(new TextEncoder().encode("5678"));
+      },
+      cancel() { cancelled = true; },
+    });
+    const req = new Request("https://neo.example/upload", { method: "POST", body: stream, duplex: "half" } as RequestInit);
+    await expect(readRequestBodyBounded(req, 5)).rejects.toThrow("Request body too large");
+    expect(cancelled).toBe(true);
+  });
+
+  it("rejects an oversized declared Content-Length before reading", async () => {
+    const req = new Request("https://neo.example/upload", {
+      method: "POST", headers: { "content-length": "999" }, body: "x",
+    });
+    await expect(readRequestBodyBounded(req, 10)).rejects.toThrow("Request body too large");
+  });
+});
+
+
+describe("device capability validation", () => {
+  it("accepts bounded, unique capability identifiers", () => {
+    expect(isValidCapabilityList(["cpu", "gpu", "voice.transcribe"])).toBe(true);
+  });
+
+  it("rejects malformed, duplicate, oversized, and non-string capability lists", () => {
+    expect(isValidCapabilityList(["cpu", "CPU"])).toBe(false);
+    expect(isValidCapabilityList(["cpu", "cpu"])).toBe(false);
+    expect(isValidCapabilityList(Array.from({ length: 33 }, (_, i) => "cap" + i))).toBe(false);
+    expect(isValidCapabilityList(["cpu", 42])).toBe(false);
+    expect(isValidCapabilityList({ capability: "cpu" })).toBe(false);
+  });
+});
+
+
+describe("model routing policy", () => {
+  it("treats model=auto as automatic routing", () => {
+    expect(resolveModelRouting("auto", true)).toEqual({
+      explicit: false, requestedModel: null, automaticFallback: true,
+    });
+  });
+
+  it("does not silently replace an explicit model", () => {
+    expect(resolveModelRouting("my-model", true)).toEqual({
+      explicit: true, requestedModel: "my-model", automaticFallback: false,
+    });
+  });
+
+  it("honours an explicit no-fallback preference", () => {
+    expect(resolveModelRouting(undefined, false)).toEqual({
+      explicit: false, requestedModel: null, automaticFallback: false,
+    });
+  });
+});
+
+
+describe("encrypted memory wire encoding", () => {
+  it("serializes D1 binary payloads as unpadded base64url", () => {
+    expect(encodeBytesBase64Url(new Uint8Array([255, 254, 253]))).toBe("__79");
+    expect(encodeBytesBase64Url(new Uint8Array([0, 1, 2]))).not.toMatch(/[+/=]/);
+  });
+});
+
+describe("provider-reported model identity", () => {
+  it("returns only the model identifier actually present in the upstream response", () => {
+    expect(providerReportedModel({ model: "gemini-3.1-flash-lite" })).toBe("gemini-3.1-flash-lite");
+    expect(providerReportedModel({ model: "provider/model-v2" })).toBe("provider/model-v2");
+  });
+
+  it("reports unavailable rather than guessing when provider metadata is absent or unsafe", () => {
+    for (const payload of [{}, { model: null }, { model: 42 }, { model: "Gemini Flash Lite" }, null, "not-json", []]) {
+      expect(providerReportedModel(payload)).toBeNull();
+    }
+  });
+});
+
+describe("safe model status diagnostics", () => {
+ it("reports configuration readiness without exposing secrets or provider URLs", () => {
+  const status=modelStatus({MODEL_PRIMARY_URL:"https://provider.invalid",MODEL_PRIMARY_NAME:"gemini-3.1-flash-lite",MODEL_PRIMARY_API_KEY:"secret"} as any);
+  expect(status.primary.configured).toBe(true);
+  expect(status.primary.configured_model).toBe("gemini-3.1-flash-lite");
+  expect(status.backup.configured).toBe(false);
+  expect(JSON.stringify(status)).not.toContain("secret");
+  expect(JSON.stringify(status)).not.toContain("provider.invalid");
+ });
+ it("sanitizes configured identifiers", () => {
+  expect(modelStatus({MODEL_PRIMARY_URL:"x",MODEL_PRIMARY_API_KEY:"k",MODEL_PRIMARY_NAME:"unsafe name"} as any).primary.configured_model).toBeNull();
+ });
+});

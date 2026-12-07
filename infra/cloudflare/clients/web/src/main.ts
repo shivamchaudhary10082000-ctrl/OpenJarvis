@@ -52,6 +52,7 @@ let history: ChatMessage[] = [];
 let busy = false;
 let historyReady = false;
 let pendingMemoryKeyBootstrap: Awaited<ReturnType<NeoDeviceClient["prepareMemoryKeyBootstrap"]>> | null = null;
+let memoryKeyBootstrapBusy = false;
 let googleIdToken: string | null = null;
 type GoogleCredentialResponse = { credential?: string };
 type GoogleIdentityApi = { initialize(options: { client_id: string; nonce: string; callback(response: GoogleCredentialResponse): void }): void; renderButton(parent: HTMLElement, options: { theme: string; size: string; shape: string; text: string }): void };
@@ -303,6 +304,7 @@ memoryKeyCopyButton.addEventListener("click", async () => {
 memoryKeyConfirmButton.addEventListener("click", async () => {
   if (!client || !pendingMemoryKeyBootstrap) return;
   memoryKeyConfirmButton.disabled = true;
+  memoryKeyBootstrapBusy = true;
   try {
     await client.completeMemoryKeyBootstrap(pendingMemoryKeyBootstrap);
     pendingMemoryKeyBootstrap = null;
@@ -313,6 +315,7 @@ memoryKeyConfirmButton.addEventListener("click", async () => {
   } catch (error) {
     memoryKeyStatus.textContent = (error instanceof Error ? error.message : "Memory key setup failed") + ". You can retry without generating a different key.";
   } finally {
+    memoryKeyBootstrapBusy = false;
     memoryKeyConfirmButton.disabled = false;
   }
 });
@@ -371,7 +374,7 @@ memoryKeyRestoreButton.addEventListener("click", async () => {
   }
 });
 window.addEventListener("pagehide", () => {
-  if (!pendingMemoryKeyBootstrap) return;
+  if (!pendingMemoryKeyBootstrap || memoryKeyBootstrapBusy) return;
   pendingMemoryKeyBootstrap.memory_key_material.fill(0);
   pendingMemoryKeyBootstrap = null;
   memoryKeyRecoveryDisplay.value = "";

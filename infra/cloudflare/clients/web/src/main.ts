@@ -64,6 +64,8 @@ function showError(message: string) {
 }
 function clearError() { errorPanel.hidden = true; errorPanel.textContent = ""; }
 function setConnected(label: string) {
+  const activeClient = client;
+  if (!activeClient) return;
   connectionState.textContent = "Connected";
   connectionState.className = "state state-connected";
   deviceLabel.textContent = label;
@@ -73,7 +75,7 @@ function setConnected(label: string) {
   void refreshMemoryKeyManagement();
   void refreshDeviceManagement();
   void refreshModelDiagnostics();
-  void client.flushOutbox().then(result => {
+  void activeClient.flushOutbox().then(result => {
     if (result.sent > 0) void refreshMemoryManagement();
   }).catch(() => {
     // Outbox remains encrypted locally; a later online event retries it.

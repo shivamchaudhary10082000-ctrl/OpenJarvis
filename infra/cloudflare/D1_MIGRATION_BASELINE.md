@@ -32,6 +32,7 @@ The remote workflow allow-list and isolated rehearsal require this exact ordered
 11. `0011_browser_sessions.sql`
 12. `0012_immutable_terminal_provider_reservations.sql`
 13. `0013_trusted_device_approval.sql`
+14. `0014_account_memory_key_envelopes.sql` (local design-only; not in the remote apply allow-list)
 
 The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0013 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, the backup was created after the latest successful remote schema-migration baseline, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list.
 
@@ -107,3 +108,16 @@ PR #1 records owner-side real Google sign-in, browser session resolution and bro
 Latest branch-head deployment trigger [46307335941](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307335941) was skipped because its commit lacked the explicit deployment marker. No deployment or migration failure is inferred from that skip.
 
 The current migration approval remains `PREFLIGHT_ONLY`; this review did not run any D1 migration.
+
+
+## 7 December 2026 — AMK schema design boundary
+
+Migration `0014_account_memory_key_envelopes.sql` adds local schema support for:
+- Persisting each approved device's public ECDH key and fingerprint separately from its ECDSA request-signing key.
+- Tracking the active account memory-key version.
+- Storing opaque device-bound AMK envelopes and an opaque user-held recovery envelope.
+- Revoking a device's public-key binding and envelopes when that device is revoked.
+
+**This migration is design/engineering-branch only.** It is deliberately excluded from the remote disposable-staging migration allow-list. The remote gate remains limited to migrations 0001–0013, the approval marker remains `PREFLIGHT_ONLY`, and no remote migration or deployment is authorized by this schema addition. The local SQLite rehearsal now covers the 14-file chain; that local result does not mean migration 0013 or 0014 has been applied to Cloudflare D1.
+
+The recovery envelope is encrypted with a randomly generated 256-bit recovery key. NEO must present that recovery key once to the owner and require the owner to save it outside the server. No plaintext recovery key or AMK is sent to D1. The owner-local D1 restore remains a separate prerequisite before any remote migration.

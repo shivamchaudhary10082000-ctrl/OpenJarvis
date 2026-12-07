@@ -605,8 +605,8 @@ export class NeoDeviceClient {
     const payload=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error("Authenticated model diagnostics failed: "+response.status);
     return payload as {
-      primary:{configured:boolean;configured_model:string|null};
-      backup:{configured:boolean;configured_model:string|null};
+      primary:{configured:boolean;configured_model:string|null;private_memory_enabled:boolean};
+      backup:{configured:boolean;configured_model:string|null;private_memory_enabled:boolean};
       keys_exposed:boolean;
       provider_urls_exposed:boolean;
     };

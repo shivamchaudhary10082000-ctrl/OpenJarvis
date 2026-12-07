@@ -1,4 +1,5 @@
-import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL } from "./neo-key-agreement";
+import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL, type AccountKeyEnvelope } from "./neo-key-agreement";
+import type { MemoryRecoveryEnvelope } from "./neo-memory-key";
 
 export type DevicePlatform = "android" | "ios" | "windows" | "macos" | "linux" | "browser" | "other";
 type StoredIdentity = { deviceId:string; privateKey:CryptoKey; publicJwk:JsonWebKey; agreementPrivateKey?:CryptoKey; agreementPublicJwk?:JsonWebKey };
@@ -503,6 +504,44 @@ export class NeoDeviceClient {
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
     const response=await this.request("/devices/"+encodeURIComponent(deviceId),{method:"DELETE"});
     if(!response.ok)throw new Error("Device revocation failed: "+response.status);
+  }
+  async getMemoryKeyState(){
+    const response=await this.request("/memory/key/state",{method:"GET",cache:"no-store"});
+    const payload=await response.json().catch(()=>({})) as {initialized?:boolean;active_key_version?:number;error?:{message?:string}};
+    if(!response.ok)throw new Error(payload.error?.message||"Memory key state request failed: "+response.status);
+    return payload;
+  }
+  async bootstrapMemoryKey(deviceEnvelope:AccountKeyEnvelope,recoveryEnvelope:MemoryRecoveryEnvelope){
+    const response=await this.request("/memory/key/bootstrap",{method:"POST",body:JSON.stringify({device_envelope:deviceEnvelope,recovery_envelope:recoveryEnvelope})});
+    const payload=await response.json().catch(()=>({})) as {error?:{message?:string};key_version?:number};
+    if(!response.ok)throw new Error(payload.error?.message||"Account memory key bootstrap failed: "+response.status);
+    return payload;
+  }
+  async getMemoryKeyEnvelope():Promise<AccountKeyEnvelope>{
+    const response=await this.request("/memory/key/envelope",{method:"GET",cache:"no-store"});
+    const payload=await response.json().catch(()=>({})) as AccountKeyEnvelope & {error?:{message?:string}};
+    if(!response.ok)throw new Error(payload.error?.message||"Account memory key envelope unavailable: "+response.status);
+    return payload;
+  }
+  async getMemoryRecoveryEnvelope():Promise<MemoryRecoveryEnvelope>{
+    const response=await this.request("/memory/key/recovery-envelope",{method:"GET",cache:"no-store"});
+    const payload=await response.json().catch(()=>({})) as MemoryRecoveryEnvelope & {error?:{message?:string}};
+    if(!response.ok)throw new Error(payload.error?.message||"Memory recovery envelope unavailable: "+response.status);
+    return payload;
+  }
+  async getDeviceKeyAgreement(deviceId:string):Promise<{public_key_jwk:JsonWebKey;fingerprint:string}>{
+    if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid recipient device ID");
+    const response=await this.request("/devices/"+encodeURIComponent(deviceId)+"/key-agreement",{method:"GET",cache:"no-store"});
+    const payload=await response.json().catch(()=>({})) as {public_key_jwk?:JsonWebKey;fingerprint?:string;error?:{message?:string}};
+    if(!response.ok||!payload.public_key_jwk)throw new Error(payload.error?.message||"Trusted device ECDH key unavailable: "+response.status);
+    return {public_key_jwk:payload.public_key_jwk,fingerprint:payload.fingerprint||""};
+  }
+  async distributeMemoryKeyEnvelope(recipientDeviceId:string,envelope:AccountKeyEnvelope){
+    if(!/^[A-Za-z0-9_-]{16,128}$/.test(recipientDeviceId))throw new Error("Invalid recipient device ID");
+    const response=await this.request("/memory/key/envelopes",{method:"POST",body:JSON.stringify({recipient_device_id:recipientDeviceId,envelope})});
+    const payload=await response.json().catch(()=>({})) as {error?:{message?:string};status?:string};
+    if(!response.ok)throw new Error(payload.error?.message||"Memory key distribution failed: "+response.status);
+    return payload;
   }
   async getModelStatus(){
     const response=await this.request("/model/status",{method:"GET",cache:"no-store"});

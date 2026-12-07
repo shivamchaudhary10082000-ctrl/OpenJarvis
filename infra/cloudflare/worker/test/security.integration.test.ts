@@ -430,6 +430,59 @@ describe("D1-backed Access and device proof", () => {
     expect((await call(owner, "/devices/" + target.id + "/key-agreement")).status).toBe(404);
   });
 
+  it("bootstraps an AMK and distributes envelopes only to approved ECDH devices", async () => {
+    const account = "memory-key-distribution-" + crypto.randomUUID();
+    const owner = await enrolDevice(account, "Memory key owner");
+    const ownerAgreement = await createDeviceKeyAgreementIdentity();
+    const ownerBinding = await call(owner, "/devices/key-agreement", { method: "POST", body: JSON.stringify({
+      protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: ownerAgreement.publicKeyJwk,
+    }) });
+    expect(ownerBinding.status).toBe(200);
+    const initialized = await initializeAccountMemoryKey(account, owner.id, ownerAgreement.publicKeyJwk);
+    const bootstrap = await call(owner, "/memory/key/bootstrap", { method: "POST", body: JSON.stringify({
+      device_envelope: initialized.device_envelope, recovery_envelope: initialized.recovery_envelope,
+    }) });
+    expect(bootstrap.status).toBe(201);
+    expect(await bootstrap.json()).toMatchObject({ initialized: true, key_version: 1, recovery_envelope_stored: true });
+    expect((await call(owner, "/memory/key/envelope")).status).toBe(200);
+    expect((await call(owner, "/memory/key/recovery-envelope")).status).toBe(200);
+    expect((await call(owner, "/memory/key/bootstrap", { method: "POST", body: JSON.stringify({
+      device_envelope: initialized.device_envelope, recovery_envelope: initialized.recovery_envelope,
+    }) })).status).toBe(409);
+
+    const target = await enrolDevice(account, "Pending second device", ["chat"], false);
+    const targetAgreement = await createDeviceKeyAgreementIdentity();
+    const envelope = await wrapAccountMemoryKey(initialized.memory_key_material, targetAgreement.publicKeyJwk, account, target.id, 1);
+    const premature = await call(owner, "/memory/key/envelopes", { method: "POST", body: JSON.stringify({
+      recipient_device_id: target.id, envelope,
+    }) });
+    expect(premature.status).toBe(403);
+    expect(await premature.json()).toMatchObject({ error: { code: "recipient_not_trusted" } });
+
+    expect((await call(owner, "/devices/" + target.id + "/approve", { method: "POST", body: "{}" })).status).toBe(200);
+    expect((await call(target, "/devices/key-agreement", { method: "POST", body: JSON.stringify({
+      protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: targetAgreement.publicKeyJwk,
+    }) })).status).toBe(200);
+    const publicKeyResponse = await call(owner, "/devices/" + target.id + "/key-agreement");
+    expect(publicKeyResponse.status).toBe(200);
+    expect(await publicKeyResponse.json()).toMatchObject({ public_key_jwk: targetAgreement.publicKeyJwk });
+
+    const distributed = await call(owner, "/memory/key/envelopes", { method: "POST", body: JSON.stringify({
+      recipient_device_id: target.id, envelope,
+    }) });
+    expect(distributed.status).toBe(201);
+    const received = await call(target, "/memory/key/envelope");
+    expect(received.status).toBe(200);
+    const opened = await openDeviceMemoryKey(await received.json() as typeof envelope, targetAgreement.privateKey, account, target.id, 1);
+    expect(Array.from(opened)).toEqual(Array.from(initialized.memory_key_material));
+    opened.fill(0);
+    initialized.memory_key_material.fill(0);
+
+    expect((await call(owner, "/devices/" + target.id, { method: "DELETE" })).status).toBe(204);
+    expect((await call(target, "/memory/key/envelope")).status).toBe(403);
+    expect((await call(owner, "/devices/" + target.id + "/key-agreement")).status).toBe(404);
+  });
+
   it("rejects unauthenticated and private ECDH key submissions", async () => {
     const device = await enrolDevice("ecdh-invalid-" + crypto.randomUUID(), "ECDH invalid binding");
     const privateKeyLike = { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43), d: "C".repeat(43) };

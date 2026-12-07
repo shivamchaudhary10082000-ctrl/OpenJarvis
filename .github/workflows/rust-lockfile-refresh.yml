@@ -1,10 +1,11 @@
-name: Rust lockfile refresh rehearsal
+name: Rust lockfile security refresh
 
 on:
   push:
-    branches: [neo/foundation-architecture]
+    branches: [neo/clean-engineering-2026-12-07]
     paths:
       - ".github/workflows/rust-lockfile-refresh.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,24 +16,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: neo/foundation-architecture
+          ref: neo/clean-engineering-2026-12-07
+          persist-credentials: true
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve patched curve25519-dalek with Cargo
-        working-directory: rust
-        run: cargo update -p curve25519-dalek --precise 5.1.0
-      - name: Verify resolution and locked dependency graph
+      - name: Resolve patched serde_json in core workspace
         working-directory: rust
         run: |
-          cargo tree -i curve25519-dalek
+          cargo update -p serde_json --precise 1.0.157
+          cargo tree -i serde_json --locked
           cargo check --workspace --locked
-      - name: Commit refreshed lockfile to engineering branch
+      - name: Resolve patched serde_json in desktop workspace
+        working-directory: frontend/src-tauri
         run: |
-          if git diff --quiet -- rust/Cargo.lock; then
-            echo "Lockfile already current; nothing to commit."
+          cargo update -p serde_json --precise 1.0.157
+          cargo tree -i serde_json --locked
+      - name: Commit both refreshed lockfiles
+        run: |
+          if git diff --quiet -- rust/Cargo.lock frontend/src-tauri/Cargo.lock; then
+            echo "Both lockfiles already resolve the patched serde_json; nothing to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rust/Cargo.lock
-          git commit -m "Fix curve25519-dalek advisory via Cargo lockfile refresh"
-          git push origin HEAD:neo/foundation-architecture
+          git add rust/Cargo.lock frontend/src-tauri/Cargo.lock
+          git commit -m "fix(deps): patch serde_json security advisories"
+          git push origin HEAD:neo/clean-engineering-2026-12-07

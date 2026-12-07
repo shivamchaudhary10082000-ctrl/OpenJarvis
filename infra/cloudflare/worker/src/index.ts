@@ -879,10 +879,10 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
     : routing.automaticFallback ? choices : choices.filter(p=>p.name===primary.name);
   if (x.neo_memory_context !== undefined && typeof x.neo_memory_context !== "boolean") return fail(400,"invalid_memory_context_policy","neo_memory_context must be a boolean");
   if (x.neo_memory_context === true) {
-    const consent = x.neo_memory_consent as {provider_id?:unknown;policy_reviewed?:unknown;user_opt_in?:unknown;consented_at?:unknown}|undefined;
+    const consent = x.neo_memory_consent as {provider_id?:unknown;policy_reviewed?:unknown;provider_allows_private_memory?:unknown;user_opt_in?:unknown;consented_at?:unknown}|undefined;
     if (!routing.explicit || routing.automaticFallback || candidates.length !== 1 ||
         !consent || consent.provider_id !== candidates[0].name || consent.policy_reviewed !== true ||
-        consent.user_opt_in !== true || !Number.isSafeInteger(consent.consented_at) ||
+        consent.provider_allows_private_memory !== true || consent.user_opt_in !== true || !Number.isSafeInteger(consent.consented_at) ||
         Number(consent.consented_at) <= 0 || Number(consent.consented_at) > Math.floor(Date.now()/1000)) {
       return fail(403,"memory_provider_consent_required","Private memory requires explicit owner consent for one exact provider with fallback disabled");
     }

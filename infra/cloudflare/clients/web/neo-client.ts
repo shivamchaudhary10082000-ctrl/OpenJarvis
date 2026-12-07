@@ -24,7 +24,7 @@ const fromB64u = (value:string) => Uint8Array.from(atob(value.replace(/-/g,"+").
 async function sha256(data:BufferSource){return new Uint8Array(await crypto.subtle.digest("SHA-256",data));}
 function openDb():Promise<IDBDatabase>{
   return new Promise((resolve,reject)=>{
-    const r=indexedDB.open("neo-device-identity",3);
+    const r=indexedDB.open("neo-device-identity",4);
     r.onupgradeneeded=()=>{
       const db=r.result;
       if(!db.objectStoreNames.contains("identity"))db.createObjectStore("identity");
@@ -33,9 +33,44 @@ function openDb():Promise<IDBDatabase>{
       if(!db.objectStoreNames.contains("meta"))db.createObjectStore("meta");
       if(!db.objectStoreNames.contains("chat_keys"))db.createObjectStore("chat_keys");
       if(!db.objectStoreNames.contains("chat_history"))db.createObjectStore("chat_history");
+      if(!db.objectStoreNames.contains("memory_keys"))db.createObjectStore("memory_keys");
     };
     r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error);
   });
+}
+
+type StoredAccountMemoryKey = { key: string; key_version: number; crypto_key: CryptoKey; created_at: number };
+async function storeAccountMemoryKey(scopeKey:string,keyVersion:number,key:CryptoKey):Promise<void>{
+  if(!Number.isSafeInteger(keyVersion)||keyVersion<1||key.extractable||key.algorithm.name!=="AES-GCM"||
+     !key.usages.includes("encrypt")||!key.usages.includes("decrypt"))throw new Error("Only a non-exportable AES-GCM account memory key can be stored");
+  const db=await openDb();
+  try{
+    const tx=db.transaction("memory_keys","readwrite");
+    tx.objectStore("memory_keys").add({key:"amk:"+scopeKey+":"+keyVersion,key_version:keyVersion,crypto_key:key,created_at:Date.now()} satisfies StoredAccountMemoryKey);
+    await transactionDone(tx);
+  }catch(error){
+    if(error instanceof DOMException&&error.name==="ConstraintError")throw new Error("An account memory key already exists for this version; refusing silent replacement");
+    throw error;
+  }finally{db.close();}
+}
+async function loadAccountMemoryKey(scopeKey:string,keyVersion:number):Promise<CryptoKey|null>{
+  if(!Number.isSafeInteger(keyVersion)||keyVersion<1)throw new Error("Invalid account memory key version");
+  const db=await openDb();
+  try{
+    const row=await new Promise<StoredAccountMemoryKey|undefined>((resolve,reject)=>{
+      const r=db.transaction("memory_keys","readonly").objectStore("memory_keys").get("amk:"+scopeKey+":"+keyVersion);
+      r.onsuccess=()=>resolve(r.result as StoredAccountMemoryKey|undefined);r.onerror=()=>reject(r.error);
+    });
+    if(!row)return null;
+    const key=row.crypto_key;
+    if(row.key_version!==keyVersion||key.extractable||key.algorithm.name!=="AES-GCM"||
+       !key.usages.includes("encrypt")||!key.usages.includes("decrypt"))throw new Error("Stored account memory key failed integrity checks");
+    return key;
+  }finally{db.close();}
+}
+async function deleteAccountMemoryKey(scopeKey:string,keyVersion:number):Promise<void>{
+  const db=await openDb();
+  try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").delete("amk:"+scopeKey+":"+keyVersion);await transactionDone(tx);}finally{db.close();}
 }
 
 type LocalChatMessage = { role:"system"|"user"|"assistant"; content:string };
@@ -234,6 +269,9 @@ export class NeoDeviceClient {
     return new NeoDeviceClient(baseUrl.endsWith("/") ? baseUrl.slice(0,-1) : baseUrl,accessToken,identity,scopeKey);
   }
   get deviceId(){return this.identity.deviceId;}
+  async storeAccountMemoryKey(keyVersion:number,key:CryptoKey):Promise<void>{await storeAccountMemoryKey(this.scopeKey,keyVersion,key);}
+  async loadAccountMemoryKey(keyVersion:number):Promise<CryptoKey|null>{return loadAccountMemoryKey(this.scopeKey,keyVersion);}
+  async deleteAccountMemoryKey(keyVersion:number):Promise<void>{await deleteAccountMemoryKey(this.scopeKey,keyVersion);}
   async bindKeyAgreement(){
     if(!this.identity.agreementPrivateKey||!this.identity.agreementPublicJwk)throw new Error("This device has no ECDH key-agreement identity");
     const body=JSON.stringify({protocol:KEY_AGREEMENT_PROTOCOL,algorithm:"ECDH-P256/HKDF-SHA256/AES-256-GCM",public_key_jwk:this.identity.agreementPublicJwk});

@@ -1,5 +1,5 @@
 import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL, wrapAccountMemoryKey, type AccountKeyEnvelope } from "./neo-key-agreement";
-import { initializeAccountMemoryKey, recoverAccountMemoryKey, type MemoryRecoveryEnvelope, type InitializedAccountMemoryKey } from "./neo-memory-key";
+import { initializeAccountMemoryKey, openDeviceMemoryKey, recoverAccountMemoryKey, type MemoryRecoveryEnvelope, type InitializedAccountMemoryKey } from "./neo-memory-key";
 import { buildApprovedMemoryContext, type MemoryRevisionRecord, type ProviderMemoryConsent } from "./neo-memory-crypto";
 
 export type DevicePlatform = "android" | "ios" | "windows" | "macos" | "linux" | "browser" | "other";
@@ -534,6 +534,14 @@ export class NeoDeviceClient {
       completed=true;
       return {key_version:prepared.key_version,recovery_key:prepared.recovery_key};
     }finally{if(completed)prepared.memory_key_material.fill(0);}
+  }
+  async restoreMemoryKeyFromDeviceEnvelope():Promise<void>{
+    const state=await this.getMemoryKeyState();
+    if(!state.initialized||!state.active_key_version)throw new Error("Account memory key is not initialized on the server");
+    if(!this.identity.agreementPrivateKey)throw new Error("This device has no ECDH private key for envelope recovery");
+    const envelope=await this.getMemoryKeyEnvelope();
+    const raw=await openDeviceMemoryKey(envelope,this.identity.agreementPrivateKey,this.accountId,this.deviceId,state.active_key_version);
+    try{await this.storeAccountMemoryKey(state.active_key_version,raw);}finally{raw.fill(0);}
   }
   async recoverMemoryKeyFromUserSecret(recoveryKey:string):Promise<void>{
     const state=await this.getMemoryKeyState();

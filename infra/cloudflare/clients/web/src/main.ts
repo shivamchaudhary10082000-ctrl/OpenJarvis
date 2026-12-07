@@ -1,4 +1,5 @@
 import { NeoDeviceClient } from "../neo-client";
+import { encryptMemoryPayload, type MemoryCategory } from "../neo-memory-crypto";
 import "./style.css";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -23,6 +24,11 @@ const logoutButton = $("logout-button") as HTMLButtonElement;
 const memoryRefreshButton = $("memory-refresh") as HTMLButtonElement;
 const memoryStatus = $("memory-status");
 const memoryRecordsNode = $("memory-records");
+const memoryCreateForm = $("memory-create-form") as HTMLFormElement;
+const memoryCreateCategory = $("memory-create-category") as HTMLSelectElement;
+const memoryCreateContent = $("memory-create-content") as HTMLTextAreaElement;
+const memoryCreateStatus = $("memory-create-status");
+const memoryCreateButton = $("memory-create-button") as HTMLButtonElement;
 const memoryKeyRefreshButton = $("memory-key-refresh") as HTMLButtonElement;
 const memoryKeyStatus = $("memory-key-status");
 const memoryKeyInitializeButton = $("memory-key-initialize") as HTMLButtonElement;
@@ -171,6 +177,54 @@ async function refreshMemoryManagement() {
   }
 }
 memoryRefreshButton.addEventListener("click", () => void refreshMemoryManagement());
+
+memoryCreateForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!client || memoryCreateButton.disabled) return;
+  const content = memoryCreateContent.value.trim();
+  const category = memoryCreateCategory.value as MemoryCategory;
+  const categories: MemoryCategory[] = ["identity", "preferences", "goals", "knowledge", "episodic", "project"];
+  if (!content || content.length > 6000 || !categories.includes(category)) {
+    memoryCreateStatus.textContent = "Enter a valid memory (up to 6,000 characters) and choose a category.";
+    return;
+  }
+  memoryCreateButton.disabled = true;
+  memoryCreateStatus.textContent = "Encrypting this memory on your device…";
+  let key: Uint8Array | null = null;
+  try {
+    const state = await client.getMemoryKeyState();
+    if (!state.initialized || !state.active_key_version) {
+      throw new Error("Initialize encrypted memory and save your recovery key before creating cloud memories.");
+    }
+    key = await client.loadAccountMemoryKey(state.active_key_version);
+    if (!key) throw new Error("This device does not have the account memory key. Restore it before creating memories.");
+    const memoryId = crypto.randomUUID().replaceAll("-", "");
+    const encrypted = await encryptMemoryPayload({
+      category,
+      content,
+      source: "user",
+      confidence: 1,
+      created_at: Math.floor(Date.now() / 1000),
+    }, key, client.accountId, memoryId, state.active_key_version);
+    const saved = await client.createMemory({
+      memory_id: memoryId,
+      payload_ciphertext: encrypted.ciphertext,
+      payload_nonce: encrypted.nonce,
+      key_version: state.active_key_version,
+      source_kind: "user",
+    });
+    memoryCreateContent.value = "";
+    memoryCreateStatus.textContent =
+      "Encrypted on this device and saved as " + (saved.trust_state || "pending") +
+      ". Review and approve it below before it can be used as trusted memory.";
+    await refreshMemoryManagement();
+  } catch (error) {
+    memoryCreateStatus.textContent = error instanceof Error ? error.message : "Could not save encrypted memory.";
+  } finally {
+    key?.fill(0);
+    memoryCreateButton.disabled = false;
+  }
+});
 
 async function refreshMemoryKeyManagement() {
   if (!client) return;

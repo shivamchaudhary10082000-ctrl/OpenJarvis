@@ -42,10 +42,10 @@ The current UI can list encrypted memory revisions, show trust state, approve pe
 
 - Real Google login and live session/device lifecycle still need owner-side browser verification.
 - No dedicated device-management screen yet; device list/revocation APIs exist but are not surfaced in this UI.
-- No UI workflow for composing/encrypting a new memory record yet; the API and client write path exist.
+- The browser UI now provides a user-authored memory capture form. It encrypts the payload locally with the active AMK before sending only ciphertext to D1; new records enter the pending state and require explicit approval. This is a safe manual capture path, not automatic extraction from every chat turn.
 - Browser chat history is now persisted locally in IndexedDB as AES-256-GCM ciphertext. The AES key is non-exportable and stored as a CryptoKey in the same browser profile; authenticated data binds ciphertext to the account scope. History is restored after browser reload and can be cleared with **New chat**.
 - This is browser-local persistence only: it is not uploaded to D1 and is not synchronized to Android or another browser/device. Same-origin script compromise (for example, XSS) could still use the browser-held CryptoKey; this is at-rest protection, not a defense against a compromised origin.
-- The memory manager currently lists and reviews encrypted records but does not decrypt them or inject approved memory into chat. End-to-end memory encryption/key management and cross-device key distribution must be designed and tested before approved-memory recall is enabled.
+- The memory manager lists and reviews encrypted records. The browser can decrypt approved memory for bounded chat context through a client API, but the UI deliberately does not forward private memory to a provider yet: exact-provider policy review and owner-opt-in gates remain disabled by default. Cross-device key distribution has code and integration coverage but still needs physical device acceptance and rotation/revocation lifecycle.
 - No streaming responses, voice UI, task runner or cross-device conversation display.
 - AI provider credentials are unset and all staging spend/token budgets and provider prices are zero. Chat is intentionally blocked with `model_unconfigured` until a provider, reviewed pricing, strict caps and explicit activation are configured.
 - Offline encrypted cache/outbox primitives exist, but local model inference fallback is not implemented.

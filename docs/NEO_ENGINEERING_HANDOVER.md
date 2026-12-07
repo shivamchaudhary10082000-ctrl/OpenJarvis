@@ -1,9 +1,9 @@
 # NEO Engineering Handover
 
-**Updated:** 7 December 2026  
+**Updated:** 8 December 2026  
 **Repository:** `shivamchaudhary10082000-ctrl/OpenJarvis`  
 **Active branch:** `neo/clean-engineering-2026-12-07`  
-**Latest branch head before this handover update:** `a87474a4837a61361fea49f5ca42adbec33fe001`  
+**Latest code head before this handover update:** `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`  
 **Active PR:** [#2 — NEO clean engineering](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2), Draft/open/unmerged, base `main`.  
 **Historical PR:** [#1](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1), preserved untouched, Draft/open/unmerged.
 
@@ -40,7 +40,7 @@ All 13 workflows completed successfully or were safely skipped:
 
 ## Implemented foundations
 
-- Clean engineering branch is separate from PR #1. PR #2 currently has 55 commits and 132 changed files; full diff security review remains a pre-merge requirement.
+- Clean engineering branch is separate from PR #1. PR #2 currently has 72 commits and 132 changed files; full diff security review remains a pre-merge requirement.
 - Rust lockfile security refresh passed [47822278016]; both Rust workspaces resolve patched `serde_json 1.0.157`.
 - Google OIDC challenge/session foundation, signed P-256 device requests, replay protection, account scoping, browser sessions and device approval/rejection/revocation exist with Worker integration coverage.
 - Browser chat UI and AES-256-GCM IndexedDB local chat history exist. Chat history is browser-profile local only; no server-side or cross-device conversation sync.
@@ -95,12 +95,12 @@ Offline writes are stored in the encrypted browser outbox and retried on reconne
 
 ## Current Browser Alpha limitations / blockers
 
-1. Current-head CI for SHA `5507bf7...` is not yet available. TypeScript/build and Worker test evidence must be refreshed after the latest changes.
+1. The requested starting head `4f800da412954bd7a9b902f374ac2d75705a6bcf` passed all 12 completed workflows; see the 8 December checkpoint below. Fresh CI for the later memory-recall implementation head `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91` is queued/in progress and is not yet verified.
 2. Real owner-side Google sign-in, session resume/logout and authenticated browser operation are not yet accepted.
 3. Live AI chat is blocked until a provider is configured with reviewed positive pricing, strict spend/token limits and explicit activation. Current Browser Alpha README says provider credentials/prices/budgets are unset. Do not activate a provider or billing without owner approval.
 4. Browser conversation history is encrypted but local to one browser profile; server-side conversation persistence and cross-device sync are not implemented.
 5. Memory capture is manual. Automatic memory extraction/saving from chat turns is not implemented.
-6. Memory manager now decrypts previews locally and supports approval/rejection/deletion. Provider-memory recall UI is not exposed; exact-provider policy review and owner opt-in flags remain disabled by default. Do not forward private memory to a provider until owner has reviewed and explicitly enabled the exact provider.
+6. Memory manager decrypts previews locally and supports approval/rejection/deletion. The chat UI now exposes a per-message approved-memory recall flow with exact-primary-provider pinning and no fallback. The Worker independently reports and enforces server-side policy-review and owner-opt-in gates; these remain disabled by default. Do not activate them until the owner has reviewed the exact provider and explicitly approved private-memory processing.
 7. AMK rotation/re-encryption, stale-key invalidation for previously copied AMKs, Android parity and physical two-device acceptance remain incomplete.
 8. Real two-independent-device acceptance is outstanding: pending enrollment, trusted approval, key-envelope share/receive, rejection, revocation and invalidation of an already-issued session.
 9. Owner-local decrypt of the real backup with private AGE identity and isolated restore equivalence remains unverified.
@@ -109,9 +109,9 @@ Offline writes are stored in the encrypted browser outbox and retried on reconne
 
 ## Next exact actions
 
-1. Obtain fresh CI on the current latest PR head `a87474a...`. Prioritize NEO Web Alpha build, Worker (including AMK integration tests and browser persistence), memory safety and backup/migration rehearsals. The disposable staging and remote migration guards must remain fail-closed.
+1. Complete fresh CI on `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`, prioritizing NEO Web Alpha, Worker (including new encrypted-memory chat integration and browser recall tests), memory safety and backup/migration rehearsals. Staging and remote migration guards must remain fail-closed.
 2. Fix any genuine current-head failures only; do not repeat the already-passing Rust dependency repair or the 22eb1f6 full CI checkpoint unless relevant code changes.
-3. After CI passes, continue Browser Alpha by verifying local memory capture/list/decrypt/review end-to-end and real browser authentication. Keep private-memory provider forwarding disabled until exact-provider policy review and owner opt-in.
+3. After CI passes, obtain owner-side browser acceptance. Live provider inference and private-memory forwarding remain blocked until the owner explicitly approves a provider, reviewed pricing/budgets, and exact-provider policy/owner-opt-in configuration.
 4. Then implement AMK rotation/re-encryption design and tests, without applying migration 0014 remotely.
 5. Obtain owner-side real browser and two-device acceptance when ready.
 6. Owner-local backup decrypt/restore is mandatory before requesting any remote D1 migration approval.
@@ -121,3 +121,47 @@ Offline writes are stored in the encrypted browser outbox and retried on reconne
 - This file is the single canonical continuation handover: `docs/NEO_ENGINEERING_HANDOVER.md`.
 - PR #2: https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2
 - PR #1 remains historical and untouched.
+
+
+## 8 December 2026 — encrypted memory-to-chat implementation checkpoint
+
+**Code head:** `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`  
+**PR #2:** Draft/open/unmerged.  
+**CI for this code head:** NEO Worker, NEO Web Alpha, memory safety, Android, migration rehearsal, encrypted backup and other workflows have been created but remain queued/in progress at handover time. Frontend CI completed successfully. Disposable staging was skipped by its guard. Do not claim the new tests passed until the Worker/Web Alpha jobs finish.
+
+### Implemented in Browser Alpha
+
+- `NeoDeviceClient.chatCompletionWithApprovedMemory` now fetches a complete fresh memory snapshot for recall rather than using only rows newer than the incremental sync cursor. This fixes the case where an earlier sync advanced the cursor and older approved facts silently disappeared from chat context.
+- Chat UI now has a per-message “Include approved memories” control and three separate confirmations: owner reviewed the exact provider policy, the provider permits private-memory processing, and owner consents to sending relevant approved memories for this message.
+- Memory-enabled requests are pinned to the exact configured primary provider and automatic fallback is disabled. Consent controls reset after each message.
+- Authenticated model diagnostics now expose only a boolean `private_memory_enabled` per provider, computed from the two server-side owner gates. The UI disables memory recall unless the primary provider is configured and both gates are enabled.
+- The Worker still independently enforces provider identity, no-fallback policy, request consent, provider policy review and owner opt-in. These server-side flags remain disabled by default. No provider, billing, or spend configuration was activated.
+- Browser memory preview continues to decrypt locally and render with `textContent`. Chat context is decrypted locally and is not persisted as a synthetic message in browser chat history.
+
+### Tests added
+
+- Worker integration test covers: encrypt fact locally; create pending ciphertext record; prove pending memory is not recallable; approve revision; retrieve ciphertext; decrypt and build bounded context locally; send the context to a mocked exact provider; verify the provider receives the saved fact but not NEO-only consent flags; verify fallback is disabled.
+- Browser IndexedDB/client test covers: storing AMK locally; simulating an incremental cursor already beyond an approved record; confirming chat recall still requests the complete snapshot; decrypting locally; and sending the approved fact only to the exact selected provider with fallback disabled.
+- Worker diagnostics test covers server-side private-memory readiness fail-closed unless both policy-review and owner-opt-in flags are exactly true.
+
+### CI evidence and interpretation
+
+On the requested starting commit `4f800da412954bd7a9b902f374ac2d75705a6bcf` all 12 completed workflows passed: Web Alpha, Worker (including npm test and native browser persistence tests), Frontend CI, memory safety, Android unit and instrumentation, exact D1 SQLite rehearsal, synthetic encrypted backup rehearsal, root CI, Docker, Installer, Desktop validation and documentation deployment. Disposable staging was skipped. The starting-commit evidence does not verify later memory-to-chat changes.
+
+On current code head `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`, Frontend CI passed; Worker and Web Alpha plus the remaining relevant workflows are queued/in progress. The newly added tests are therefore IMPLEMENTED but not yet VERIFIED.
+
+### Current release blockers
+
+- No configured provider or explicit paid-service activation. Live AI inference remains unavailable until owner approval of exact provider, pricing, spend/token caps and activation.
+- Private-memory provider forwarding remains disabled by default; the new UI correctly stays disabled until the server gate reports enabled.
+- Real owner-side Google browser acceptance and physical two-device acceptance remain outstanding.
+- Manual user-authored memory capture is implemented; automatic extraction from every chat turn is not implemented.
+- AMK rotation/re-encryption and revocation invalidation for keys already copied by a revoked device remain incomplete.
+- Real owner-local AGE private-key decrypt and isolated restore remain NOT VERIFIED; restore attestation remains NO.
+- No production deployment, remote D1 migration, paid service activation, R2 setup, merge, or PR #1 change.
+
+### Next exact action
+
+1. Poll current-head Worker and Web Alpha workflows; inspect and fix only a reproducible failure.
+2. Confirm the new full-memory-snapshot and encrypted memory-to-chat tests pass.
+3. If tests pass, run owner-side browser acceptance only when the owner is ready to sign in. Do not enable provider flags or paid services without explicit approval.

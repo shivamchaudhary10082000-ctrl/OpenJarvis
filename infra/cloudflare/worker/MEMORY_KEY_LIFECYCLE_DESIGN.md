@@ -1,16 +1,16 @@
 # NEO encrypted memory and multi-device key lifecycle
 
-**Status:** design only; implementation and D1 schema changes are not authorized by this document.
-**Branch:** `neo/foundation-architecture`
-**Safety boundary:** no D1 migration, live key generation, provider activation, production change, or R2 dependency is part of this design.
+**Status:** partial implementation on the clean engineering branch; not release-ready.
+**Branch:** `neo/clean-engineering-2026-12-07`
+**Safety boundary:** migration 0014 is prepared and locally rehearsed only; it has not been applied to remote D1. No production change, provider activation, or R2 dependency.
 
 ## 1. Current implementation boundary
 
-The Worker stores opaque memory ciphertext, nonce, key version, trust state and revision metadata. New memory writes are pending by default; approval/rejection creates immutable revisions; deletion creates a tombstone. The browser client can sync/cache ciphertext and select the latest recallable approved revision, but it does not currently encrypt/decrypt memory payloads or inject approved memory into chat.
+The Worker stores opaque memory ciphertext, nonce, key version, trust state and revision metadata. New memory writes are pending by default; approval/rejection creates immutable revisions; deletion creates a tombstone. The browser now has AES-256-GCM memory payload encryption/decryption, latest-approved-revision selection, expiry filtering and a bounded untrusted-memory context builder that fails closed without provider-policy review and explicit owner opt-in. That context builder is not yet connected to the chat request path.
 
 The browser's AES-256-GCM conversation-history key is a separate, non-exportable CryptoKey stored in that browser's IndexedDB profile. It is local-only and is not an account memory key. It cannot be used for Android or another browser and must not be repurposed as the cross-device key.
 
-The device P-256 key currently used for request signatures is an ECDSA signing key. **Do not reuse it as an ECDH key-agreement key.** Signing identity and data-key agreement have different purposes and must use separate key pairs.
+The device P-256 request-signing key is ECDSA. A separate P-256 ECDH key-agreement identity is generated and persisted in browser IndexedDB. **Never reuse the ECDSA signing key for ECDH.**
 
 ## 2. Security goals and non-goals
 
@@ -82,7 +82,7 @@ A future migration will likely need:
 - A one-use pairing challenge/approval record with expiry, requester device, approver device, consumed timestamp and audit event.
 - Rotation state sufficient to resume or safely abort an interrupted re-encryption job.
 
-Exact constraints, indexes, foreign keys, immutable transition rules, backup/restore behavior and migration rollback must be designed against the actual 12-migration schema before any SQL is authored. No migration is included here.
+Migration 0014_account_memory_key_envelopes.sql has now been authored and passes the isolated SQLite rehearsal as part of the 14-file local chain. It creates device_key_agreement_keys, account_memory_key_state, memory_key_envelopes, and memory_key_recovery_envelopes. It is intentionally excluded from the remote migration allow-list and has not been applied to Cloudflare D1.
 
 ## 7. Required acceptance tests before enabling memory recall
 
@@ -108,3 +108,17 @@ Exact constraints, indexes, foreign keys, immutable transition rules, backup/res
 7. Run cross-device enrollment, revocation, rotation, offline and recovery tests before enabling the feature.
 
 **Release gate:** Until all of the above are implemented and verified, NEO memory remains encrypted opaque storage/review only. Do not describe approved-memory recall or cross-device encrypted memory as complete.
+
+
+## 9. Implementation checkpoint — 7 December 2026
+
+Implemented and covered by Worker tests on the clean branch:
+- First-device AMK generation and device-bound ECDH envelope creation.
+- High-entropy 256-bit user-held recovery key and AES-256-GCM recovery envelope; server stores only the encrypted recovery envelope.
+- Non-exportable local wrapping key in IndexedDB; AMK bytes are stored only as ciphertext under that local key. The transient AMK bytes must be zeroed by callers after use.
+- Durable ECDH public-key persistence, account AMK state, opaque envelope persistence, recovery-envelope retrieval and trusted-device distribution API routes.
+- Distribution is rejected unless the recipient device is approved, non-revoked and has a bound ECDH public key.
+- Device revocation marks its public-key binding and received envelopes revoked. This does not erase a key already copied by that device; rotation remains required for post-revocation confidentiality.
+- Encrypted memory payload crypto and bounded approved-only context construction are implemented as client primitives. Chat integration and actual provider-policy enforcement remain blocked.
+
+The local migration rehearsal validates all 14 SQL files in an isolated SQLite database. The remote migration approval remains PREFLIGHT_ONLY; the remote allow-list still excludes 0014. No D1 migration or deployment was performed.

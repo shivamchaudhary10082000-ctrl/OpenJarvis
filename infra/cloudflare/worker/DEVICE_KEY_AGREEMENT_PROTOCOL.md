@@ -1,9 +1,9 @@
 # NEO device ECDH and account-key envelope protocol
 
-**Status:** browser ECDH primitives and authenticated public-key fingerprint binding are implemented on the engineering branch. This is not yet a complete device-pairing workflow.
+**Status:** browser ECDH primitives, durable public-key binding, AMK bootstrap/recovery envelopes and trusted-device distribution routes are implemented on the clean engineering branch. Owner-facing setup UX and physical acceptance remain outstanding.
 **Versions:** `neo-device-key-agreement/v1`, `neo-memory-envelope/v1`.
 **Suite:** P-256 ECDH, HKDF-SHA-256, AES-256-GCM (12-byte nonce, 128-bit tag).
-**Boundary:** no D1 schema change/migration, production deployment, or account memory key creation.
+**Boundary:** migration 0014 is local-only and isolated-SQLite-rehearsed; it has not been applied to remote D1. No production deployment.
 
 ## Device key separation
 
@@ -21,9 +21,9 @@ After normal device enrollment, client sends `POST /v1/devices/key-agreement`:
 ```json
 {"protocol":"neo-device-key-agreement/v1","algorithm":"ECDH-P256/HKDF-SHA256/AES-256-GCM","public_key_jwk":{"kty":"EC","crv":"P-256","x":"...","y":"..."}}
 ```
-The normal NEO ECDSA device signature covers the exact request body. The Worker verifies the authenticated account/device, validates/imports the P-256 point, computes the fingerprint and stores only `ecdh.p256.<fingerprint>` in existing `devices.capabilities_json`. A second different key for that device receives HTTP 409. No new D1 column/table is used.
+The normal NEO ECDSA device signature covers the exact request body. The Worker verifies the authenticated account/device, validates/imports the P-256 point, computes the fingerprint and stores it in devices.capabilities_json; migration 0014 additionally persists the canonical public JWK and fingerprint in device_key_agreement_keys. A second different key for that device receives HTTP 409.
 
-This binds the ECDH public key to the enrolled signing identity. It does not independently prove ECDH private-key possession; successful envelope unwrap is the recipient-possession check. The Worker does not persist the public JWK itself in this milestone.
+This binds the ECDH public key to the enrolled signing identity. It does not independently prove ECDH private-key possession; successful envelope unwrap is the recipient-possession check. The Worker stores the public JWK only; private ECDH material remains on the device.
 
 ## Account-key envelope
 
@@ -70,4 +70,17 @@ The browser suite tests generation/non-extractability, round-trip, identity subs
 
 ## Not implemented
 
-Pairing challenges, explicit trusted-device approval UX, envelope persistence/distribution, AMK initialization/recovery, memory payload encryption, revocation-triggered AMK rotation and approved-memory recall remain out of scope. Do not describe cross-device memory sharing as active until those lifecycle steps are implemented and tested.
+AMK initialization, user-held recovery envelopes, durable device-envelope storage/distribution and API retrieval are implemented on the browser/Worker path. Remaining: owner-facing setup/recovery UX, automatic distribution workflow, Android/desktop parity, AMK rotation/re-encryption, provider-consented chat injection, and physical two-device acceptance. Do not describe cross-device memory sharing as active until those lifecycle steps are implemented and tested.
+
+
+## Worker API and migration 0014
+
+The clean branch adds:
+- GET /v1/memory/key/state
+- POST /v1/memory/key/bootstrap — first approved device stores its self-envelope and recovery envelope; one-time only
+- GET /v1/memory/key/envelope — current device retrieves its active envelope
+- GET /v1/memory/key/recovery-envelope — retrieves ciphertext only; the user-held recovery key is never sent to the Worker
+- GET /v1/devices/{device_id}/key-agreement — approved devices can retrieve another approved device's public ECDH JWK
+- POST /v1/memory/key/envelopes — an approved device distributes an envelope to another approved, non-revoked device with a bound ECDH key
+
+Migration 0014_account_memory_key_envelopes.sql creates the persistence tables and is tested in isolated SQLite only. It remains excluded from the remote migration allow-list. Revocation marks device key bindings and envelopes inactive but cannot claw back AMK bytes previously copied by that device; rotate the AMK and re-encrypt retained memory before claiming post-revocation confidentiality.

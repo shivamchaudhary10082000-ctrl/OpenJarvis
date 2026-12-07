@@ -72,6 +72,11 @@ function setConnected(label: string) {
   void refreshMemoryKeyManagement();
   void refreshDeviceManagement();
   void refreshModelDiagnostics();
+  void client.flushOutbox().then(result => {
+    if (result.sent > 0) void refreshMemoryManagement();
+  }).catch(() => {
+    // Outbox remains encrypted locally; a later online event retries it.
+  });
   historyReady = false;
   input.disabled = true;
   sendButton.disabled = true;
@@ -214,10 +219,14 @@ memoryCreateForm.addEventListener("submit", async event => {
       source_kind: "user",
     });
     memoryCreateContent.value = "";
-    memoryCreateStatus.textContent =
-      "Encrypted on this device and saved as " + (saved.trust_state || "pending") +
-      ". Review and approve it below before it can be used as trusted memory.";
-    await refreshMemoryManagement();
+    if (saved.status === "queued_offline") {
+      memoryCreateStatus.textContent = "Encrypted on this device and queued offline. It will be uploaded when this browser reconnects; approval is still required afterward.";
+    } else {
+      memoryCreateStatus.textContent =
+        "Encrypted on this device and saved as " + (saved.trust_state || "pending") +
+        ". Review and approve it below before it can be used as trusted memory.";
+      await refreshMemoryManagement();
+    }
   } catch (error) {
     memoryCreateStatus.textContent = error instanceof Error ? error.message : "Could not save encrypted memory.";
   } finally {
@@ -361,7 +370,16 @@ memoryKeyRestoreButton.addEventListener("click", async () => {
     memoryKeyRestoreButton.disabled = false;
   }
 });
-window.addEventListener("pagehide", () => pendingMemoryKeyBootstrap?.memory_key_material.fill(0));
+window.addEventListener("pagehide", () => {
+  if (!pendingMemoryKeyBootstrap) return;
+  pendingMemoryKeyBootstrap.memory_key_material.fill(0);
+  pendingMemoryKeyBootstrap = null;
+  memoryKeyRecoveryDisplay.value = "";
+  memoryKeySavePanel.hidden = true;
+});
+window.addEventListener("pageshow", () => {
+  if (client) void refreshMemoryKeyManagement();
+});
 
 
 async function refreshDeviceManagement() {
@@ -476,6 +494,12 @@ async function refreshDeviceManagement() {
   }
 }
 deviceRefreshButton.addEventListener("click", () => void refreshDeviceManagement());
+window.addEventListener("online", () => {
+  if (!client) return;
+  void client.flushOutbox().then(result => {
+    if (result.sent > 0) void refreshMemoryManagement();
+  }).catch(() => undefined);
+});
 
 async function refreshModelDiagnostics() {
   if (!client) return;

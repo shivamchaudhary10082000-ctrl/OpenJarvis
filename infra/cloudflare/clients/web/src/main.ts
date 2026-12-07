@@ -1,5 +1,5 @@
 import { NeoDeviceClient } from "../neo-client";
-import { decryptMemoryPayload, encryptMemoryPayload, type MemoryCategory } from "../neo-memory-crypto";
+import { decryptMemoryPayload, encryptMemoryPayload, type MemoryCategory, type ProviderMemoryConsent } from "../neo-memory-crypto";
 import "./style.css";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -47,6 +47,11 @@ const deviceRecordsNode = $("device-records");
 const modelRefreshButton = $("model-refresh") as HTMLButtonElement;
 const modelStatusNode = $("model-status");
 const modelResponseStatusNode = $("model-response-status");
+const memoryRecallEnabled = $("memory-recall-enabled") as HTMLInputElement;
+const memoryRecallPolicyReviewed = $("memory-recall-policy-reviewed") as HTMLInputElement;
+const memoryRecallProviderAllows = $("memory-recall-provider-allows") as HTMLInputElement;
+const memoryRecallUserOptIn = $("memory-recall-user-opt-in") as HTMLInputElement;
+const memoryRecallProviderNode = $("memory-recall-provider");
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
@@ -54,6 +59,20 @@ let historyReady = false;
 let pendingMemoryKeyBootstrap: Awaited<ReturnType<NeoDeviceClient["prepareMemoryKeyBootstrap"]>> | null = null;
 let memoryKeyBootstrapBusy = false;
 let googleIdToken: string | null = null;
+let configuredPrimaryProvider: string | null = null;
+function resetMemoryRecallConsent() {
+  memoryRecallEnabled.checked = false;
+  memoryRecallPolicyReviewed.checked = false;
+  memoryRecallProviderAllows.checked = false;
+  memoryRecallUserOptIn.checked = false;
+  syncMemoryRecallControls();
+}
+function syncMemoryRecallControls() {
+  const enabled = memoryRecallEnabled.checked && Boolean(configuredPrimaryProvider);
+  memoryRecallPolicyReviewed.disabled = !enabled;
+  memoryRecallProviderAllows.disabled = !enabled;
+  memoryRecallUserOptIn.disabled = !enabled;
+}
 type GoogleCredentialResponse = { credential?: string };
 type GoogleIdentityApi = { initialize(options: { client_id: string; nonce: string; callback(response: GoogleCredentialResponse): void }): void; renderButton(parent: HTMLElement, options: { theme: string; size: string; shape: string; text: string }): void };
 declare global { interface Window { google?: { accounts?: { id?: GoogleIdentityApi } } } }
@@ -551,6 +570,11 @@ async function refreshModelDiagnostics() {
     const status = await client.getModelStatus();
     const primary = status.primary;
     const backup = status.backup;
+    configuredPrimaryProvider = primary.configured && typeof primary.configured_model === "string"
+      ? primary.configured_model : null;
+    memoryRecallProviderNode.textContent = configuredPrimaryProvider || "No configured primary provider";
+    memoryRecallEnabled.disabled = !configuredPrimaryProvider;
+    syncMemoryRecallControls();
     modelStatusNode.textContent =
       "Primary: " + (primary.configured ? "configured" : "not configured") +
       " · configured model: " + (primary.configured_model || "not reported") +
@@ -558,12 +582,17 @@ async function refreshModelDiagnostics() {
       " · configured model: " + (backup.configured_model || "not reported") +
       " | secrets/URLs exposed: " + (status.keys_exposed || status.provider_urls_exposed ? "unexpected" : "no");
   } catch (error) {
+    configuredPrimaryProvider = null;
+    memoryRecallProviderNode.textContent = "Provider unavailable";
+    memoryRecallEnabled.disabled = true;
+    syncMemoryRecallControls();
     modelStatusNode.textContent = error instanceof Error ? error.message : "Authenticated model diagnostics failed";
   } finally {
     modelRefreshButton.disabled = false;
   }
 }
 modelRefreshButton.addEventListener("click", () => void refreshModelDiagnostics());
+memoryRecallEnabled.addEventListener("change", syncMemoryRecallControls);
 
 async function connect() {
   clearError();
@@ -678,7 +707,23 @@ form.addEventListener("submit", async event => {
   busy = true;
   sendButton.disabled = true;
   try {
-    const result = await client.chatCompletion({ messages: history, model: "auto", max_tokens: 256 });
+    let result;
+    if (memoryRecallEnabled.checked) {
+      if (!configuredPrimaryProvider) throw new Error("No configured primary provider is available for private-memory recall.");
+      if (!memoryRecallPolicyReviewed.checked || !memoryRecallProviderAllows.checked || !memoryRecallUserOptIn.checked) {
+        throw new Error("To send saved memory, confirm that you reviewed this exact provider's policy, that it permits private-memory processing, and that you consent to this message using your approved memories.");
+      }
+      const consent: ProviderMemoryConsent = {
+        provider_id: configuredPrimaryProvider,
+        policy_reviewed: true,
+        provider_allows_private_memory: true,
+        user_opt_in: true,
+        consented_at: Math.floor(Date.now() / 1000),
+      };
+      result = await client.chatCompletionWithApprovedMemory({ messages: history, consent, max_tokens: 256 });
+    } else {
+      result = await client.chatCompletion({ messages: history, model: "auto", max_tokens: 256 });
+    }
     const answer = result.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("NEO returned an empty response");
     const reported = result.neo?.provider_reported_model || "not supplied by provider";
@@ -706,6 +751,7 @@ form.addEventListener("submit", async event => {
   } finally {
     busy = false;
     sendButton.disabled = false;
+    resetMemoryRecallConsent();
     input.focus();
   }
 });

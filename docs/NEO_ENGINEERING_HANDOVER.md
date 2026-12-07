@@ -2,75 +2,104 @@
 
 **Updated:** 7 December 2026  
 **Repository:** `shivamchaudhary10082000-ctrl/OpenJarvis`  
-**Active engineering branch:** `neo/clean-engineering-2026-12-07`  
-**Current branch head before this handover commit:** `d60ee5db76f5b6f1753bc205a98fd69e639ebe8b`  
-**Active PR:** [#2 — NEO: clean foundation transplant and dependency security refresh](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2), Draft/open/unmerged, base `main`.  
-**Historical PR:** [#1](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1), preserve untouched; Draft/open/unmerged, head `0e7266ec3bda9abf824caf880c01605fe2cad12e`.
+**Active branch:** `neo/clean-engineering-2026-12-07`  
+**Latest branch head before this handover update:** `5507bf7dd9f0a8d39a69f77903f321aefd160e51`  
+**Active PR:** [#2 — NEO clean engineering](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2), Draft/open/unmerged, base `main`.  
+**Historical PR:** [#1](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1), preserved untouched, Draft/open/unmerged.
 
-## Release and authorization boundaries
+## Mandatory boundaries
 
-- Never merge to `main`, deploy production, force-push/delete branches, expose secrets, activate paid inference/billing, or make destructive changes without explicit owner approval.
-- Never run remote D1 migrations without approval for the exact operation.
-- Disposable staging deployment and remote migration jobs were skipped on the latest clean-branch PR run. No current-head staging deployment or remote schema write occurred.
-- D1 migration approval remains `PREFLIGHT_ONLY`. Migration 0013 is not approved/applied. Migration 0014 (`0014_account_memory_key_envelopes.sql`) is local-only and is not in the remote apply allow-list.
-- Do not introduce R2. Do not reuse the temporary Cloudflare backup token; prior owner instruction was to allow expiry on 14 December 2026 and verify expiry after that date.
-- The real encrypted staging backup artifact is run [47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559), SHA-256 `809b192818d6247817ab939d208243128b5678452cfcb3699f44cafa8fb405ea`, expires 6 January 2027. Owner-local private-key decryption and isolated restore are still NOT VERIFIED; do not set `RESTORE_VERIFIED=YES`.
+- Never merge into `main`, deploy production, force-push/delete branches, expose secrets, activate paid inference/billing, or perform destructive actions without explicit owner approval.
+- Never execute remote D1 migrations without approval for the exact operation.
+- Disposable staging is gated and was skipped in the latest workflow. No current-branch deployment or remote schema write has occurred.
+- D1 migration approval remains `PREFLIGHT_ONLY`. Migration 0013 is not approved/applied. Migration 0014 (`0014_account_memory_key_envelopes.sql`) is local-only and excluded from the remote apply allow-list.
+- Real backup artifact [47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559) checksum: `809b192818d6247817ab939d208243128b5678452cfcb3699f44cafa8fb405ea`; owner-local private-key decryption and isolated restore remain NOT VERIFIED. Keep restore attestation `NO`.
+- Do not introduce R2. Prior owner instruction is to allow the temporary Cloudflare backup token to expire on 14 December 2026 and verify expiry afterward.
+- Keep ECDSA request-signing and ECDH key-agreement material separate.
 
-## Verified implementation / evidence
+## Latest CI evidence
 
-- Clean branch was transplanted from fork `main`, separate from PR #1. PR #2 currently reports 24 commits and 131 changed files. The full 131-file diff still needs independent line-by-line security review before any merge.
-- Rust lockfile refresh workflow [47822278016](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47822278016) passed; both `rust/Cargo.lock` and `frontend/src-tauri/Cargo.lock` resolve `serde_json 1.0.157`. The PR checkpoint also records both Rust advisory checks and Python dependency advisory, Bandit and Semgrep checks passing.
-- Latest observed PR workflow run set for head `d60ee5db76f5b6f1753bc205a98fd69e639ebe8b`:
-  - Frontend CI [47828991491]: success.
-  - Web Alpha [47828991690]: success.
-  - Memory safety [47828991622]: success.
-  - Exact D1 SQLite migration rehearsal [47828991502]: success.
-  - Docs deployment [47828991477]: success.
-  - Disposable staging [47828991769]: skipped by gate; no deployment/migration.
-  - Worker [47828991524]: failure in native-browser persistence tests (details below).
-  - Encrypted D1 backup artifact rehearsal [47828991489]: failure in migration inventory assertion (details below).
-  - Docker [47828991596], Desktop [47828991446], and root CI [47828991447]: cancelled before completion; Installer [47828991456] queued; Android [47828991552] was in progress at last observation. Do not label these green.
-- Worker checkpoint in PR description [47822586353] passed 93 Worker tests and 18 browser persistence tests across Chromium, Firefox and WebKit, but this is earlier evidence and does not supersede current-head verification.
-- Android harness has client and diagnostic test code; emulator test APKs are not a production Android app.
+### Fully completed earlier checkpoint — head `22eb1f6d5d4d9ad968bb4feb9f9b3be5dc440d7f`
 
-## Implemented but acceptance incomplete
+All 13 workflows completed successfully or were safely skipped:
+- Worker, Frontend CI, Web Alpha, Android harness, Desktop, Docker, Installer, root CI, memory safety, exact D1 SQLite rehearsal, encrypted backup rehearsal and documentation: success.
+- Disposable staging: skipped by guard.
+- This is a prior checkpoint, not verification of later Browser Alpha code.
 
-- Google OIDC challenge/session foundation, signed P-256 device requests, replay protection, account scoping, device approval/rejection/revocation and session invalidation logic exist with automated Worker coverage.
-- Browser chat UI, Google sign-in integration, device/memory management UI, local AES-256-GCM conversation history persistence and Web Alpha build exist.
-- Browser ECDH P-256 key generation and wrapping/unwrapping primitives, user-held recovery envelope primitives, local AMK persistence, Worker routes for AMK bootstrap/envelope retrieval/distribution, and migration 0014 exist in code.
-- ECDSA request-signing keys and ECDH key-agreement keys must remain separate.
-- Worker AMK route integration tests and full owner-facing bootstrap/recovery/distribution UX are not yet demonstrated. Do not call AMK lifecycle complete solely because route code exists.
-- Browser UI still lacks a complete user workflow for creating memories; cloud memory payload decryption and approved-memory injection into chat are not implemented.
-- Browser chat history is local to one browser profile; it is not cross-device conversation sync.
-- Local Ollama/Qwen vision, hybrid voice, autonomous task execution and local offline inference are not implemented as a usable product.
+### Subsequent code head — `8e9242a8f4567077ac28e281d98f2921535facb2`
 
-## CI failure diagnosis — current branch vs tested merge snapshot
+- Frontend CI [47891403849]: success; npm tests, TypeScript check and build all passed. This is the repository Frontend CI workflow, not the separate NEO Web Alpha workflow.
+- Memory safety [47891403828]: success.
+- Disposable staging [47891403855]: safely skipped.
+- Web Alpha [47891403627], Worker [47891403891], Android [47891403897], encrypted backup [47891403642], migration rehearsal [47891403881], root CI [47891403799], Docker [47891403800], Installer [47891403730] and Desktop [47891403811] were queued/in progress at last observation. No result is claimed for them.
 
-The workflow run logs checked out PR merge ref `cbaebe52f655a9b0474eee6328af59a6cec49589`, not the branch head directly.
+### Current code head — `5507bf7dd9f0a8d39a69f77903f321aefd160e51`
 
-1. Worker run [47828991524](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47828991524) failed 6 browser persistence assertions because the tested merge snapshot requested IndexedDB version 3 while the database was version 4. The current branch file `infra/cloudflare/worker/test/native-browser/persistence.spec.ts` already requests version 4 in both locations. Treat the run as stale-snapshot evidence; require a fresh PR run using the latest merge ref before changing code or claiming a fix.
-2. Backup rehearsal [47828991489](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47828991489) failed because the tested merge snapshot expected exactly migrations 0001–0013. The current branch workflow has already been revised to verify the first 13 remote-eligible migrations separately and assert 0014 is the sole local-only migration. The remote deployment workflow still requires the exact 0001–0013 allow-list and must remain fail-closed. Require a fresh run before changing code or claiming a fix.
+- This head includes the Browser Alpha memory-capture and local memory-preview implementation described below, plus a public read-only `accountScope` getter needed by the UI.
+- At last check, `fetch_commit_workflow_runs` returned no workflow runs and the combined commit status contained no statuses for this exact SHA. Do not claim current-head CI is green. Trigger/obtain fresh PR CI for this exact code before relying on it. Do not use older SHA results as current-head proof.
 
-## Not done / release blockers
+## Implemented foundations
 
-1. Fresh CI verification of current branch head, especially Worker and encrypted backup rehearsal; root CI, Docker, Desktop, Installer and Android completion also need confirmation.
-2. Full security review of all 131 changed files against the chosen base/upstream; PR #2 remains Draft.
-3. Real owner-side Google sign-in/session-resume/logout on a browser.
-4. Real two-independent-device acceptance: pending enrollment, approval, rejection, revocation and invalidation of an already-issued session.
-5. Owner-local decrypt of the real backup with the private AGE identity and isolated restore equivalence. Do not request the owner to share private keys.
-6. Only after restore verification: separately obtain explicit approval for any remote D1 migration. Migration 0013 and 0014 each require deliberate review/approval; do not assume approval.
-7. Current-head disposable staging deployment requires its own explicit authorization and must not bypass the migration gate.
-8. Complete AMK route integration tests, browser setup/recovery UX, Android interoperability and key lifecycle (including rotation/revocation behavior).
-9. Encrypted memory payload encryption/decryption and provider-consented, bounded approved-memory injection into chat.
-10. Verify a genuinely usable browser Alpha on current clean branch: live Google login, working chat, persistent server-side conversations where intended, clear model/provider configuration and spend caps. The old staging deployment predates this branch. The web client documentation says staging provider credentials/prices are unset and chat returns `model_unconfigured`; do not claim current clean-branch live chat works until proven.
-11. Android production application, local Ollama fallback, Qwen vision with explicit capture permission, hybrid voice, and autonomous workflows remain later priorities.
+- Clean engineering branch is separate from PR #1. PR #2 currently has 55 commits and 132 changed files; full diff security review remains a pre-merge requirement.
+- Rust lockfile security refresh passed [47822278016]; both Rust workspaces resolve patched `serde_json 1.0.157`.
+- Google OIDC challenge/session foundation, signed P-256 device requests, replay protection, account scoping, browser sessions and device approval/rejection/revocation exist with Worker integration coverage.
+- Browser chat UI and AES-256-GCM IndexedDB local chat history exist. Chat history is browser-profile local only; no server-side or cross-device conversation sync.
+- Browser ECDH P-256 keys are separate from ECDSA signing keys. Browser and Android ECDH primitives, deterministic protocol fixture, key binding, envelope wrapping/unwrapping and recovery envelope crypto exist.
+- AMK browser setup/recovery UI: local key generation, one-time user-held recovery key display, confirm-before-bootstrap, local encrypted AMK persistence, recovery by user secret, and receive/share envelopes with approved devices.
+- Worker routes support AMK state/bootstrap, per-device envelope retrieval/distribution, recovery-envelope retrieval and approved-device ECDH public-key retrieval. Worker integration tests cover bootstrap, recovery envelope persistence, trusted-device distribution and rejection of untrusted recipients.
+- AMK revocation invalidates the revoked device's key binding/envelope access, but a device that already copied an AMK can retain it. AMK rotation and memory re-encryption are therefore still required.
+- Browser memory payload crypto supports AES-GCM with account/memory/key-version AAD, bounded approved-memory context construction, expiry filtering and exact-provider consent checks. Worker provider gate requires request consent plus owner-controlled policy-review and opt-in flags; disabled by default.
 
-## Exact next action
+## Browser Alpha work in this session
 
-Refresh/obtain CI evidence against the current PR head (not the stale merge snapshot) and verify whether the two reported failures disappear with the current branch versions. Then inspect any genuine current-head failures and fix only those. Do not repeat already-passing Rust lockfile remediation, frontend CI, Web Alpha build, memory-safety run or isolated SQLite rehearsal unless relevant code changes.
+Commits on the active branch:
+- `a97c60a`: added user-authored memory capture form and local encryption.
+- `39e7587`: added capture panel markup.
+- `b259ee1`: added capture panel styling.
+- `b3167d8`: updated Browser Alpha README.
+- `1ab85d4`: added automatic encrypted outbox retry on reconnect/session resume and safer pending AMK cleanup.
+- `ba4183d`: refreshed Browser Alpha README accuracy.
+- `5afa227`: added local decryption of memory previews in the memory manager, including pending items before approval.
+- `a6090f2`: styled memory previews.
+- `f936ba2`: documented local memory preview.
+- `aaeee07`: exposed a read-only public `accountScope` getter from `NeoDeviceClient`.
+- `5507bf7`: updated the Browser Alpha UI to use the public account scope rather than accessing a private field.
 
-## Files / documents of record
+User-facing memory capture flow:
+1. Owner enters a fact and category in Browser Alpha.
+2. Browser requires an initialized local AMK.
+3. Browser encrypts the payload locally with AES-GCM; only ciphertext/nonce/key version are sent to Worker.
+4. Worker stores a pending revision.
+5. Memory manager decrypts previews locally for owner review using the locally held AMK; DOM output uses `textContent`.
+6. Owner explicitly approves or rejects the record. Approved records are eligible for bounded memory context construction, but private-memory provider forwarding remains blocked unless policy review and exact-provider owner opt-in are enabled.
 
-- This file is the canonical cross-tab handover: `docs/NEO_ENGINEERING_HANDOVER.md`.
-- Existing older status document `docs/neo/implementation-status.md` is dated 30 November and refers to PR #1; treat it as historical, not current state.
-- Architecture and protocol records: `docs/neo/architecture.md`, `infra/cloudflare/worker/DEVICE_KEY_AGREEMENT_PROTOCOL.md`, `infra/cloudflare/worker/MEMORY_KEY_LIFECYCLE_DESIGN.md`.
+Offline writes are stored in the encrypted browser outbox and retried on reconnect or next session. This is manual user-authored memory capture, NOT automatic extraction from every chat turn.
+
+## Current Browser Alpha limitations / blockers
+
+1. Current-head CI for SHA `5507bf7...` is not yet available. TypeScript/build and Worker test evidence must be refreshed after the latest changes.
+2. Real owner-side Google sign-in, session resume/logout and authenticated browser operation are not yet accepted.
+3. Live AI chat is blocked until a provider is configured with reviewed positive pricing, strict spend/token limits and explicit activation. Current Browser Alpha README says provider credentials/prices/budgets are unset. Do not activate a provider or billing without owner approval.
+4. Browser conversation history is encrypted but local to one browser profile; server-side conversation persistence and cross-device sync are not implemented.
+5. Memory capture is manual. Automatic memory extraction/saving from chat turns is not implemented.
+6. Memory manager now decrypts previews locally and supports approval/rejection/deletion. Provider-memory recall UI is not exposed; exact-provider policy review and owner opt-in flags remain disabled by default. Do not forward private memory to a provider until owner has reviewed and explicitly enabled the exact provider.
+7. AMK rotation/re-encryption, stale-key invalidation for previously copied AMKs, Android parity and physical two-device acceptance remain incomplete.
+8. Real two-independent-device acceptance is outstanding: pending enrollment, trusted approval, key-envelope share/receive, rejection, revocation and invalidation of an already-issued session.
+9. Owner-local decrypt of the real backup with private AGE identity and isolated restore equivalence remains unverified.
+10. Full line-by-line security review of all 132 changed PR files remains required before merge.
+11. Local Ollama fallback, Qwen vision with explicit capture permission, hybrid voice, voice profiles and autonomous task execution remain later priorities.
+
+## Next exact actions
+
+1. Obtain fresh CI on the current latest PR head `5507bf7...`. Prioritize NEO Web Alpha build, Worker (including AMK integration tests), memory safety and backup/migration rehearsals. The disposable staging and remote migration guards must remain fail-closed.
+2. Fix any genuine current-head failures only; do not repeat the already-passing Rust dependency repair or the 22eb1f6 full CI checkpoint unless relevant code changes.
+3. After CI passes, continue Browser Alpha by verifying local memory capture/list/decrypt/review end-to-end and real browser authentication. Keep private-memory provider forwarding disabled until exact-provider policy review and owner opt-in.
+4. Then implement AMK rotation/re-encryption design and tests, without applying migration 0014 remotely.
+5. Obtain owner-side real browser and two-device acceptance when ready.
+6. Owner-local backup decrypt/restore is mandatory before requesting any remote D1 migration approval.
+
+## Canonical file and PR
+
+- This file is the single canonical continuation handover: `docs/NEO_ENGINEERING_HANDOVER.md`.
+- PR #2: https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2
+- PR #1 remains historical and untouched.

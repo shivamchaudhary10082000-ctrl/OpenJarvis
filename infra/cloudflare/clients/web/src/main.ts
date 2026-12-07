@@ -52,6 +52,7 @@ const memoryRecallPolicyReviewed = $("memory-recall-policy-reviewed") as HTMLInp
 const memoryRecallProviderAllows = $("memory-recall-provider-allows") as HTMLInputElement;
 const memoryRecallUserOptIn = $("memory-recall-user-opt-in") as HTMLInputElement;
 const memoryRecallProviderNode = $("memory-recall-provider");
+const memoryRecallGateStatus = $("memory-recall-gate-status");
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
@@ -60,6 +61,7 @@ let pendingMemoryKeyBootstrap: Awaited<ReturnType<NeoDeviceClient["prepareMemory
 let memoryKeyBootstrapBusy = false;
 let googleIdToken: string | null = null;
 let configuredPrimaryProvider: string | null = null;
+let memoryRecallServerEnabled = false;
 function resetMemoryRecallConsent() {
   memoryRecallEnabled.checked = false;
   memoryRecallPolicyReviewed.checked = false;
@@ -68,7 +70,7 @@ function resetMemoryRecallConsent() {
   syncMemoryRecallControls();
 }
 function syncMemoryRecallControls() {
-  const enabled = memoryRecallEnabled.checked && Boolean(configuredPrimaryProvider);
+  const enabled = memoryRecallEnabled.checked && Boolean(configuredPrimaryProvider) && memoryRecallServerEnabled;
   memoryRecallPolicyReviewed.disabled = !enabled;
   memoryRecallProviderAllows.disabled = !enabled;
   memoryRecallUserOptIn.disabled = !enabled;
@@ -572,8 +574,12 @@ async function refreshModelDiagnostics() {
     const backup = status.backup;
     configuredPrimaryProvider = primary.configured && typeof primary.configured_model === "string"
       ? primary.configured_model : null;
+    memoryRecallServerEnabled = primary.private_memory_enabled === true;
     memoryRecallProviderNode.textContent = configuredPrimaryProvider || "No configured primary provider";
-    memoryRecallEnabled.disabled = !configuredPrimaryProvider;
+    memoryRecallGateStatus.textContent = memoryRecallServerEnabled
+      ? "Server-side private-memory policy gate: enabled."
+      : "Server-side private-memory policy gate: disabled. NEO will not forward saved memory to any provider.";
+    memoryRecallEnabled.disabled = !configuredPrimaryProvider || !memoryRecallServerEnabled;
     syncMemoryRecallControls();
     modelStatusNode.textContent =
       "Primary: " + (primary.configured ? "configured" : "not configured") +
@@ -583,7 +589,9 @@ async function refreshModelDiagnostics() {
       " | secrets/URLs exposed: " + (status.keys_exposed || status.provider_urls_exposed ? "unexpected" : "no");
   } catch (error) {
     configuredPrimaryProvider = null;
+    memoryRecallServerEnabled = false;
     memoryRecallProviderNode.textContent = "Provider unavailable";
+    memoryRecallGateStatus.textContent = "Server-side private-memory policy gate status unavailable; recall remains disabled.";
     memoryRecallEnabled.disabled = true;
     syncMemoryRecallControls();
     modelStatusNode.textContent = error instanceof Error ? error.message : "Authenticated model diagnostics failed";

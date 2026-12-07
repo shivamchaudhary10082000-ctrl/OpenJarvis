@@ -1,6 +1,5 @@
-import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL, type AccountKeyEnvelope } from "./neo-key-agreement";
+import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL, wrapAccountMemoryKey, type AccountKeyEnvelope } from "./neo-key-agreement";
 import { initializeAccountMemoryKey, recoverAccountMemoryKey, type MemoryRecoveryEnvelope, type InitializedAccountMemoryKey } from "./neo-memory-key";
-import { wrapAccountMemoryKey } from "./neo-key-agreement";
 import { buildApprovedMemoryContext, type MemoryRevisionRecord, type ProviderMemoryConsent } from "./neo-memory-crypto";
 
 export type DevicePlatform = "android" | "ios" | "windows" | "macos" | "linux" | "browser" | "other";
@@ -516,13 +515,12 @@ export class NeoDeviceClient {
   }
   async completeMemoryKeyBootstrap(prepared:InitializedAccountMemoryKey):Promise<{key_version:number;recovery_key:string}>{
     if(prepared.key_version!==1||prepared.device_envelope.account_id!==this.accountId||prepared.device_envelope.recipient_device_id!==this.deviceId)throw new Error("Prepared AMK bootstrap belongs to another account or device");
-    let alreadyStored=false;
     try{await this.storeAccountMemoryKey(prepared.key_version,prepared.memory_key_material);}
     catch(error){
       if(!(error instanceof Error)||!error.message.includes("refusing silent replacement"))throw error;
       const existing=await this.loadAccountMemoryKey(prepared.key_version);
       if(!existing||existing.length!==prepared.memory_key_material.length||existing.some((b,i)=>b!==prepared.memory_key_material[i])){existing?.fill(0);throw new Error("A different local AMK already exists for this version");}
-      existing.fill(0);alreadyStored=true;
+      existing.fill(0);
     }
     try{
       try{await this.bootstrapMemoryKey(prepared.device_envelope,prepared.recovery_envelope);}

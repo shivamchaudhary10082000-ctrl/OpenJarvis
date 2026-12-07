@@ -72,6 +72,17 @@
             <div id="model-status" class="memory-status" role="status">Model diagnostics have not been loaded.</div>
             <div id="model-response-status" class="memory-status" role="status">No live model response verified in this session yet.</div>
           </section>
+          <section class="memory-manager memory-recall" aria-labelledby="memory-recall-title">
+            <div class="memory-manager-heading"><div><h3 id="memory-recall-title">Use approved memory in chat</h3><p>Off by default · consent is requested separately for each message</p></div></div>
+            <label class="memory-recall-option"><input id="memory-recall-enabled" type="checkbox" disabled /> Include relevant approved memories in my next message</label>
+            <p class="memory-status">Exact primary provider: <strong id="memory-recall-provider">No configured primary provider</strong>. Automatic fallback is disabled for memory-enabled requests.</p>
+            <div class="memory-recall-consent">
+              <label class="memory-recall-option"><input id="memory-recall-policy-reviewed" type="checkbox" disabled /> I have reviewed this exact provider's privacy and data-processing policy.</label>
+              <label class="memory-recall-option"><input id="memory-recall-provider-allows" type="checkbox" disabled /> Its policy permits processing this private memory.</label>
+              <label class="memory-recall-option"><input id="memory-recall-user-opt-in" type="checkbox" disabled /> I consent to sending relevant approved memories to this provider for this message.</label>
+            </div>
+            <p class="memory-status">Only latest approved, non-expired memories are decrypted locally. The provider receives the selected memory context with your message. Server-side provider policy review and owner opt-in must also be enabled; otherwise NEO blocks the request.</p>
+          </section>
           <p class="composer-note">Conversation history is encrypted and stored on this browser only; it is not synced to other devices yet.</p>
           <div id="messages" class="messages" aria-live="polite"><div class="empty-state">Your conversation starts here. Ask NEO anything.</div></div>
           <form id="chat-form" class="composer">

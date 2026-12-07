@@ -167,7 +167,12 @@ jobs:
           0013_trusted_device_approval.sql
           EOF
           )"
-          test "$actual" = "$expected"
+          actual_remote="$(printf '%s\n' "$actual" | head -n 13)"
+          local_only="$(printf '%s\n' "$actual" | tail -n 1)"
+          test "$(printf '%s\n' "$actual" | wc -l)" -eq 14
+          test "$actual_remote" = "$expected"
+          test "$local_only" = "0014_account_memory_key_envelopes.sql"
+          ! printf '%s\n' "$expected" | grep -Fxq "0014_account_memory_key_envelopes.sql"
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
           echo "Restore script syntax, backup-only workflow, migration gate and fail-closed attestation checks passed."
 

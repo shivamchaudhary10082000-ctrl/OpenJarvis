@@ -23,7 +23,7 @@ test("native IndexedDB persists a non-exportable identity across page reload", a
   const firstId = await page.evaluate(async (s) => (await window.neoTest.create(s)).deviceId, scope);
   const keyState = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("neo-device-identity", 3);
+      const request = indexedDB.open("neo-device-identity", 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -54,7 +54,7 @@ test("conversation history is encrypted at rest, survives reload, and can be cle
   await page.evaluate(async ({ s, items }) => (await window.neoTest.create(s)).saveLocalChatHistory(items), { s: scope, items: messages });
   const stored = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("neo-device-identity", 3);
+      const request = indexedDB.open("neo-device-identity", 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

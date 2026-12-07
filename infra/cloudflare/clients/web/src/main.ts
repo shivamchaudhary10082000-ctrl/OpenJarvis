@@ -175,6 +175,13 @@ memoryRefreshButton.addEventListener("click", () => void refreshMemoryManagement
 async function refreshMemoryKeyManagement() {
   if (!client) return;
   memoryKeyRefreshButton.disabled = true;
+  if (pendingMemoryKeyBootstrap) {
+    memoryKeySavePanel.hidden = false;
+    memoryKeyInitializeButton.hidden = true;
+    memoryKeyStatus.textContent = "A recovery key has been generated. Save it and finish setup, or cancel after NEO verifies the server state.";
+    memoryKeyRefreshButton.disabled = false;
+    return;
+  }
   memoryKeyStatus.textContent = "Checking encrypted account memory key…";
   try {
     const state = await client.getMemoryKeyState();
@@ -246,13 +253,27 @@ memoryKeyConfirmButton.addEventListener("click", async () => {
     memoryKeyConfirmButton.disabled = false;
   }
 });
-memoryKeyCancelButton.addEventListener("click", () => {
-  pendingMemoryKeyBootstrap?.memory_key_material.fill(0);
-  pendingMemoryKeyBootstrap = null;
-  memoryKeyRecoveryDisplay.value = "";
-  memoryKeySavePanel.hidden = true;
-  memoryKeyStatus.textContent = "Setup cancelled. No account memory key was submitted.";
-  memoryKeyInitializeButton.hidden = false;
+memoryKeyCancelButton.addEventListener("click", async () => {
+  if (!client || !pendingMemoryKeyBootstrap) return;
+  memoryKeyCancelButton.disabled = true;
+  try {
+    const state = await client.getMemoryKeyState();
+    if (state.initialized) {
+      await client.restoreMemoryKeyFromDeviceEnvelope();
+      memoryKeyStatus.textContent = "The server had already committed the key. It has been recovered locally; keep the recovery key you saved.";
+    } else {
+      memoryKeyStatus.textContent = "Setup cancelled. The server confirms no account memory key was submitted.";
+    }
+    pendingMemoryKeyBootstrap.memory_key_material.fill(0);
+    pendingMemoryKeyBootstrap = null;
+    memoryKeyRecoveryDisplay.value = "";
+    memoryKeySavePanel.hidden = true;
+    await refreshMemoryKeyManagement();
+  } catch (error) {
+    memoryKeyStatus.textContent = (error instanceof Error ? error.message : "Could not verify cancellation") + ". Keep the recovery key visible and retry or finish setup.";
+  } finally {
+    memoryKeyCancelButton.disabled = false;
+  }
 });
 memoryKeyEnvelopeRestoreButton.addEventListener("click", async () => {
   if (!client) return;

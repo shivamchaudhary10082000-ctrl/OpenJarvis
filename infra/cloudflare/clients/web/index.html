@@ -28,6 +28,22 @@
             <div id="memory-status" class="memory-status" role="status">Memory has not been loaded.</div>
             <div id="memory-records" class="memory-records"></div>
           </section>
+          <section class="memory-manager" aria-labelledby="memory-key-title">
+            <div class="memory-manager-heading"><div><h3 id="memory-key-title">Encrypted memory key</h3><p>Set up recovery and grant memory access to approved devices</p></div><button id="memory-key-refresh" class="button button-outline" type="button">Refresh</button></div>
+            <div id="memory-key-status" class="memory-status" role="status">Memory key status has not been checked.</div>
+            <div class="memory-actions"><button id="memory-key-initialize" class="button button-outline" type="button" hidden>Initialize encrypted memory</button></div>
+            <div id="memory-key-save-panel" class="memory-key-panel" hidden>
+              <p><strong>Save this recovery key outside NEO before continuing.</strong> It is shown once. Anyone who obtains it may recover your account memory. Do not paste it into chat or send it to anyone.</p>
+              <textarea id="memory-key-recovery-display" rows="2" readonly aria-label="One-time account memory recovery key"></textarea>
+              <div class="memory-actions"><button id="memory-key-copy" class="button button-outline" type="button">Copy recovery key</button><button id="memory-key-confirm" class="button button-primary" type="button">I saved it — finish setup</button><button id="memory-key-cancel" class="button button-danger" type="button">Cancel</button></div>
+            </div>
+            <div id="memory-key-restore-panel" class="memory-key-panel" hidden>
+              <p>This device has no local AMK. Restore it with your user-held recovery key or receive an envelope from another approved device.</p>
+              <label class="sr-only" for="memory-key-recovery-input">Recovery key</label>
+              <input id="memory-key-recovery-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your 256-bit recovery key" />
+              <button id="memory-key-restore" class="button button-outline" type="button">Restore this device</button>
+            </div>
+          </section>
           <section class="memory-manager" aria-labelledby="device-manager-title">
             <div class="memory-manager-heading"><div><h3 id="device-manager-title">Authorised devices</h3><p>Review active devices and revoke access you no longer trust</p></div><button id="device-refresh" class="button button-outline" type="button">Refresh</button></div>
             <div id="device-status" class="memory-status" role="status">Devices have not been loaded.</div>

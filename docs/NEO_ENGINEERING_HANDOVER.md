@@ -36,7 +36,7 @@ All 13 workflows completed successfully or were safely skipped:
 ### Current code head — `a87474a4837a61361fea49f5ca42adbec33fe001`
 
 - This head includes the Browser Alpha memory-capture and local memory-preview implementation described below, plus the public read-only `accountScope` getter and nullable-client guard.
-- Fresh workflows for this exact head were created: Web Alpha [47892107132], Worker [47892107418], Frontend CI [47892107245], memory safety [47892107343], Android [47892107197], backup rehearsal [47892107556], migration rehearsal [47892107556? see run list below], root CI [47892107397], Docker [47892107632], Installer [47892107221] and Desktop [47892107162]. At last observation, Web Alpha, Worker, Android, backup, migration, Docker, Installer and root CI were queued/pending; Frontend CI and Desktop were in progress; staging [47892107070] was skipped. No current-head pass is claimed until these complete.
+- Fresh workflows for this exact head were created: Web Alpha [47892107132], Worker [47892107418], Frontend CI [47892107245], memory safety [47892107343], Android [47892107197], backup rehearsal [47892107556], root CI [47892107397], Docker [47892107632], Installer [47892107221] and Desktop [47892107162]. At last observation, Web Alpha, Worker, Android, backup, Docker, Installer and root CI were queued/pending; Frontend CI and Desktop were in progress; staging [47892107070] was skipped. The exact D1 migration rehearsal was not triggered on this head because migration files were unchanged; the prior passing rehearsal is [47891403881]. No current-head pass is claimed until the applicable workflows complete.
 
 ## Implemented foundations
 

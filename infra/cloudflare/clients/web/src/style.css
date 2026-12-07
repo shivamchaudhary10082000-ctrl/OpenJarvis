@@ -6,3 +6,5 @@
 @media(max-width:560px){.memory-create-footer{align-items:stretch;flex-direction:column}.memory-create-footer .button{width:100%}}
 
 .memory-content{font-size:11px;line-height:1.45;color:#c8c2b8;margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.4em;overflow:auto}
+
+.memory-recall-option{display:flex;align-items:flex-start;gap:9px;margin:8px 0;color:#c8c2b8;font-size:11px;line-height:1.45}.memory-recall-option input{margin:2px 0 0;accent-color:#c6a36b;flex:0 0 auto}.memory-recall-option input:disabled{opacity:.4}.memory-recall-consent{margin:8px 0;padding:8px 12px;border:1px solid #ffffff14;border-radius:9px;background:#1b1c22}.memory-recall .memory-status{line-height:1.5}.memory-recall .memory-status strong{color:#e8e3d9;overflow-wrap:anywhere}

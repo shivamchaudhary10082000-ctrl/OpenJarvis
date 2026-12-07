@@ -1,3 +1,4 @@
+import { handleMemoryKeyRoute } from "./memory-key-routes";
 export interface Env {
   DB: D1Database;
   ACCESS_TEAM_DOMAIN?: string;
@@ -559,6 +560,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   const { account, device } = auth;
   try {
+    const memoryKeyResponse = await handleMemoryKeyRoute(req, env, account, device, path);
+    if (memoryKeyResponse) return memoryKeyResponse;
     if (path === "/devices/heartbeat" && req.method === "POST") {
       return json({ device_id: device.device_id, status: "active", last_seen_at: now(), server_time: now() });
     }
@@ -606,6 +609,10 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (!result.meta.changes) return fail(404,"not_found","Device not found");
       await env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
         .bind(revokedAt,revoke[1],account).run();
+      await env.DB.prepare("UPDATE device_key_agreement_keys SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
+        .bind(revokedAt,revoke[1],account).run();
+      await env.DB.prepare("UPDATE memory_key_envelopes SET revoked_at=? WHERE recipient_device_id=? AND account_id=? AND revoked_at IS NULL")
+        .bind(revokedAt,revoke[1],account).run();
       await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,revoke[1],"device.revoked",revokedAt).run();
       return new Response(null,{status:204,headers:{...apiSecurityHeaders,"cache-control":"no-store"}});
     }
@@ -645,6 +652,9 @@ async function route(req: Request, env: Env): Promise<Response> {
       const write = await env.DB.prepare("UPDATE devices SET capabilities_json=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND capabilities_json=?")
         .bind(JSON.stringify(updated), device.device_id, account, rawCapabilities).run();
       if (write.meta.changes !== 1) return fail(409, "key_agreement_conflict", "The device key binding changed concurrently; retry after refreshing device state");
+      const storedKey = await env.DB.prepare("INSERT INTO device_key_agreement_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id,device_id) DO UPDATE SET public_key_jwk=excluded.public_key_jwk WHERE device_key_agreement_keys.fingerprint=excluded.fingerprint AND device_key_agreement_keys.revoked_at IS NULL")
+        .bind(account, device.device_id, x.protocol, x.algorithm, canonical, fingerprint, now()).run();
+      if (storedKey.meta.changes !== 1) return fail(409, "key_agreement_conflict", "The durable ECDH public key binding conflicts with an existing key");
       await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(), account, device.device_id, "device.key_agreement.bound", now()).run();
       return json({ status: "bound", protocol: x.protocol, fingerprint });
     }

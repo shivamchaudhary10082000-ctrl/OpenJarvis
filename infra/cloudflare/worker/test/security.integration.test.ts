@@ -2,7 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "cloudflare:workers";
 import worker, { cleanupExpiredDeviceNonces, reconcileStaleProviderSpendReservations, type Env } from "../src/index";
 import { createDeviceIdentity, selectRecallableMemory } from "../../clients/web/neo-client";
-import { createDeviceKeyAgreementIdentity } from "../../clients/web/neo-key-agreement";
+import { createDeviceKeyAgreementIdentity, wrapAccountMemoryKey } from "../../clients/web/neo-key-agreement";
+import { initializeAccountMemoryKey, openDeviceMemoryKey } from "../../clients/web/neo-memory-key";
 
 const encoder = new TextEncoder();
 const bindings = env as unknown as Env;
@@ -367,6 +368,65 @@ describe("D1-backed Access and device proof", () => {
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toMatchObject({ error: { code: "key_agreement_conflict" } });
   });
+  it("initializes an account AMK, stores recovery, and distributes device envelopes only to trusted devices", async () => {
+    const account = "memory-key-distribution-" + crypto.randomUUID();
+    const owner = await enrolDevice(account, "Memory key owner");
+    const ownerAgreement = await createDeviceKeyAgreementIdentity();
+    const ownerBinding = await call(owner, "/devices/key-agreement", { method: "POST", body: JSON.stringify({
+      protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: ownerAgreement.publicKeyJwk,
+    }) });
+    expect(ownerBinding.status).toBe(200);
+
+    const initialized = await initializeAccountMemoryKey(account, owner.id, ownerAgreement.publicKeyJwk);
+    const bootstrap = await call(owner, "/memory/key/bootstrap", { method: "POST", body: JSON.stringify({
+      device_envelope: initialized.device_envelope, recovery_envelope: initialized.recovery_envelope,
+    }) });
+    expect(bootstrap.status).toBe(201);
+    expect(await bootstrap.json()).toMatchObject({ initialized: true, key_version: 1, recovery_envelope_stored: true });
+    expect((await call(owner, "/memory/key/envelope")).status).toBe(200);
+    expect((await call(owner, "/memory/key/recovery-envelope")).status).toBe(200);
+    const duplicateBootstrap = await call(owner, "/memory/key/bootstrap", { method: "POST", body: JSON.stringify({
+      device_envelope: initialized.device_envelope, recovery_envelope: initialized.recovery_envelope,
+    }) });
+    expect(duplicateBootstrap.status).toBe(409);
+
+    const target = await enrolDevice(account, "Pending second device", ["chat"], false);
+    const targetAgreement = await createDeviceKeyAgreementIdentity();
+    const prematureEnvelope = await wrapAccountMemoryKey(initialized.memory_key_material, targetAgreement.publicKeyJwk, account, target.id, 1);
+    const premature = await call(owner, "/memory/key/envelopes", { method: "POST", body: JSON.stringify({
+      recipient_device_id: target.id, envelope: prematureEnvelope,
+    }) });
+    expect(premature.status).toBe(403);
+    expect(await premature.json()).toMatchObject({ error: { code: "recipient_not_trusted" } });
+
+    const approved = await call(owner, "/devices/" + target.id + "/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    const targetBinding = await call(target, "/devices/key-agreement", { method: "POST", body: JSON.stringify({
+      protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: targetAgreement.publicKeyJwk,
+    }) });
+    expect(targetBinding.status).toBe(200);
+    const publicKeyResponse = await call(owner, "/devices/" + target.id + "/key-agreement");
+    expect(publicKeyResponse.status).toBe(200);
+    expect(await publicKeyResponse.json()).toMatchObject({ public_key_jwk: targetAgreement.publicKeyJwk });
+
+    const envelope = await wrapAccountMemoryKey(initialized.memory_key_material, targetAgreement.publicKeyJwk, account, target.id, 1);
+    const distributed = await call(owner, "/memory/key/envelopes", { method: "POST", body: JSON.stringify({
+      recipient_device_id: target.id, envelope,
+    }) });
+    expect(distributed.status).toBe(201);
+    const received = await call(target, "/memory/key/envelope");
+    expect(received.status).toBe(200);
+    const opened = await openDeviceMemoryKey(await received.json() as typeof envelope, targetAgreement.privateKey, account, target.id, 1);
+    expect(Array.from(opened)).toEqual(Array.from(initialized.memory_key_material));
+    opened.fill(0);
+    initialized.memory_key_material.fill(0);
+
+    const revoked = await call(owner, "/devices/" + target.id, { method: "DELETE" });
+    expect(revoked.status).toBe(204);
+    expect((await call(target, "/memory/key/envelope")).status).toBe(401);
+    expect((await call(owner, "/devices/" + target.id + "/key-agreement")).status).toBe(404);
+  });
+
   it("rejects unauthenticated and private ECDH key submissions", async () => {
     const device = await enrolDevice("ecdh-invalid-" + crypto.randomUUID(), "ECDH invalid binding");
     const privateKeyLike = { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43), d: "C".repeat(43) };

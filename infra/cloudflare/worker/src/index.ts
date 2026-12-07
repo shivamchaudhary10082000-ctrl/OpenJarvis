@@ -841,8 +841,16 @@ export function modelRouteMetadata(
 export function modelStatus(env: Env) {
   const safeModelName = (name?: string) => name && /^[A-Za-z0-9._:/-]{1,120}$/.test(name) ? name : null;
   return {
-    primary: { configured: Boolean(env.MODEL_PRIMARY_URL && env.MODEL_PRIMARY_API_KEY), configured_model: safeModelName(env.MODEL_PRIMARY_NAME) },
-    backup: { configured: Boolean(env.MODEL_BACKUP_URL && env.MODEL_BACKUP_API_KEY), configured_model: safeModelName(env.MODEL_BACKUP_NAME) },
+    primary: {
+      configured: Boolean(env.MODEL_PRIMARY_URL && env.MODEL_PRIMARY_API_KEY),
+      configured_model: safeModelName(env.MODEL_PRIMARY_NAME),
+      private_memory_enabled: env.MODEL_PRIMARY_MEMORY_POLICY_REVIEWED === "true" && env.MODEL_PRIMARY_MEMORY_OWNER_OPT_IN === "true",
+    },
+    backup: {
+      configured: Boolean(env.MODEL_BACKUP_URL && env.MODEL_BACKUP_API_KEY),
+      configured_model: safeModelName(env.MODEL_BACKUP_NAME),
+      private_memory_enabled: env.MODEL_BACKUP_MEMORY_POLICY_REVIEWED === "true" && env.MODEL_BACKUP_MEMORY_OWNER_OPT_IN === "true",
+    },
     keys_exposed: false,
     provider_urls_exposed: false,
   };

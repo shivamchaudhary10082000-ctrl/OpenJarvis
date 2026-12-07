@@ -94,7 +94,13 @@ describe("browser IndexedDB persistence and recovery", () => {
       if (url.endsWith("/v1/memory/key/state")) {
         return new Response(JSON.stringify({ initialized: true, active_key_version: 1 }), { status: 200 });
       }
-      if (url.includes("/v1/memory?")) {
+      if (url.endsWith("/v1/memory?")) {
+        return new Response(JSON.stringify({ records: [record], next_cursor: "cursor-after-old-approved-memory" }), { status: 200 });
+      }
+      if (url.includes("/v1/memory?cursor=")) {
+        return new Response(JSON.stringify({ records: [], next_cursor: null }), { status: 200 });
+      }
+      if (url.includes("/v1/memory?include_pending=true")) {
         return new Response(JSON.stringify({ records: [record], next_cursor: null }), { status: 200 });
       }
       if (url.endsWith("/v1/chat/completions")) {
@@ -108,12 +114,16 @@ describe("browser IndexedDB persistence and recovery", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     try {
+      // Simulate a prior incremental sync whose cursor is already past this approved
+      // record. Chat recall must still fetch the complete fresh snapshot.
+      await client.syncMemory();
       const result = await client.chatCompletionWithApprovedMemory({
         messages: [{ role: "user", content: "How should you explain things?" }],
         consent, max_tokens: 64,
       });
       expect(result.choices?.[0]?.message?.content).toBe("I will keep it concise.");
       expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual([
+        "https://neo.test/v1/memory?",
         "https://neo.test/v1/memory/key/state",
         "https://neo.test/v1/memory?include_pending=true",
         "https://neo.test/v1/chat/completions",

@@ -1,5 +1,6 @@
 import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL, type AccountKeyEnvelope } from "./neo-key-agreement";
-import type { MemoryRecoveryEnvelope } from "./neo-memory-key";
+import { initializeAccountMemoryKey, recoverAccountMemoryKey, type MemoryRecoveryEnvelope, type InitializedAccountMemoryKey } from "./neo-memory-key";
+import { wrapAccountMemoryKey } from "./neo-key-agreement";
 import { buildApprovedMemoryContext, type MemoryRevisionRecord, type ProviderMemoryConsent } from "./neo-memory-crypto";
 
 export type DevicePlatform = "android" | "ios" | "windows" | "macos" | "linux" | "browser" | "other";
@@ -506,6 +507,51 @@ export class NeoDeviceClient {
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
     const response=await this.request("/devices/"+encodeURIComponent(deviceId),{method:"DELETE"});
     if(!response.ok)throw new Error("Device revocation failed: "+response.status);
+  }
+  async prepareMemoryKeyBootstrap():Promise<InitializedAccountMemoryKey>{
+    const state=await this.getMemoryKeyState();
+    if(state.initialized)throw new Error("Account memory key is already initialized");
+    if(!this.identity.agreementPublicJwk)throw new Error("This device has no ECDH public key for AMK initialization");
+    return initializeAccountMemoryKey(this.accountId,this.deviceId,this.identity.agreementPublicJwk,1);
+  }
+  async completeMemoryKeyBootstrap(prepared:InitializedAccountMemoryKey):Promise<{key_version:number;recovery_key:string}>{
+    if(prepared.key_version!==1||prepared.device_envelope.account_id!==this.accountId||prepared.device_envelope.recipient_device_id!==this.deviceId)throw new Error("Prepared AMK bootstrap belongs to another account or device");
+    let alreadyStored=false;
+    try{await this.storeAccountMemoryKey(prepared.key_version,prepared.memory_key_material);}
+    catch(error){
+      if(!(error instanceof Error)||!error.message.includes("refusing silent replacement"))throw error;
+      const existing=await this.loadAccountMemoryKey(prepared.key_version);
+      if(!existing||existing.length!==prepared.memory_key_material.length||existing.some((b,i)=>b!==prepared.memory_key_material[i])){existing?.fill(0);throw new Error("A different local AMK already exists for this version");}
+      existing.fill(0);alreadyStored=true;
+    }
+    try{
+      try{await this.bootstrapMemoryKey(prepared.device_envelope,prepared.recovery_envelope);}
+      catch(error){
+        const state=await this.getMemoryKeyState();
+        if(!state.initialized||state.active_key_version!==prepared.key_version)throw error;
+        const remote=await this.getMemoryKeyEnvelope();
+        if(remote.ciphertext!==prepared.device_envelope.ciphertext||remote.nonce!==prepared.device_envelope.nonce||remote.hkdf_salt!==prepared.device_envelope.hkdf_salt)throw error;
+      }
+      return {key_version:prepared.key_version,recovery_key:prepared.recovery_key};
+    }finally{prepared.memory_key_material.fill(0);}
+  }
+  async recoverMemoryKeyFromUserSecret(recoveryKey:string):Promise<void>{
+    const state=await this.getMemoryKeyState();
+    if(!state.initialized||!state.active_key_version)throw new Error("Account memory key is not initialized on the server");
+    const envelope=await this.getMemoryRecoveryEnvelope();
+    const raw=await recoverAccountMemoryKey(envelope,recoveryKey,this.accountId,state.active_key_version);
+    try{await this.storeAccountMemoryKey(state.active_key_version,raw);}finally{raw.fill(0);}
+  }
+  async shareMemoryKeyWithDevice(recipientDeviceId:string){
+    const state=await this.getMemoryKeyState();
+    if(!state.initialized||!state.active_key_version)throw new Error("Account memory key is not initialized");
+    const raw=await this.loadAccountMemoryKey(state.active_key_version);
+    if(!raw)throw new Error("This device does not hold the active account memory key");
+    try{
+      const recipient=await this.getDeviceKeyAgreement(recipientDeviceId);
+      const envelope=await wrapAccountMemoryKey(raw,recipient.public_key_jwk,this.accountId,recipientDeviceId,state.active_key_version);
+      return await this.distributeMemoryKeyEnvelope(recipientDeviceId,envelope);
+    }finally{raw.fill(0);}
   }
   async getMemoryKeyState(){
     const response=await this.request("/memory/key/state",{method:"GET",cache:"no-store"});

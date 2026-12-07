@@ -34,6 +34,7 @@ const memoryKeyCancelButton = $("memory-key-cancel") as HTMLButtonElement;
 const memoryKeyRestorePanel = $("memory-key-restore-panel");
 const memoryKeyRecoveryInput = $("memory-key-recovery-input") as HTMLInputElement;
 const memoryKeyRestoreButton = $("memory-key-restore") as HTMLButtonElement;
+const memoryKeyEnvelopeRestoreButton = $("memory-key-envelope-restore") as HTMLButtonElement;
 const deviceRefreshButton = $("device-refresh") as HTMLButtonElement;
 const deviceStatus = $("device-status");
 const deviceRecordsNode = $("device-records");
@@ -252,6 +253,19 @@ memoryKeyCancelButton.addEventListener("click", () => {
   memoryKeySavePanel.hidden = true;
   memoryKeyStatus.textContent = "Setup cancelled. No account memory key was submitted.";
   memoryKeyInitializeButton.hidden = false;
+});
+memoryKeyEnvelopeRestoreButton.addEventListener("click", async () => {
+  if (!client) return;
+  memoryKeyEnvelopeRestoreButton.disabled = true;
+  try {
+    await client.restoreMemoryKeyFromDeviceEnvelope();
+    memoryKeyStatus.textContent = "Account memory key received from the trusted-device envelope and stored encrypted on this device.";
+    await refreshMemoryKeyManagement();
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Trusted-device envelope restore failed";
+  } finally {
+    memoryKeyEnvelopeRestoreButton.disabled = false;
+  }
 });
 memoryKeyRestoreButton.addEventListener("click", async () => {
   if (!client) return;

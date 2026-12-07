@@ -23,6 +23,17 @@ const logoutButton = $("logout-button") as HTMLButtonElement;
 const memoryRefreshButton = $("memory-refresh") as HTMLButtonElement;
 const memoryStatus = $("memory-status");
 const memoryRecordsNode = $("memory-records");
+const memoryKeyRefreshButton = $("memory-key-refresh") as HTMLButtonElement;
+const memoryKeyStatus = $("memory-key-status");
+const memoryKeyInitializeButton = $("memory-key-initialize") as HTMLButtonElement;
+const memoryKeySavePanel = $("memory-key-save-panel");
+const memoryKeyRecoveryDisplay = $("memory-key-recovery-display") as HTMLTextAreaElement;
+const memoryKeyCopyButton = $("memory-key-copy") as HTMLButtonElement;
+const memoryKeyConfirmButton = $("memory-key-confirm") as HTMLButtonElement;
+const memoryKeyCancelButton = $("memory-key-cancel") as HTMLButtonElement;
+const memoryKeyRestorePanel = $("memory-key-restore-panel");
+const memoryKeyRecoveryInput = $("memory-key-recovery-input") as HTMLInputElement;
+const memoryKeyRestoreButton = $("memory-key-restore") as HTMLButtonElement;
 const deviceRefreshButton = $("device-refresh") as HTMLButtonElement;
 const deviceStatus = $("device-status");
 const deviceRecordsNode = $("device-records");
@@ -33,6 +44,7 @@ let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
 let historyReady = false;
+let pendingMemoryKeyBootstrap: Awaited<ReturnType<NeoDeviceClient["prepareMemoryKeyBootstrap"]>> | null = null;
 let googleIdToken: string | null = null;
 type GoogleCredentialResponse = { credential?: string };
 type GoogleIdentityApi = { initialize(options: { client_id: string; nonce: string; callback(response: GoogleCredentialResponse): void }): void; renderButton(parent: HTMLElement, options: { theme: string; size: string; shape: string; text: string }): void };
@@ -50,6 +62,7 @@ function setConnected(label: string) {
   welcome.hidden = true;
   chatPanel.hidden = false;
   void refreshMemoryManagement();
+  void refreshMemoryKeyManagement();
   void refreshDeviceManagement();
   void refreshModelDiagnostics();
   historyReady = false;
@@ -158,6 +171,110 @@ async function refreshMemoryManagement() {
 }
 memoryRefreshButton.addEventListener("click", () => void refreshMemoryManagement());
 
+async function refreshMemoryKeyManagement() {
+  if (!client) return;
+  memoryKeyRefreshButton.disabled = true;
+  memoryKeyStatus.textContent = "Checking encrypted account memory key…";
+  try {
+    const state = await client.getMemoryKeyState();
+    if (!state.initialized || !state.active_key_version) {
+      memoryKeyStatus.textContent = "Account memory key is not initialized. Setup is optional; cloud memory stays encrypted and cannot be recalled without it.";
+      memoryKeyInitializeButton.hidden = false;
+      memoryKeyRestorePanel.hidden = true;
+      memoryKeySavePanel.hidden = true;
+      return;
+    }
+    memoryKeyInitializeButton.hidden = true;
+    const local = await client.loadAccountMemoryKey(state.active_key_version);
+    if (local) {
+      local.fill(0);
+      memoryKeyStatus.textContent = "Account memory key v" + state.active_key_version + " is initialized and available on this device.";
+      memoryKeyRestorePanel.hidden = true;
+    } else {
+      memoryKeyStatus.textContent = "Account memory key v" + state.active_key_version + " exists, but this device has no local key. Restore with your recovery key.";
+      memoryKeyRestorePanel.hidden = false;
+    }
+    memoryKeySavePanel.hidden = true;
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Could not check the account memory key";
+  } finally {
+    memoryKeyRefreshButton.disabled = false;
+  }
+}
+memoryKeyRefreshButton.addEventListener("click", () => void refreshMemoryKeyManagement());
+memoryKeyInitializeButton.addEventListener("click", async () => {
+  if (!client || pendingMemoryKeyBootstrap) return;
+  memoryKeyInitializeButton.disabled = true;
+  try {
+    pendingMemoryKeyBootstrap = await client.prepareMemoryKeyBootstrap();
+    memoryKeyRecoveryDisplay.value = pendingMemoryKeyBootstrap.recovery_key;
+    memoryKeySavePanel.hidden = false;
+    memoryKeyRestorePanel.hidden = true;
+    memoryKeyStatus.textContent = "Save the recovery key offline, then confirm. NEO will not store the plaintext recovery key.";
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Could not prepare encrypted memory";
+  } finally {
+    memoryKeyInitializeButton.disabled = false;
+  }
+});
+memoryKeyCopyButton.addEventListener("click", async () => {
+  const value = memoryKeyRecoveryDisplay.value;
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    memoryKeyStatus.textContent = "Recovery key copied. Save it in a secure place outside NEO.";
+  } catch {
+    memoryKeyRecoveryDisplay.focus();
+    memoryKeyRecoveryDisplay.select();
+    memoryKeyStatus.textContent = "Clipboard access was blocked. Select and copy the recovery key manually.";
+  }
+});
+memoryKeyConfirmButton.addEventListener("click", async () => {
+  if (!client || !pendingMemoryKeyBootstrap) return;
+  memoryKeyConfirmButton.disabled = true;
+  try {
+    await client.completeMemoryKeyBootstrap(pendingMemoryKeyBootstrap);
+    pendingMemoryKeyBootstrap = null;
+    memoryKeyRecoveryDisplay.value = "";
+    memoryKeySavePanel.hidden = true;
+    memoryKeyStatus.textContent = "Encrypted account memory initialized. NEO does not retain the plaintext recovery key; keep your offline copy safe.";
+    await refreshMemoryKeyManagement();
+  } catch (error) {
+    memoryKeyStatus.textContent = (error instanceof Error ? error.message : "Memory key setup failed") + ". You can retry without generating a different key.";
+  } finally {
+    memoryKeyConfirmButton.disabled = false;
+  }
+});
+memoryKeyCancelButton.addEventListener("click", () => {
+  pendingMemoryKeyBootstrap?.memory_key_material.fill(0);
+  pendingMemoryKeyBootstrap = null;
+  memoryKeyRecoveryDisplay.value = "";
+  memoryKeySavePanel.hidden = true;
+  memoryKeyStatus.textContent = "Setup cancelled. No account memory key was submitted.";
+  memoryKeyInitializeButton.hidden = false;
+});
+memoryKeyRestoreButton.addEventListener("click", async () => {
+  if (!client) return;
+  const recoveryKey = memoryKeyRecoveryInput.value.trim();
+  if (!recoveryKey) {
+    memoryKeyStatus.textContent = "Enter your recovery key to restore this device.";
+    return;
+  }
+  memoryKeyRestoreButton.disabled = true;
+  try {
+    await client.recoverMemoryKeyFromUserSecret(recoveryKey);
+    memoryKeyRecoveryInput.value = "";
+    memoryKeyStatus.textContent = "Account memory key restored to this device's encrypted local key store.";
+    await refreshMemoryKeyManagement();
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Recovery failed. The key was not changed.";
+  } finally {
+    memoryKeyRestoreButton.disabled = false;
+  }
+});
+window.addEventListener("pagehide", () => pendingMemoryKeyBootstrap?.memory_key_material.fill(0));
+
+
 async function refreshDeviceManagement() {
   if (!client) return;
   deviceRefreshButton.disabled = true;
@@ -205,6 +322,24 @@ async function refreshDeviceManagement() {
         });
         actions.append(approve, reject);
       } else if (device.status === "active" || device.status === "approved") {
+        if (!isCurrent) {
+          const share = document.createElement("button");
+          share.type = "button";
+          share.className = "button button-outline";
+          share.textContent = "Share encrypted memory";
+          share.addEventListener("click", async () => {
+            if (!window.confirm("Send an encrypted account-memory key envelope to this approved device? The device will be able to decrypt approved memories.")) return;
+            share.disabled = true;
+            try {
+              await client!.shareMemoryKeyWithDevice(device.device_id);
+              deviceStatus.textContent = "Encrypted memory key shared with " + (device.label || device.device_id) + ".";
+            } catch (error) {
+              deviceStatus.textContent = error instanceof Error ? error.message : "Memory key distribution failed";
+              share.disabled = false;
+            }
+          });
+          actions.append(share);
+        }
         const revoke = document.createElement("button");
         revoke.type = "button";
         revoke.className = "button button-danger";
@@ -222,6 +357,8 @@ async function refreshDeviceManagement() {
             if (isCurrent) {
               await activeClient.logout();
               await activeClient.discardRevokedIdentity();
+              pendingMemoryKeyBootstrap?.memory_key_material.fill(0);
+              pendingMemoryKeyBootstrap = null;
               client = null;
               googleIdToken = null;
               welcome.hidden = false;
@@ -430,6 +567,8 @@ clearButton.addEventListener("click", async () => {
 logoutButton.addEventListener("click", async () => {
   try {
     await client?.logout();
+    pendingMemoryKeyBootstrap?.memory_key_material.fill(0);
+    pendingMemoryKeyBootstrap = null;
     client = null;
     googleIdToken = null;
     welcome.hidden = false;

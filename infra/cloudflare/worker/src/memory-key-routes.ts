@@ -47,7 +47,7 @@ export async function handleMemoryKeyRoute(req:Request,env:MemoryKeyEnv,account:
    await env.DB.batch([
     env.DB.prepare("INSERT INTO account_memory_key_state(account_id,active_key_version,initialized_by_device_id,created_at,updated_at) VALUES(?,1,?,?,?)").bind(account,device.device_id,ts,ts),
     env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(account,device.device_id,1,envelope.protocol,envelope.algorithm,JSON.stringify(envelope.ephemeral_public_key_jwk),envelope.hkdf_salt,envelope.nonce,envelope.ciphertext,device.device_id,ts),
-    env.DB.prepare("INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,created_at) VALUES(1*0+?,1,?,?,?,?,?)").bind(account,recovery.protocol,recovery.algorithm,recovery.nonce,recovery.ciphertext,ts),
+    env.DB.prepare("INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,created_at) VALUES(?,1,?,?,?,?,?)").bind(account,recovery.protocol,recovery.algorithm,recovery.nonce,recovery.ciphertext,ts),
     env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)").bind(mkId(),account,device.device_id,"memory_key.initialized",JSON.stringify({key_version:1}),ts)
    ]);
   }catch{return mkFail(409,"memory_key_bootstrap_conflict","Memory key initialization conflicted; refresh key state before retrying");}

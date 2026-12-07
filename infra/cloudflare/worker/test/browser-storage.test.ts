@@ -41,6 +41,29 @@ describe("browser IndexedDB persistence and recovery", () => {
     expect(first.deviceId).not.toBe(otherAccount.deviceId);
   });
 
+  it("isolates encrypted conversation history between account scopes", async () => {
+    const scope = account();
+    const firstDevice = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const sameAccountDevice = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const otherAccountDevice = await NeoDeviceClient.create("https://neo.test", token, account());
+    const ownerMessages = [
+      { role: "user" as const, content: "Private account A conversation" },
+      { role: "assistant" as const, content: "Account A response" },
+    ];
+    const otherMessages = [
+      { role: "user" as const, content: "Private account B conversation" },
+    ];
+
+    await firstDevice.saveLocalChatHistory(ownerMessages);
+    expect(await sameAccountDevice.loadLocalChatHistory()).toEqual(ownerMessages);
+    expect(await otherAccountDevice.loadLocalChatHistory()).toEqual([]);
+
+    await otherAccountDevice.saveLocalChatHistory(otherMessages);
+    await firstDevice.clearLocalChatHistory();
+    expect(await sameAccountDevice.loadLocalChatHistory()).toEqual([]);
+    expect(await otherAccountDevice.loadLocalChatHistory()).toEqual(otherMessages);
+  });
+
   it("recovers an encrypted memory cache after a simulated offline restart", async () => {
     const scope = account();
     const client = await NeoDeviceClient.create("https://neo.test", token, scope);

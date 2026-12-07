@@ -3,7 +3,7 @@
 **Updated:** 8 December 2026  
 **Repository:** `shivamchaudhary10082000-ctrl/OpenJarvis`  
 **Active branch:** `neo/clean-engineering-2026-12-07`  
-**Latest code head before this handover update:** `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`  
+**Latest verified code head before this handover update:** `88f659b8c390bb47627d2f749c0ab5ac851bd0e7`  
 **Active PR:** [#2 — NEO clean engineering](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/2), Draft/open/unmerged, base `main`.  
 **Historical PR:** [#1](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/pull/1), preserved untouched, Draft/open/unmerged.
 
@@ -95,10 +95,10 @@ Offline writes are stored in the encrypted browser outbox and retried on reconne
 
 ## Current Browser Alpha limitations / blockers
 
-1. The requested starting head `4f800da412954bd7a9b902f374ac2d75705a6bcf` passed all 12 completed workflows; see the 8 December checkpoint below. Fresh CI for the later memory-recall implementation head `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91` is queued/in progress and is not yet verified.
+1. Exact PR head `88f659b8c390bb47627d2f749c0ab5ac851bd0e7` now has passing Worker and Web Alpha CI, including the new encrypted memory-to-chat and local conversation persistence tests. See the 8 December verification checkpoint below. Installer's cancelled macOS 15 matrix job is being retried; other Installer matrix jobs passed.
 2. Real owner-side Google sign-in, session resume/logout and authenticated browser operation are not yet accepted.
 3. Live AI chat is blocked until a provider is configured with reviewed positive pricing, strict spend/token limits and explicit activation. Current Browser Alpha README says provider credentials/prices/budgets are unset. Do not activate a provider or billing without owner approval.
-4. Browser conversation history is encrypted but local to one browser profile; server-side conversation persistence and cross-device sync are not implemented.
+4. Browser conversation history is encrypted and automatically restored from the same browser profile after reload. Server-side conversation persistence and cross-device sync are not implemented.
 5. Memory capture is manual. Automatic memory extraction/saving from chat turns is not implemented.
 6. Memory manager decrypts previews locally and supports approval/rejection/deletion. The chat UI now exposes a per-message approved-memory recall flow with exact-primary-provider pinning and no fallback. The Worker independently reports and enforces server-side policy-review and owner-opt-in gates; these remain disabled by default. Do not activate them until the owner has reviewed the exact provider and explicitly approved private-memory processing.
 7. AMK rotation/re-encryption, stale-key invalidation for previously copied AMKs, Android parity and physical two-device acceptance remain incomplete.
@@ -109,9 +109,9 @@ Offline writes are stored in the encrypted browser outbox and retried on reconne
 
 ## Next exact actions
 
-1. Complete fresh CI on `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`, prioritizing NEO Web Alpha, Worker (including new encrypted-memory chat integration and browser recall tests), memory safety and backup/migration rehearsals. Staging and remote migration guards must remain fail-closed.
-2. Fix any genuine current-head failures only; do not repeat the already-passing Rust dependency repair or the 22eb1f6 full CI checkpoint unless relevant code changes.
-3. After CI passes, obtain owner-side browser acceptance. Live provider inference and private-memory forwarding remain blocked until the owner explicitly approves a provider, reviewed pricing/budgets, and exact-provider policy/owner-opt-in configuration.
+1. Keep the Installer macOS 15 retry under observation. Worker, Web Alpha, browser memory recall and conversation persistence tests passed on exact PR head `88f659b8c390bb47627d2f749c0ab5ac851bd0e7`.
+2. Do not change code for a workflow status caused solely by a cancelled runner. If the Installer retry reports a reproducible failure, inspect its exact logs before making a targeted fix.
+3. Obtain owner-side browser acceptance. Live provider inference and private-memory forwarding remain blocked until the owner explicitly approves a provider, reviewed pricing/budgets, and exact-provider policy/owner-opt-in configuration.
 4. Then implement AMK rotation/re-encryption design and tests, without applying migration 0014 remotely.
 5. Obtain owner-side real browser and two-device acceptance when ready.
 6. Owner-local backup decrypt/restore is mandatory before requesting any remote D1 migration approval.
@@ -165,3 +165,70 @@ On current code head `d2cf16ecfc1f65d6f8a297dfa1e8a817afda4d91`, Frontend CI pas
 1. Poll current-head Worker and Web Alpha workflows; inspect and fix only a reproducible failure.
 2. Confirm the new full-memory-snapshot and encrypted memory-to-chat tests pass.
 3. If tests pass, run owner-side browser acceptance only when the owner is ready to sign in. Do not enable provider flags or paid services without explicit approval.
+
+
+## 8 December 2026 — exact PR #2 head verification and conversation persistence
+
+**Verified PR head:** `88f659b8c390bb47627d2f749c0ab5ac851bd0e7`  
+**Branch:** `neo/clean-engineering-2026-12-07`  
+**PR #2:** Draft/open/unmerged. All CI run metadata below reports this exact `head_sha`.
+
+### Encrypted memory journey — VERIFIED by Worker integration test
+
+Worker run [47912221806](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47912221806) completed successfully on the exact head.
+
+- `npm run check`: TypeScript passed.
+- `npm run deploy:dry-run`: passed; no deployment occurred.
+- `npm test`: 7 test files, 111 tests passed. This includes `security.integration.test.ts` (58 tests) and `browser-storage.test.ts` (13 tests).
+- The new integration test `completes encrypted memory capture, pending approval, retrieval and exact-provider chat injection` passed as part of the 58 security integration tests.
+- Verified sequence: browser-side AES-GCM encryption with account/memory/key-version AAD → POST ciphertext/nonce/key version → pending record → pending record excluded from recall and API response contains no plaintext → owner approval with revision precondition → approved ciphertext retrieval → local decryption and bounded context creation → exact-provider mocked chat request → provider receives saved fact but not NEO-only consent flags; fallback is disabled.
+- Worker test toggles only isolated test bindings. Production/provider settings were not changed.
+
+Browser client recall test `decrypts the complete approved-memory snapshot locally and injects it into one exact-provider chat request` also passed. It simulates an incremental cursor already beyond an approved fact and proves recall fetches a complete fresh snapshot, decrypts locally, and pins chat to the selected provider with no fallback.
+
+### Conversation persistence — VERIFIED in browser automation
+
+The same Worker workflow ran the Playwright native-browser suite: **18/18 passed** across Chromium, Firefox and WebKit.
+
+The test `conversation history is encrypted at rest, survives reload, and can be cleared` passed in all three engines. It verifies:
+- plaintext user/assistant messages are absent from IndexedDB records;
+- ciphertext is persisted with a non-exportable AES-GCM CryptoKey;
+- history decrypts and restores after page reload;
+- explicit clear removes the local history.
+
+The Browser Alpha UI calls the encrypted load method after authenticated client setup, restores visible messages, saves successful exchanges, and exposes a clear-history action. This is browser-profile persistence only; there is no server-side conversation storage or cross-device history sync.
+
+### Other CI on exact head
+
+- NEO Web Alpha [47912221901]: success; `npm run build` and shipped `dist/_headers` check passed.
+- Frontend CI [47912221840]: success.
+- Memory safety [47912221825]: success.
+- Android harness [47912221839]: success.
+- Exact D1 SQLite migration rehearsal [47912221791]: success.
+- Encrypted D1 backup artifact rehearsal [47912221751]: success; synthetic fixture only, not owner-local restore.
+- Root CI [47912221829]: success.
+- Desktop [47912221757]: success.
+- Docker [47912222046]: success.
+- Documentation deploy [47912221849]: success.
+- Disposable staging [47912221866]: safely skipped by guard.
+- Installer [47912221783]: initial matrix had Ubuntu 22.04, Ubuntu 24.04, Fedora 40 and macOS 15 Intel pass; macOS 15 arm64 job was cancelled, making the first attempt report failure. Only that cancelled job was re-run; attempt 2 job `146987501395` is queued. This is not yet a confirmed code failure. Do not change Installer code unless the retry logs show a reproducible failure.
+
+### Current Browser Alpha status
+
+- Encrypted user-authored capture, pending review, approval/rejection, ciphertext storage, local preview decryption, offline ciphertext outbox and per-message approved-memory recall are implemented.
+- Worker and browser-client recall tests passed on exact PR head. Live provider use is still blocked by server-side policy-review/owner-opt-in flags, which remain disabled by default, and by the absence of an owner-approved provider/budget activation.
+- Memory saving is still manual/user-authored; automatic extraction from each chat turn is not implemented.
+- Conversation persistence is local to the browser profile. Cloud sync and cross-device conversation history are not implemented.
+- Real Google sign-in/session acceptance and physical second-device acceptance remain pending.
+- AMK rotation/re-encryption and invalidation of an AMK already copied by a revoked device remain incomplete.
+- Owner-local private AGE key decrypt and isolated real restore remain NOT VERIFIED.
+
+### Next work — do not repeat completed items
+
+1. Poll only the Installer macOS 15 retry. Fix only a reproducible failure.
+2. Continue Browser Alpha with an end-to-end UI acceptance test of signed-in chat restore/send/save/clear, then owner-side Google sign-in when the owner is available.
+3. Design and test local conversation export/import or account-encrypted cross-device conversation sync only after its key lifecycle, device revocation and deletion semantics are specified. Do not silently move plaintext history server-side.
+4. Continue AMK rotation/re-encryption design and tests. No remote D1 migration.
+5. Keep live AI and private-memory forwarding disabled until explicit provider, pricing, budget and data-policy approval.
+
+No merge, production deployment, remote D1 migration, paid-service activation or R2 setup occurred.

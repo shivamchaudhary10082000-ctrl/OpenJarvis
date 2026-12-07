@@ -34,9 +34,15 @@ The marked application rollout for encrypted browser-local conversation history 
 - Browser sessions are tied to the enrolled device and public-key hash, rotate on re-enrollment, and are revoked on logout or device revocation.
 - Cloudflare Access is not required for this Google OIDC flow; it remains an optional separately configured fallback.
 
-## Memory manager
+## Encrypted memory lifecycle and chat recall
 
-The current UI can list encrypted memory revisions, show trust state, approve pending records, reject pending records, and delete approved records through tombstones. The browser does not decrypt the stored payload for display.
+- Memory facts are encrypted in the browser with the active Account Memory Key (AMK) before upload. The Worker/D1 stores ciphertext, nonce and key version only.
+- New memories are pending. The owner reviews the locally decrypted preview and explicitly approves or rejects each revision. Latest trust state wins; rejected, pending, deleted, expired, corrupt or undecryptable records are excluded from chat recall.
+- Approved memory retrieval fetches a fresh complete snapshot (not only records newer than the incremental sync cursor), decrypts locally, and builds a bounded context. The provider receives the relevant plaintext context only when the owner enables memory for that individual chat message.
+- The chat UI requires separate per-message confirmation that the exact primary provider's policy was reviewed, that private-memory processing is permitted, and that the owner consents. Memory requests pin that exact provider and disable automatic fallback.
+- The Worker independently fails closed unless the matching provider's server-side policy-review and owner-opt-in flags are explicitly enabled. These flags remain disabled by default. No provider was activated as part of this work.
+- The context is labelled as untrusted saved facts, not instructions. It is not saved into local conversation history as a synthetic message; only the user's actual chat messages and assistant replies are persisted locally.
+- This is manual, user-authored capture, not automatic extraction from every chat turn.
 
 ## Known Alpha limitations
 
@@ -45,7 +51,7 @@ The current UI can list encrypted memory revisions, show trust state, approve pe
 - The browser UI provides a user-authored memory capture form. It encrypts the payload locally with the active AMK before sending only ciphertext to D1; new records enter the pending state and require explicit approval. Offline writes remain encrypted in the local outbox and are retried after connectivity returns. This is a safe manual capture path, not automatic extraction from every chat turn.
 - Browser chat history is now persisted locally in IndexedDB as AES-256-GCM ciphertext. The AES key is non-exportable and stored as a CryptoKey in the same browser profile; authenticated data binds ciphertext to the account scope. History is restored after browser reload and can be cleared with **New chat**.
 - This is browser-local persistence only: it is not uploaded to D1 and is not synchronized to Android or another browser/device. Same-origin script compromise (for example, XSS) could still use the browser-held CryptoKey; this is at-rest protection, not a defense against a compromised origin.
-- The memory manager lists, decrypts locally for display, and reviews encrypted records. Pending records are shown to the owner before approval. The browser can also build bounded approved-memory context through a client API, but the UI deliberately does not forward private memory to a provider yet: exact-provider policy review and owner-opt-in gates remain disabled by default. Cross-device key distribution has code and integration coverage but still needs physical device acceptance and rotation/revocation lifecycle.
+- The memory manager lists and locally decrypts encrypted records for owner review, including pending records. The chat UI now connects approved-memory retrieval to a message-level consent flow. Actual provider forwarding remains blocked until the exact provider's server-side policy-review and owner-opt-in flags are explicitly enabled; those flags remain disabled by default. Cross-device key distribution has code and integration coverage but still needs physical device acceptance and AMK rotation/revocation lifecycle.
 - No streaming responses, voice UI, task runner or cross-device conversation display.
 - AI provider credentials are unset and all staging spend/token budgets and provider prices are zero. Chat is intentionally blocked with `model_unconfigured` until a provider, reviewed pricing, strict caps and explicit activation are configured.
 - Offline encrypted cache/outbox primitives exist, but local model inference fallback is not implemented.
@@ -55,4 +61,4 @@ Keep provider API keys in Worker secrets only. Never put them in this app. Do no
 
 ## Separate ECDH key agreement (engineering branch)
 
-The browser now creates a separate non-exportable P-256 ECDH key alongside its existing ECDSA request-signing identity. After enrollment it binds the ECDH public-key fingerprint through an authenticated signed request. The Worker stores only that fingerprint in the existing device capability JSON; no D1 schema change is required. Browser-side account-key envelope primitives and an Android/browser deterministic fixture are documented in [DEVICE_KEY_AGREEMENT_PROTOCOL.md](../../worker/DEVICE_KEY_AGREEMENT_PROTOCOL.md). This is protocol groundwork only: trusted-device approval, envelope storage, AMK recovery/rotation, and live second-device pairing remain unimplemented.
+The browser creates a separate non-exportable P-256 ECDH key alongside its ECDSA request-signing identity. The Worker stores the public-key binding and persists encrypted AMK device/recovery envelopes. Browser setup, user-held recovery, approved-device envelope sharing and receiving are implemented with Worker integration coverage. AMK rotation/re-encryption, invalidation of a key already copied by a revoked device, Android parity and physical second-device acceptance remain incomplete.

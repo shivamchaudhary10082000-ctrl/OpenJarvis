@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NeoDeviceClient } from "../../clients/web/neo-client";
 import { ecdhPublicKeyFingerprint } from "../../clients/web/neo-key-agreement";
+import { encryptMemoryPayload, type ProviderMemoryConsent } from "../../clients/web/neo-memory-crypto";
 
 // Node's WebCrypto CryptoKey is not structured-cloneable in every Node runtime,
 // while real browsers support storing CryptoKey in IndexedDB. Preserve CryptoKey
@@ -65,6 +66,66 @@ describe("browser IndexedDB persistence and recovery", () => {
     const offline = await recoveredClient.syncMemory();
     expect(offline.offline).toBe(true);
     expect(offline.records).toEqual([record]);
+  });
+
+  it("decrypts the complete approved-memory snapshot locally and injects it into one exact-provider chat request", async () => {
+    const scope = account();
+    const client = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const amk = crypto.getRandomValues(new Uint8Array(32));
+    await client.storeAccountMemoryKey(1, amk);
+    const memoryId = "memory-chat-recall";
+    const fact = "User prefers short, direct explanations.";
+    const encrypted = await encryptMemoryPayload({
+      category: "preferences", content: fact, source: "user", confidence: 1,
+    }, amk, scope, memoryId, 1);
+    const record = {
+      memory_id: memoryId, revision: 2, trust_state: "approved",
+      payload_ciphertext: encrypted.ciphertext, payload_nonce: encrypted.nonce,
+      key_version: 1, updated_at: 200,
+    };
+    const consent: ProviderMemoryConsent = {
+      provider_id: "primary-model", policy_reviewed: true,
+      provider_allows_private_memory: true, user_opt_in: true,
+      consented_at: Math.floor(Date.now() / 1000),
+    };
+    let chatBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v1/memory/key/state")) {
+        return new Response(JSON.stringify({ initialized: true, active_key_version: 1 }), { status: 200 });
+      }
+      if (url.includes("/v1/memory?")) {
+        return new Response(JSON.stringify({ records: [record], next_cursor: null }), { status: 200 });
+      }
+      if (url.endsWith("/v1/chat/completions")) {
+        const bodyText = await new Response(init?.body).text();
+        chatBody = JSON.parse(bodyText) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "I will keep it concise." } }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("unexpected request", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = await client.chatCompletionWithApprovedMemory({
+        messages: [{ role: "user", content: "How should you explain things?" }],
+        consent, max_tokens: 64,
+      });
+      expect(result.choices?.[0]?.message?.content).toBe("I will keep it concise.");
+      expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual([
+        "https://neo.test/v1/memory/key/state",
+        "https://neo.test/v1/memory?include_pending=true",
+        "https://neo.test/v1/chat/completions",
+      ]);
+      expect(chatBody).toMatchObject({ model: "primary-model", allow_fallback: false, neo_memory_context: true });
+      const messages = (chatBody as any)?.messages as Array<{ content: string }>;
+      expect(messages[0].content).toContain(fact);
+      expect(messages[1].content).toBe("How should you explain things?");
+      expect(chatBody).toMatchObject({ neo_memory_consent: consent });
+    } finally {
+      amk.fill(0);
+    }
   });
 
   it("replays durable ciphertext outbox entries after reconstruction and keeps account scopes separate", async () => {

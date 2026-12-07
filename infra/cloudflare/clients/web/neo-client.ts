@@ -65,7 +65,7 @@ async function storeAccountMemoryKey(scopeKey:string,keyVersion:number,raw:Uint8
  const wrap=await getLocalMemoryWrapKey(scopeKey),nonce=crypto.getRandomValues(new Uint8Array(12));
  const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:memoryKeyAad(scopeKey,keyVersion),tagLength:128},wrap,raw);
  const db=await openDb();
- try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").add({key:"amk:"+scopeKey+":"+keyVersion,key_version:keyVersion,nonce:toB64u(nonce),ciphertext:toB64u(new Uint8Array(ciphertext)),created_at:Date.now()} satisfies StoredAccountMemoryKey);await transactionDone(tx);}
+ try{const tx=db.transaction("memory_keys","readwrite");tx.objectStore("memory_keys").add({key:"amk:"+scopeKey+":"+keyVersion,key_version:keyVersion,nonce:toB64u(nonce),ciphertext:toB64u(new Uint8Array(ciphertext)),created_at:Date.now()} satisfies StoredAccountMemoryKey,"amk:"+scopeKey+":"+keyVersion);await transactionDone(tx);}
  catch(error){if(error instanceof DOMException&&error.name==="ConstraintError")throw new Error("An account memory key already exists for this version; refusing silent replacement");throw error;}
  finally{db.close();}
 }

@@ -350,7 +350,7 @@ describe("D1-backed Access and device proof", () => {
     expect(afterLogout.status).toBe(401);
   });
 
-  it("binds an ECDH public key to the authenticated device without a schema migration", async () => {
+  it("binds and durably stores an ECDH public key for the authenticated device", async () => {
     const device = await enrolDevice("ecdh-bind-" + crypto.randomUUID(), "ECDH binding test");
     const agreement = await createDeviceKeyAgreementIdentity();
     const body = JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: agreement.publicKeyJwk });
@@ -362,6 +362,9 @@ describe("D1-backed Access and device proof", () => {
     expect(payload.fingerprint).toMatch(/^ecdh\.p256\.[a-f0-9]{48}$/);
     const stored = await bindings.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?").bind(device.id, device.account).first<{ capabilities_json: string }>();
     expect(JSON.parse(stored!.capabilities_json)).toContain(payload.fingerprint);
+    const durable = await bindings.DB.prepare("SELECT public_key_jwk,fingerprint FROM device_key_agreement_keys WHERE account_id=? AND device_id=?").bind(device.account,device.id).first<{public_key_jwk:string;fingerprint:string}>();
+    expect(durable?.fingerprint).toBe(payload.fingerprint);
+    expect(JSON.parse(durable!.public_key_jwk)).toEqual(agreement.publicKeyJwk);
     expect((await call(device, "/devices/key-agreement", { method: "POST", body })).status).toBe(200);
     const replacement = await createDeviceKeyAgreementIdentity();
     const conflict = await call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: replacement.publicKeyJwk }) });

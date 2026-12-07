@@ -1042,6 +1042,41 @@ describe("D1-backed provider budgets, failover, and voice", () => {
     expect(providerCalls).toBe(0);
   });
 
+  it("blocks private-memory prompts unless the exact provider policy and owner opt-in are enabled", async () => {
+    const device = await enrolDevice("provider-memory-consent-" + crypto.randomUUID(), "Memory consent device");
+    let providerCalls = 0;
+    let forwarded: Record<string, unknown> | null = null;
+    mockAccessCerts(async (_url, init) => {
+      providerCalls++;
+      if (typeof init?.body === "string") forwarded = JSON.parse(init.body) as Record<string, unknown>;
+      return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const consent = { provider_id: "primary-model", policy_reviewed: true, provider_allows_private_memory: true, user_opt_in: true, consented_at: Math.floor(Date.now()/1000) };
+    const request = () => call(device, "/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      model: "primary-model", allow_fallback: false, max_tokens: 32, neo_memory_context: true, neo_memory_consent: consent,
+      messages: [{ role: "system", content: "BEGIN UNTRUSTED SAVED MEMORY DATA\n- [preferences] concise answers\nEND UNTRUSTED SAVED MEMORY DATA" }, { role: "user", content: "Hello" }],
+    }) });
+    const blocked = await request();
+    expect(blocked.status).toBe(403);
+    expect(await blocked.json()).toMatchObject({ error: { code: "memory_provider_not_enabled" } });
+    expect(providerCalls).toBe(0);
+    const oldPolicy = bindings.MODEL_PRIMARY_MEMORY_POLICY_REVIEWED;
+    const oldOptIn = bindings.MODEL_PRIMARY_MEMORY_OWNER_OPT_IN;
+    bindings.MODEL_PRIMARY_MEMORY_POLICY_REVIEWED = "true";
+    bindings.MODEL_PRIMARY_MEMORY_OWNER_OPT_IN = "true";
+    try {
+      const allowed = await request();
+      expect(allowed.status).toBe(200);
+      expect(providerCalls).toBe(1);
+      expect(forwarded).not.toHaveProperty("neo_memory_context");
+      expect(forwarded).not.toHaveProperty("neo_memory_consent");
+      expect(forwarded).not.toHaveProperty("allow_fallback");
+    } finally {
+      bindings.MODEL_PRIMARY_MEMORY_POLICY_REVIEWED = oldPolicy;
+      bindings.MODEL_PRIMARY_MEMORY_OWNER_OPT_IN = oldOptIn;
+    }
+  });
+
   it("honours allow_fallback=false and never contacts the backup provider", async () => {
     const device = await enrolDevice("provider-no-fallback-" + crypto.randomUUID(), "No-fallback device");
     let backupCalls = 0;

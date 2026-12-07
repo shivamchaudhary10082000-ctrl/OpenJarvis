@@ -48,12 +48,14 @@ jobs:
           start = next(i for i, line in enumerate(lines) if line.strip() == "expected=\"$(cat <<'EOF'")
           end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "EOF")
           gate_files = [line.strip() for line in lines[start + 1:end] if line.strip()]
-          assert gate_files == migration_files, f"Remote gate allow-list differs from tested migrations: {gate_files}"
+          assert gate_files == migration_files[:-1], f"Remote gate must remain closed before the design-only final migration: {gate_files}"
+          assert migration_files[-1] == "0014_account_memory_key_envelopes.sql", "The only unapproved local migration must be 0014"
           baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
           assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
           assert "13/13 migration files pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the exact 13-file isolated rehearsal result"
           assert "migrations 0001–0012 were successfully applied to the disposable application staging D1; migration 0013 remains pending" in baseline, "Baseline must distinguish the remote 12-migration schema from pending 0013"
           assert "Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
+          assert "`0014_account_memory_key_envelopes.sql`" in baseline and "design-only" in baseline, "Baseline must mark migration 0014 as local design-only"
           assert "APPLY_0001_0013" in gate, "Migration approval label is not aligned to 0013"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
@@ -80,8 +82,8 @@ jobs:
           import tempfile
 
           paths = sorted(glob.glob("infra/cloudflare/migrations/*.sql"))
-          expected = [f"{n:04d}_" for n in range(1, 14)]
-          assert len(paths) == 13, f"Expected exactly 13 migrations, found {len(paths)}"
+          expected = [f"{n:04d}_" for n in range(1, 15)]
+          assert len(paths) == 14, f"Expected exactly 14 migrations, found {len(paths)}"
           for path, prefix in zip(paths, expected, strict=True):
               assert os.path.basename(path).startswith(prefix), f"Unexpected migration order: {path}"
 
@@ -118,6 +120,10 @@ jobs:
                       "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
                   ).fetchall()
                   assert objects, "Migrations created no schema objects"
+                  tables = {name for kind, name in objects if kind == "table"}
+                  required_memory_key_tables = {"device_key_agreement_keys", "account_memory_key_state", "memory_key_envelopes", "memory_key_recovery_envelopes"}
+                  assert required_memory_key_tables.issubset(tables), f"Missing AMK lifecycle tables: {required_memory_key_tables - tables}"
+                  print("PASS migration 0014 creates ECDH public-key, AMK state, device-envelope, and recovery-envelope tables")
                   print(f"PASS foreign_key_check after all {len(paths)} migrations")
                   print(f"PASS integrity_check: {integrity}")
                   print(f"PASS schema objects created: {len(objects)}")

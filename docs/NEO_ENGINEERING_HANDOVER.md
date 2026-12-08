@@ -266,3 +266,18 @@ No merge, production deployment, remote D1 migration, paid-service activation or
 - D1 approval marker remains `PREFLIGHT_ONLY`; migration 0013 is not approved/applied, migration 0014 remains local-only, and owner-local private-key decrypt/restore attestation remains `NO`. Do not deploy this PR head through the current gated workflow until its explicit prerequisites are met. No remote migration, production deployment, billing or provider activation occurred.
 - No Cloudflare secret values were read or exposed. The secret-name audit was skipped, so provider secret presence is unknown.
 - Next: inspect the Android retry and macOS arm64 retry; verify the read-only staging probe on PR #2; complete owner-local encrypted backup decrypt/isolated restore before any separate request for migration approval. Keep PR #2 draft.
+
+
+## 8 December 2026 — Browser Alpha UI journey and session-expiry coverage
+
+Latest implementation/test commit: `912e71a37950011603464f29e123a0abca83a02b`.
+
+- Fixed the Firefox-only failure in the new Browser Alpha UI test. The UI intentionally renders the assistant response before the awaited IndexedDB persistence completes; the test previously inspected IndexedDB immediately. It now polls for the completed write instead of relying on Chromium's faster transaction timing. No product storage code was changed.
+- Added Playwright UI coverage for the complete authenticated-chat interaction: restore test session, send user message, receive mocked response, wait for encrypted IndexedDB persistence, verify plaintext is absent, reload and restore both messages, clear history, reload again and verify it remains empty.
+- Added explicit rejection tests for expired sessions (HTTP 401) and revoked/unauthorised sessions (HTTP 403). Both verify the UI transitions to sign-in-required, hides protected chat, and a subsequent form submit does not issue another protected chat request.
+- Worker CI [48013214854](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/48013214854) passed on this exact commit: audit, OpenAPI lint, TypeScript, Wrangler dry-run, **112/112 unit/integration tests**, and **27/27 Playwright tests across Chromium, Firefox and WebKit**. The UI lifecycle test and both 401/403 tests passed in all three browsers.
+- Web Alpha [48013214856], Frontend CI [48013214994], memory safety [48013214968], encrypted backup artifact rehearsal [48013214852], isolated D1 SQLite rehearsal [48013214874], docs deployment [48013214845], Installer [48013214857] and disposable-staging workflow [48013214853] completed successfully. The staging workflow's deployment/migration jobs remained skipped; no deploy or remote schema write occurred.
+- At this handover update, Android [48013214879], Docker [48013214921], Desktop [48013214907] and root CI [48013215043] were still in progress; do not call the complete 13-workflow matrix green until they finish.
+- These Playwright tests use a controlled mocked browser session and mocked chat endpoint. They verify UI behavior on 401/403 responses, not a live Google OAuth exchange or real server-side session revocation. Owner-controlled Google sign-in and live protected-operation acceptance remain outstanding.
+- No live AI provider, private-memory forwarding, billing, production deployment, remote D1 migration or PR merge was enabled/performed. PR #2 remains Draft/open/unmerged; PR #1 untouched.
+- Next owner action: perform real Google sign-in in the configured Browser Alpha environment, then verify chat access, reload persistence and logout/revocation behavior using the owner's browser session. Do not share OAuth tokens, cookies, recovery keys or screenshots containing secrets.

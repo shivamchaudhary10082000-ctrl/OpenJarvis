@@ -9,7 +9,11 @@ Status as of 2026-12-10: **owner-controlled recovery remains blocked pending loc
 - The repository is public. Never place plaintext SQL, database rows, credentials, signed URLs, private keys, or unencrypted backups in repository files, commits, issues, pull requests, logs, or public Actions artifacts.
 - The age private key remains owner-held/offline. Only its public age recipient may be stored as a GitHub Actions variable. Never put the private key in GitHub secrets, the repository, a runner, an artifact, or chat. The backup/recovery path uses encrypted GitHub Actions artifacts and an owner-local restore script; it has no R2 dependency.
 
-## Latest encrypted backup candidate\n\nThe encrypted backup workflow produced artifact `neo-staging-d1-encrypted-backup-47819108559` in [run 47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559), from commit `a2ed11c4ed914ee625f12bbd4e7934087e1ccc0c`. The recorded ciphertext SHA-256 is `809b192818d6247817ab939d208243128b5678452cfcb3699f44cafa8fb405ea`. This artifact is only a candidate: it has not been decrypted with the owner's private identity or restored into recovery D1. Download the artifact from that exact run and compare the manifest/checksum locally.\n\n## Latest read-only preflight evidence
+## Latest encrypted backup candidate
+
+The encrypted backup workflow produced artifact `neo-staging-d1-encrypted-backup-47819108559` in [run 47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559), from commit `a2ed11c4ed914ee625f12bbd4e7934087e1ccc0c`. The recorded ciphertext SHA-256 is `809b192818d6247817ab939d208243128b5678452cfcb3699f44cafa8fb405ea`. This artifact is only a candidate: it has not been decrypted with the owner's private identity or restored into recovery D1. Download the artifact from that exact run and compare the manifest/checksum locally.
+
+## Latest read-only preflight evidence
 
 Workflow run [#45910522233](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/45910522233), job `140217498701`, completed successfully:
 
@@ -40,7 +44,7 @@ Do not set `APPLY_0001_0012` merely to obtain a backup. Use the separate encrypt
 - No R2 bucket is part of this design. Encrypted GitHub Actions artifacts are used instead; only ciphertext, checksum and non-sensitive metadata are uploaded.
 - Cloudflare's custom API-token UI (verified 2026-11-29) provides no D1-specific resource selector. D1 permissions are account-wide. Do not describe D1 credentials as database-scoped. The backup workflow therefore requires a separate, short-lived D1 export credential with account-wide D1 Write permission plus the public age recipient; create it immediately before the backup and revoke it immediately after the run, including after a failed run. Limit its lifetime and exposure; never reuse the existing broad migration credential.
 - Restore also requires D1 Write. Given the same account-wide limitation, create a separate short-lived restore credential immediately before the owner-local restore and revoke it immediately afterward. This does not make the token least-privilege; it is a compensating-risk procedure, not equivalent to database-scoping. Never reuse the backup or migration credential for recovery.
-- The owner-local restore script requires a separate D1 write credential scoped only to the newly created recovery database. The private age identity stays on the owner's device and is never added to GitHub.
+- The owner-local restore script requires a separate short-lived D1 Write credential for the recovery attempt. Cloudflare may grant this permission account-wide rather than database-scoped; treat it as elevated and revoke it immediately after the attempt. The private age identity stays on the owner's device and is never added to GitHub.
 - Do not reuse the Worker deployment token for D1. Do not use the broad D1 Write token for backup or restore.
 
 ## Required recovery sequence

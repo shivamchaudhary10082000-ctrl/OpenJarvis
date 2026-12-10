@@ -11,6 +11,7 @@ on:
   push:
     branches:
       - neo/foundation-architecture
+      - neo/clean-engineering-2026-12-07
     paths:
       - .github/workflows/neo-encrypted-d1-backup.yml
       - infra/cloudflare/D1_BACKUP_EXECUTION_APPROVAL.txt
@@ -25,7 +26,7 @@ concurrency:
 jobs:
   export-encrypt:
     if: |
-      github.ref == 'refs/heads/neo/foundation-architecture' &&
+      (github.ref == 'refs/heads/neo/foundation-architecture' || github.ref == 'refs/heads/neo/clean-engineering-2026-12-07') &&
       (
         (github.event_name == 'workflow_dispatch' && inputs.confirm_backup == true) ||
         (github.event_name == 'push' && github.event.head_commit.message == 'NEO: EXECUTE ONE-TIME STAGING BACKUP')

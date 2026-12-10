@@ -13,6 +13,8 @@ on:
       - infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
       - infra/cloudflare/worker/scripts/prepare-d1-import.sh
       - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
+      - infra/cloudflare/worker/scripts/d1-recovery-guards.mjs
+      - infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
       - infra/cloudflare/D1_RESTORE_ATTESTATION.txt
       - infra/cloudflare/D1_STAGING_RUNBOOK.md
       - infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md
@@ -59,8 +61,13 @@ jobs:
           grep -Fq 'D1_SCHEMA_NORMALIZATION_TEST=PASS' "$api"
           bash -n infra/cloudflare/worker/scripts/prepare-d1-import.sh
           bash -n "$offline"
+          node --check infra/cloudflare/worker/scripts/d1-recovery-guards.mjs
+          node --check infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
+          node --test infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
 
-          grep -Fq 'EXPECTED_RUN_ID="46057674341"' "$offline"
+          grep -Fq 'EXPECTED_RUN_ID="${3:-}"' "$offline"
+          grep -Fq '--verify-backup' "$offline"
+          grep -Fq 'd1-recovery-guards.mjs' "$offline"
           grep -Fq 'EXPECTED_SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"' "$offline"
           if grep -Eq 'CLOUDFLARE_API_TOKEN|wrangler|d1 execute|d1 migrations apply' "$offline"; then
             echo "::error::Offline backup verifier must not access Cloudflare or mutate remote D1."

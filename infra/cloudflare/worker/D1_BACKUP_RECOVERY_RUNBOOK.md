@@ -1,6 +1,6 @@
 # NEO disposable D1 backup and recovery runbook
 
-Status as of 2026-11-29: **real staging backup and restore are blocked; no NEO migrations have been applied to the remote database.**
+Status as of 2026-12-10: **owner-controlled recovery remains blocked pending local decryption and isolated restore. No new migration approval is granted by this runbook.**
 
 ## Scope and protected resources
 
@@ -9,7 +9,7 @@ Status as of 2026-11-29: **real staging backup and restore are blocked; no NEO m
 - The repository is public. Never place plaintext SQL, database rows, credentials, signed URLs, private keys, or unencrypted backups in repository files, commits, issues, pull requests, logs, or public Actions artifacts.
 - The age private key remains owner-held/offline. Only its public age recipient may be stored as a GitHub Actions variable. Never put the private key in GitHub secrets, the repository, a runner, an artifact, or chat. The backup/recovery path uses encrypted GitHub Actions artifacts and an owner-local restore script; it has no R2 dependency.
 
-## Latest read-only preflight evidence
+## Latest encrypted backup candidate\n\nThe encrypted backup workflow produced artifact `neo-staging-d1-encrypted-backup-47819108559` in [run 47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559), from commit `a2ed11c4ed914ee625f12bbd4e7934087e1ccc0c`. The recorded ciphertext SHA-256 is `809b192818d6247817ab939d208243128b5678452cfcb3699f44cafa8fb405ea`. This artifact is only a candidate: it has not been decrypted with the owner's private identity or restored into recovery D1. Download the artifact from that exact run and compare the manifest/checksum locally.\n\n## Latest read-only preflight evidence
 
 Workflow run [#45910522233](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/45910522233), job `140217498701`, completed successfully:
 
@@ -56,7 +56,7 @@ Do not set `APPLY_0001_0012` merely to obtain a backup. Use the separate encrypt
 
 ## Synthetic artifact rehearsal is not staging recovery
 
-`.github/workflows/neo-d1-artifact-recovery-rehearsal.yml` creates a synthetic local SQLite fixture, encrypts it with an ephemeral throwaway key, uploads ciphertext and checksum as a one-day GitHub Actions artifact, downloads it, verifies the checksum, decrypts it, and restores the fixture to another local SQLite file. It has no Cloudflare credentials and does not read or write remote D1. Its ephemeral key is not the owner's recovery key. This only exercises a pipeline pattern; it is not a backup or restore of `neo-staging-db`.
+`.github/workflows/neo-d1-artifact-recovery-rehearsal.yml` creates a synthetic local SQLite fixture, encrypts it with an ephemeral throwaway key, uploads ciphertext and checksum as a one-day GitHub Actions artifact, downloads it, verifies the checksum, decrypts it, and restores the fixture to another local SQLite file. It has no Cloudflare credentials and does not read or write remote D1. Its ephemeral key is not the owner's recovery key. This only exercises a pipeline pattern; it is not a backup or restore of `neo-staging-db`. The new `scripts/test-d1-recovery-guards.mjs` suite separately tests rejection of wrong backup run IDs, wrong source/target UUIDs, unexpected destination tables, altered migration-ledger schema and invalid ciphertext checksums. These are synthetic guard tests, not evidence of owner-key decryption or remote D1 recovery.
 
 ## Approval boundary
 

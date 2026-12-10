@@ -15,8 +15,6 @@ on:
       - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
       - infra/cloudflare/worker/scripts/d1-recovery-guards.mjs
       - infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
-      - infra/cloudflare/worker/scripts/d1-recovery-guards.mjs
-      - infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
       - infra/cloudflare/D1_RESTORE_ATTESTATION.txt
       - infra/cloudflare/D1_STAGING_RUNBOOK.md
       - infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md

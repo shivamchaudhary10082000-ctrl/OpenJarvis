@@ -74,6 +74,17 @@ Do not set `APPLY_0001_0012` merely to obtain a backup. Use the separate encrypt
 
 `.github/workflows/neo-d1-artifact-recovery-rehearsal.yml` creates a synthetic local SQLite fixture, encrypts it with an ephemeral throwaway key, uploads ciphertext and checksum as a one-day GitHub Actions artifact, downloads it, verifies the checksum, decrypts it, and restores the fixture to another local SQLite file. It has no Cloudflare credentials and does not read or write remote D1. Its ephemeral key is not the owner's recovery key. This only exercises a pipeline pattern; it is not a backup or restore of `neo-staging-db`. The new `scripts/test-d1-recovery-guards.mjs` suite separately tests rejection of wrong backup run IDs, wrong source/target UUIDs, unexpected destination tables, altered migration-ledger schema and invalid ciphertext checksums. These are synthetic guard tests, not evidence of owner-key decryption or remote D1 recovery.
 
+
+## Recovery guard regression tests
+
+The synthetic guard suite is run with Node's built-in test runner:
+
+```bash
+node --test infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
+```
+
+It exercises acceptance of a valid synthetic fixture and rejection of a wrong backup workflow run ID, wrong source database UUID, wrong recovery target UUID/name, unexpected destination application tables, mismatched destination migration-ledger schema, and altered ciphertext checksums. These tests use in-memory/synthetic values only. They do not contact Cloudflare, decrypt the owner's artifact, or change either D1 database.
+
 ## Approval boundary
 
 Keep `D1_MIGRATION_APPROVAL.txt` at `NO` until the backup and isolated restore are independently proven. No remote schema write, migration, production deployment, billing change, paid model-provider activation, or change to the separate Supabase physiotherapy project is authorized by this runbook.

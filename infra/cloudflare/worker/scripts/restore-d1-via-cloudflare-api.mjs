@@ -3,6 +3,7 @@
 // The age identity and decrypted backup remain on the owner's device.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
+import { normalizeSql, canonicalSchema, validateTargetIdentity, validateRecoveryTargetSchema } from "./d1-recovery-guards.mjs";
 
 const [sourceDb, importSqlPath, expectedId, expectedName] = process.argv.slice(2);
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -31,11 +32,12 @@ if (process.argv[2] === "--test-schema-normalization") {
   console.log("D1_SCHEMA_NORMALIZATION_TEST=PASS");
   process.exit(0);
 }
+if (!sourceDb || !importSqlPath || !expectedId || !expectedName || !token || !account) {
+  throw new Error("Usage: CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... node restore-d1-via-cloudflare-api.mjs SOURCE_DB IMPORT_SQL TARGET_UUID TARGET_NAME");
+}
 const dbPath = "/accounts/" + encodeURIComponent(account) + "/d1/database/" + encodeURIComponent(expectedId);
 const info = await request(dbPath);
-if (info.result?.uuid !== expectedId || info.result?.name !== expectedName) {
-  throw new Error("Recovery target identity mismatch; no restore performed.");
-}
+validateTargetIdentity(info.result, expectedId, expectedName);
 async function remoteRows(sql) {
   const data = await request(dbPath + "/query", "POST", { sql });
   const results = data.result || [];
@@ -46,63 +48,19 @@ async function remoteRows(sql) {
 const localRows = (sql) => JSON.parse(execFileSync("sqlite3", ["-json", sourceDb, sql], { encoding: "utf8" }) || "[]");
 const quote = (s) => '"' + String(s).replaceAll('"', '""') + '"';
 
-// D1 and SQLite may serialize the same sqlite_master SQL with different
-// whitespace. Canonicalize whitespace only outside quoted tokens; preserve
-// literal contents and escaped quote pairs so this cannot hide semantic text.
-function normalizeSql(sql) {
-  let out = "";
-  let quoteChar = null;
-  let pendingSpace = false;
-  for (let i = 0; i < String(sql).length; i++) {
-    const ch = String(sql)[i];
-    if (quoteChar) {
-      out += ch;
-      if (ch === quoteChar) {
-        if (String(sql)[i + 1] === quoteChar) out += String(sql)[++i];
-        else quoteChar = null;
-      } else if (quoteChar === "]" && ch === "]") {
-        quoteChar = null;
-      }
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      pendingSpace = true;
-      continue;
-    }
-    if (pendingSpace && out && !/[ (.]$/.test(out) && !/[),.;]/.test(ch)) out += " ";
-    pendingSpace = false;
-    out += ch;
-    if (ch === "'" || ch === '"' || ch === "`") quoteChar = ch;
-    else if (ch === "[") quoteChar = "]";
-  }
-  return out.trim().replace(/;$/, "");
-}
-function canonicalSchema(rows) {
-  return rows.map(({ type, name, tbl_name, sql }) => ({
-    type, name, tbl_name, sql: normalizeSql(sql || "")
-  }));
-}
 
-if (!sourceDb || !importSqlPath || !expectedId || !expectedName || !token || !account) {
-  throw new Error("Usage: CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... node restore-d1-via-cloudflare-api.mjs SOURCE_DB IMPORT_SQL TARGET_UUID TARGET_NAME");
-}
 const sqlText = fs.readFileSync(importSqlPath, "utf8");
 if (!sqlText.trim() || Buffer.byteLength(sqlText) > 1024 * 1024) throw new Error("Import SQL is empty or exceeds the 1 MiB safety limit.");
 const schemaSql = "SELECT type,name,tbl_name,COALESCE(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name";
 const localSchema = canonicalSchema(localRows(schemaSql));
 const targetSchema = canonicalSchema(await remoteRows(schemaSql));
 const targetTables = targetSchema.filter(x => x.type === "table").map(x => x.name).sort();
-if (targetTables.some(x => x !== "d1_migrations")) throw new Error("Recovery target contains unexpected application tables; refusing to overwrite.");
-if (targetTables.includes("d1_migrations")) {
-  if (JSON.stringify(targetSchema) !== JSON.stringify(localSchema)) {
-    throw new Error("Existing d1_migrations ledger schema differs from backup; refusing to drop it.");
-  }
+const targetGuard = validateRecoveryTargetSchema(targetSchema, localSchema);
+if (targetGuard.resetEmptyLedger) {
   const existing = await remoteRows("SELECT COUNT(*) AS n FROM d1_migrations");
   if (Number(existing[0]?.n) !== 0) throw new Error("Recovery migration ledger is not empty; refusing to overwrite.");
   const drop = await request(dbPath + "/query", "POST", { sql: 'DROP TABLE "d1_migrations"' });
   if (!drop.result?.length || drop.result.some(x => x.success !== true)) throw new Error("Could not reset the verified empty recovery ledger.");
-} else if (targetSchema.length !== 0) {
-  throw new Error("Recovery target has unexpected schema objects; refusing to overwrite.");
 }
 const imported = await request(dbPath + "/query", "POST", { sql: sqlText });
 if (!imported.result?.length || imported.result.some(x => x.success !== true)) {

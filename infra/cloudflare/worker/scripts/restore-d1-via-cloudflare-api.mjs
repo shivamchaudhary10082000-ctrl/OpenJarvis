@@ -48,13 +48,11 @@ async function remoteRows(sql) {
 const localRows = (sql) => JSON.parse(execFileSync("sqlite3", ["-json", sourceDb, sql], { encoding: "utf8" }) || "[]");
 const quote = (s) => '"' + String(s).replaceAll('"', '""') + '"';
 
-
 const sqlText = fs.readFileSync(importSqlPath, "utf8");
 if (!sqlText.trim() || Buffer.byteLength(sqlText) > 1024 * 1024) throw new Error("Import SQL is empty or exceeds the 1 MiB safety limit.");
 const schemaSql = "SELECT type,name,tbl_name,COALESCE(sql,'') AS sql FROM sqlite_master WHERE type IN ('table','index','trigger','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name";
 const localSchema = canonicalSchema(localRows(schemaSql));
 const targetSchema = canonicalSchema(await remoteRows(schemaSql));
-const targetTables = targetSchema.filter(x => x.type === "table").map(x => x.name).sort();
 const targetGuard = validateRecoveryTargetSchema(targetSchema, localSchema);
 if (targetGuard.resetEmptyLedger) {
   const existing = await remoteRows("SELECT COUNT(*) AS n FROM d1_migrations");

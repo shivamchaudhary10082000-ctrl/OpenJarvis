@@ -9,7 +9,7 @@ TARGET_NAME="neo-staging-recovery-test"
 ROOT="$(git rev-parse --show-toplevel)"
 BACKUP_DIR="${1:-}"
 EXPECTED_RUN_ID="${2:-}"
-: "${CLOUDFLARE_API_TOKEN:?Set a narrowly scoped D1 token for neo-staging-recovery-test}"
+: "${CLOUDFLARE_API_TOKEN:?Set a separate short-lived Cloudflare D1 Write token for the recovery operation; the permission may be account-wide}"
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID}"
 : "${AGE_IDENTITY_FILE:?Set AGE_IDENTITY_FILE to the owner-held private identity file}"
 

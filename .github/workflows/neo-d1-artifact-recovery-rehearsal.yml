@@ -22,18 +22,6 @@ on:
     branches:
       - neo/foundation-architecture
     paths:
-      - .github/workflows/neo-d1-artifact-recovery-rehearsal.yml
-      - infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
-      - infra/cloudflare/worker/scripts/restore-d1-via-cloudflare-api.mjs
-      - infra/cloudflare/worker/scripts/prepare-d1-import.sh
-      - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
-      - infra/cloudflare/worker/scripts/d1-recovery-guards.mjs
-      - infra/cloudflare/worker/scripts/test-d1-recovery-guards.mjs
-      - .github/workflows/neo-encrypted-d1-backup.yml
-      - .github/workflows/neo-disposable-staging.yml
-      - infra/cloudflare/D1_RESTORE_ATTESTATION.txt
-      - infra/cloudflare/D1_STAGING_RUNBOOK.md
-      - infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md
 
 permissions:
   contents: read

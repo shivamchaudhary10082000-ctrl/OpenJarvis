@@ -49,14 +49,26 @@ Do not set `APPLY_0001_0012` merely to obtain a backup. Use the separate encrypt
 
 ## Required recovery sequence
 
-1. Use the backup-only workflow to export the exact staging D1 UUID. It must never apply migrations.
-2. Encrypt the SQL on the ephemeral runner with the owner's public age recipient before upload to the time-limited GitHub Actions artifact.
-3. Download the same artifact to the owner's device and verify the ciphertext SHA-256.
-4. Decrypt locally with the owner-held private key. Never transmit that key to the runner, GitHub, repository, artifact, or chat.
-5. Run `infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh` locally. The script checks the source UUID, local SQLite integrity, exact recovery D1 UUID and empty-target precondition; it restores only to the recovery database; then compares schema definitions and all table row contents with the decrypted source and checks remote integrity and foreign keys.
-6. Retain the exact backup run ID, SHA-256 and successful restore output as evidence.
-7. Only after restore evidence is reviewed may the already-authorized disposable-source migration sequence be considered. The current apply workflow now requires a restore attestation tied to the exact backup run ID, ciphertext SHA-256 and source/recovery UUIDs, and revalidates the referenced artifact before applying.
-8. Verify all 12 migration-history entries; all expected tables, indexes and triggers; expected foreign-key relationships; and zero foreign-key violations. Do not enable scheduled maintenance until verification is complete.
+1. Download artifact `neo-staging-d1-encrypted-backup-47819108559` from [workflow run 47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559) and extract it locally.
+2. Confirm the artifact contains `neo-staging-db.sql.age`, `SHA256SUMS`, and `backup-manifest.txt`. The run ID is an explicit input; do not accept a different run just because its checksum is valid.
+3. Verify and decrypt locally with the owner-held private key. Example (replace paths with the actual local paths):
+
+   ```bash
+   bash infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh \
+     /path/to/extracted-artifact /path/to/age-identity.txt 47819108559
+   ```
+
+   The verifier binds the manifest to run `47819108559` and source UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`, checks the ciphertext SHA-256, decrypts locally, verifies SQLite integrity and foreign keys, and requires the 12-migration baseline. Never transmit the age private identity to the runner, GitHub, repository, artifact, or chat.
+4. Only after offline verification passes, arrange a separate short-lived Cloudflare D1 Write credential for the recovery attempt. Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `AGE_IDENTITY_FILE` locally, then run:
+
+   ```bash
+   bash infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh \
+     /path/to/extracted-artifact 47819108559
+   ```
+
+   The script rechecks artifact identity, decrypts locally, validates source integrity, and targets only recovery UUID `a426343d-7c85-4441-a46a-7b7cead38ceb` / name `neo-staging-recovery-test`. The API preflight rejects a mismatched target UUID/name, unexpected destination tables or schema objects, and a non-empty or mismatched migration ledger before any restore write. It then compares restored schema and all table rows with the decrypted source. Cloudflare D1 Write permission may be account-wide rather than database-scoped; this is an elevated compensating-risk procedure. Revoke the temporary token immediately after the attempt, including on failure.
+5. Retain the exact backup run ID, ciphertext SHA-256, local integrity output, and isolated restore result. Do not place private identity material or plaintext SQL in the repository or CI.
+6. Keep `D1_RESTORE_ATTESTATION.txt` at `RESTORE_VERIFIED=NO` until the owner-side restore has completed and its evidence has been independently reviewed. Keep `D1_MIGRATION_APPROVAL.txt` at `PREFLIGHT_ONLY`. Only then may a separate, exact migration approval be considered; this task does not authorize migration 0013 or 0014.
 
 ## Synthetic artifact rehearsal is not staging recovery
 

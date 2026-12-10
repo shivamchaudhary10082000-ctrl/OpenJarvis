@@ -1,6 +1,6 @@
 # NEO disposable D1 backup and recovery runbook
 
-Status as of 2026-12-10: **owner-controlled recovery remains blocked pending local decryption and isolated restore. No new migration approval is granted by this runbook.**
+Status as of 2026-12-10: **the original owner-held age identity is missing after Termux app-data clearance; the Dec 7 encrypted artifact cannot currently be decrypted. Source D1 existence was last confirmed by the successful backup export on Dec 7, not rechecked on Dec 10. No restore or new migration approval is granted by this runbook.**
 
 ## Scope and protected resources
 
@@ -12,6 +12,14 @@ Status as of 2026-12-10: **owner-controlled recovery remains blocked pending loc
 ## Latest encrypted backup candidate
 
 The encrypted backup workflow produced artifact `neo-staging-d1-encrypted-backup-47819108559` in [run 47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559), from commit `a2ed11c4ed914ee625f12bbd4e7934087e1ccc0c`. The recorded ciphertext SHA-256 is `809b192818d6247817ab939d208243128b5678452cfcb3699f44cafa8fb405ea`. This artifact is only a candidate: it has not been decrypted with the owner's private identity or restored into recovery D1. Download the artifact from that exact run and compare the manifest/checksum locally.
+
+## Key-loss incident and recovery decision
+
+On 2026-12-10 the owner confirmed that Termux app data had been cleared and did not believe the age private identity had been copied to another secure location. Searches of the current Termux home and shared Android storage found no identity file. The Dec 7 backup workflow stores only `NEO_BACKUP_AGE_RECIPIENT` (the public age recipient) in GitHub Actions variables; it deliberately never stores the private identity. Therefore GitHub cannot provide or reconstruct the lost private key, and a newly generated key cannot decrypt the existing artifact. Keep the Dec 7 ciphertext unchanged for now; do not claim it is recoverable or verified.
+
+The successful backup workflow run [#47819108559](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/47819108559) confirmed the source D1 UUID and completed a remote SQL export/encryption on 2026-12-07. This is evidence that the source existed and was exportable at that time only; it does not establish that the database still exists or is unchanged on 2026-12-10. The artifact was 19,539 bytes and remains unexpired according to the GitHub artifact listing. Its contents are ciphertext, checksum and manifest only.
+
+If the original key is not found in an independent owner-controlled backup, the safe recovery path is: (1) perform a separately authorized read-only check that the exact source D1 UUID still exists; (2) generate a new age identity locally and make at least two independently secured owner-controlled copies before proceeding; (3) update only the GitHub public-recipient variable to the new public recipient; (4) obtain a separate short-lived D1 export credential, run the backup-only workflow, and revoke the credential immediately; (5) download and decrypt the new artifact locally with the new identity; (6) only after local integrity checks pass, separately consider a short-lived recovery-only credential and explicit approval for writes to the dedicated recovery D1. Do not use the old encrypted artifact with the new identity. Do not run migrations 0013/0014 as part of this process.
 
 ## Latest read-only preflight evidence
 

@@ -1,0 +1,245 @@
+name: NEO exact D1 migration SQLite rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/cloudflare/migrations/*.sql"
+      - ".github/workflows/neo-d1-migration-sqlite-rehearsal.yml"
+      - ".github/workflows/neo-disposable-staging.yml"
+      - "infra/cloudflare/D1_STAGING_RUNBOOK.md"
+      - "infra/cloudflare/D1_MIGRATION_BASELINE.md"
+      - "infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md"
+  push:
+    branches:
+      - neo/foundation-architecture
+    paths:
+      - "infra/cloudflare/migrations/*.sql"
+      - ".github/workflows/neo-d1-migration-sqlite-rehearsal.yml"
+      - ".github/workflows/neo-disposable-staging.yml"
+      - "infra/cloudflare/D1_STAGING_RUNBOOK.md"
+      - "infra/cloudflare/D1_MIGRATION_BASELINE.md"
+      - "infra/cloudflare/worker/D1_BACKUP_RECOVERY_RUNBOOK.md"
+
+permissions:
+  contents: read
+
+jobs:
+  exact-migration-chain:
+    name: exact-migration-chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout engineering branch
+        uses: actions/checkout@v7
+
+      - name: Verify remote migration gate matches the exact tested migration chain
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import os
+
+          migration_files = sorted(os.path.basename(path) for path in glob.glob("infra/cloudflare/migrations/*.sql"))
+          gate = open(".github/workflows/neo-disposable-staging.yml", encoding="utf-8").read()
+          lines = gate.splitlines()
+          start = next(i for i, line in enumerate(lines) if line.strip() == "expected=\"$(cat <<'EOF'")
+          end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "EOF")
+          gate_files = [line.strip() for line in lines[start + 1:end] if line.strip()]
+          assert gate_files == migration_files[:-1], f"Remote gate must remain closed before the design-only final migration: {gate_files}"
+          assert migration_files[-1] == "0014_account_memory_key_envelopes.sql", "The only unapproved local migration must be 0014"
+          baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
+          assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
+          assert "13/13 migration files pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the exact 13-file isolated rehearsal result"
+          assert "migrations 0001–0012 were successfully applied to the disposable application staging D1; migration 0013 remains pending" in baseline, "Baseline must distinguish the remote 12-migration schema from pending 0013"
+          assert "Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
+          assert "`0014_account_memory_key_envelopes.sql`" in baseline and "design-only" in baseline, "Baseline must mark migration 0014 as local design-only"
+          assert "APPLY_0001_0013" in gate, "Migration approval label is not aligned to 0013"
+          assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
+          approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
+          assert approval == "PREFLIGHT_ONLY", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"
+          attestation = dict(line.split("=", 1) for line in open("infra/cloudflare/D1_RESTORE_ATTESTATION.txt", encoding="utf-8").read().splitlines() if "=" in line)
+          assert attestation.get("RESTORE_VERIFIED") == "NO", "Stale pre-migration recovery proof must remain invalidated"
+          assert attestation.get("BACKUP_RUN_ID") == "" and attestation.get("BACKUP_SHA256") == "", "Invalidated recovery proof must not retain an active backup identity"
+          assert attestation.get("SOURCE_SCHEMA_BASELINE_RUN_ID") == "46281250413", "Restore proof must identify the latest successful remote schema migration"
+          assert attestation.get("INVALIDATED_BACKUP_RUN_ID") == "46057674341", "Historical pre-migration backup identity must remain auditable"
+          assert attestation.get("SOURCE_D1_UUID") == "dd4c03d6-a286-4ac9-abbc-8f162b692acc"
+          assert attestation.get("RECOVERY_D1_UUID") == "a426343d-7c85-4441-a46a-7b7cead38ceb"
+          print(f"PASS migration gate allow-list matches {len(migration_files)} exact files")
+          print("PASS remote migration approval remains PREFLIGHT_ONLY and restore attestation remains NO")
+          PY
+
+      - name: Execute exact migration files against isolated SQLite
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import os
+          import sqlite3
+          import tempfile
+
+          paths = sorted(glob.glob("infra/cloudflare/migrations/*.sql"))
+          expected = [f"{n:04d}_" for n in range(1, 15)]
+          assert len(paths) == 14, f"Expected exactly 14 migrations, found {len(paths)}"
+          for path, prefix in zip(paths, expected, strict=True):
+              assert os.path.basename(path).startswith(prefix), f"Unexpected migration order: {path}"
+
+          fd, db_path = tempfile.mkstemp(prefix="neo-migrations-", suffix=".sqlite")
+          os.close(fd)
+          try:
+              db = sqlite3.connect(db_path)
+              try:
+                  db.execute("PRAGMA foreign_keys = ON")
+                  assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+                  for path in paths:
+                      if os.path.basename(path).startswith("0013_"):
+                          # Seed a pre-existing device before migration 0013 to
+                          # prove the additive migration preserves prior trust.
+                          db.execute("INSERT INTO accounts(account_id,created_at,status) VALUES('legacy-device-test',1,'active')")
+                          db.execute("""INSERT INTO devices(device_id,account_id,label,platform,public_key_jwk,created_at)
+                                        VALUES('legacy-device-0001','legacy-device-test','legacy','browser','{}',42)""")
+                      with open(path, encoding="utf-8") as migration:
+                          sql = migration.read()
+                      assert sql.strip(), f"Empty migration: {path}"
+                      db.executescript(sql)
+                      violations = db.execute("PRAGMA foreign_key_check").fetchall()
+                      assert not violations, f"Foreign-key violations after {path}: {violations}"
+                      if os.path.basename(path).startswith("0013_"):
+                          legacy = db.execute("SELECT approval_status,approved_at FROM devices WHERE device_id='legacy-device-0001'").fetchone()
+                          assert legacy == ("approved", 42), f"Legacy device trust was not preserved: {legacy}"
+                          print("PASS migration 0013 preserves existing devices as approved")
+                      print(f"PASS {path}")
+
+                  integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+                  assert integrity == "ok", f"SQLite integrity_check failed: {integrity}"
+                  objects = db.execute(
+                      "SELECT type, name FROM sqlite_master "
+                      "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                  ).fetchall()
+                  assert objects, "Migrations created no schema objects"
+                  tables = {name for kind, name in objects if kind == "table"}
+                  required_memory_key_tables = {"device_key_agreement_keys", "account_memory_key_state", "memory_key_envelopes", "memory_key_recovery_envelopes"}
+                  assert required_memory_key_tables.issubset(tables), f"Missing AMK lifecycle tables: {required_memory_key_tables - tables}"
+                  print("PASS migration 0014 creates ECDH public-key, AMK state, device-envelope, and recovery-envelope tables")
+                  print(f"PASS foreign_key_check after all {len(paths)} migrations")
+                  print(f"PASS integrity_check: {integrity}")
+                  print(f"PASS schema objects created: {len(objects)}")
+                  for kind, name in objects:
+                      print(f"SCHEMA {kind}: {name}")
+
+                  # Exercise the exact provider-ledger migration triggers, not just schema creation.
+                  db.execute("INSERT INTO accounts(account_id,created_at,status) VALUES('migration-ledger-test',1,'active')")
+                  db.execute("""INSERT INTO provider_spend_usage(account_id,month_key,budget_microusd,monthly_input_token_limit,monthly_output_token_limit,updated_at)
+                               VALUES('migration-ledger-test','2099-01',1000,100,100,1)""")
+                  db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                               VALUES('ledger-res-1','migration-ledger-test','2099-01',400,40,40,'reserved','rehearsal',2)""")
+                  usage = db.execute("SELECT reserved_microusd,reserved_input_tokens,reserved_output_tokens FROM provider_spend_usage WHERE account_id='migration-ledger-test'").fetchone()
+                  assert usage == (400,40,40), f"Reservation accounting mismatch: {usage}"
+                  try:
+                      db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                                    VALUES('ledger-res-over','migration-ledger-test','2099-01',700,70,70,'reserved','over-cap',3)""")
+                      raise AssertionError("Over-budget reservation unexpectedly succeeded")
+                  except sqlite3.IntegrityError as exc:
+                      assert "exceeded" in str(exc), f"Unexpected reservation failure: {exc}"
+                  db.execute("""UPDATE provider_spend_reservations SET state='settled',settled_microusd=300,settled_input_tokens=30,settled_output_tokens=30,settled_at=4
+                                WHERE reservation_id='ledger-res-1'""")
+                  usage = db.execute("SELECT reserved_microusd,spent_microusd,reserved_input_tokens,reserved_output_tokens,input_tokens,output_tokens FROM provider_spend_usage WHERE account_id='migration-ledger-test'").fetchone()
+                  assert usage == (0,300,0,0,30,30), f"Settlement accounting mismatch: {usage}"
+                  try:
+                      db.execute("""UPDATE provider_spend_reservations SET settled_microusd=401 WHERE reservation_id='ledger-res-1'""")
+                      raise AssertionError("Post-settlement mutation unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  try:
+                      db.execute("UPDATE provider_spend_reservations SET settled_microusd=200 WHERE reservation_id='ledger-res-1'")
+                      raise AssertionError("Terminal settlement amount unexpectedly changed")
+                  except sqlite3.IntegrityError as exc:
+                      assert "provider_reservation_terminal_immutable" in str(exc), f"Unexpected terminal-ledger rejection: {exc}"
+                  print("PASS 0012 immutable terminal reservation trigger")
+                  db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                                VALUES('ledger-res-2','migration-ledger-test','2099-01',200,20,20,'reserved','release-test',5)""")
+                  db.execute("UPDATE provider_spend_reservations SET state='released',settled_at=6 WHERE reservation_id='ledger-res-2'")
+                  usage = db.execute("SELECT reserved_microusd,spent_microusd,reserved_input_tokens,reserved_output_tokens,input_tokens,output_tokens FROM provider_spend_usage WHERE account_id='migration-ledger-test'").fetchone()
+                  assert usage == (0,300,0,0,30,30), f"Release accounting mismatch: {usage}"
+                  try:
+                      db.execute("UPDATE provider_spend_reservations SET state='settled' WHERE reservation_id='ledger-res-2'")
+                      raise AssertionError("Released reservation was unexpectedly resurrected")
+                  except sqlite3.IntegrityError as exc:
+                      assert "terminal_immutable" in str(exc), f"Unexpected release mutation failure: {exc}"
+                  print("PASS provider reservation, over-budget rejection, settlement, immutable settled reservation, and release accounting")
+
+                  # Settled token usage must count against later reservations (migration 0009).
+                  try:
+                      db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                                    VALUES('token-over-settled','migration-ledger-test','2099-01',100,71,1,'reserved','token-over-cap',7)""")
+                      raise AssertionError("Reservation exceeding settled-plus-reserved token budget unexpectedly succeeded")
+                  except sqlite3.IntegrityError as exc:
+                      assert "token_budget_exceeded" in str(exc), f"Unexpected token budget rejection: {exc}"
+                  db.execute("""INSERT INTO provider_spend_reservations(reservation_id,account_id,month_key,reserved_microusd,reserved_input_tokens,reserved_output_tokens,state,provider_label,created_at)
+                                VALUES('token-settlement-test','migration-ledger-test','2099-01',100,50,50,'reserved','token-settlement',8)""")
+                  try:
+                      db.execute("""UPDATE provider_spend_reservations SET state='settled',settled_microusd=50,settled_input_tokens=51,settled_output_tokens=1,settled_at=9
+                                    WHERE reservation_id='token-settlement-test'""")
+                      raise AssertionError("Token settlement above reservation unexpectedly succeeded")
+                  except sqlite3.IntegrityError as exc:
+                      assert "token_settlement_exceeds_reservation" in str(exc), f"Unexpected token settlement rejection: {exc}"
+                  db.execute("UPDATE provider_spend_reservations SET state='released',settled_at=10 WHERE reservation_id='token-settlement-test'")
+                  print("PASS settled-token budget enforcement and settlement ceiling")
+
+                  # OIDC challenge issuance is limited atomically to 10 per requester/minute.
+                  for n in range(10):
+                      db.execute("INSERT INTO oidc_login_challenges(challenge_hash,requester_hash,created_at,expires_at) VALUES(?,?,?,?)",
+                                 (f"challenge-{n}", "requester-test", 1000+n, 2000+n))
+                  try:
+                      db.execute("INSERT INTO oidc_login_challenges(challenge_hash,requester_hash,created_at,expires_at) VALUES('challenge-over','requester-test',1010,2010)")
+                      raise AssertionError("OIDC challenge rate limit unexpectedly allowed an 11th request")
+                  except sqlite3.IntegrityError as exc:
+                      assert "oidc_challenge_rate_limited" in str(exc), f"Unexpected OIDC rate-limit rejection: {exc}"
+                  print("PASS OIDC challenge rate limit")
+
+                  # Browser sessions must be hash-shaped, time-bounded, and unique per active device.
+                  db.execute("INSERT INTO accounts(account_id,created_at,status) VALUES('browser-session-test',1,'active')")
+                  db.execute("""INSERT INTO devices(device_id,account_id,label,platform,public_key_jwk,created_at)
+                                VALUES('device-session-test-001','browser-session-test','test','browser','{}',1)""")
+                  db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                VALUES(?,?,?,?,?,?,?,?)""", ("a"*64,"browser-session-test","device-session-test-001","b"*64,10,10,20,30))
+                  try:
+                      db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                    VALUES(?,?,?,?,?,?,?,?)""", ("c"*64,"browser-session-test","device-session-test-001","b"*64,11,11,21,31))
+                      raise AssertionError("Second active browser session for one device unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  db.execute("UPDATE browser_sessions SET revoked_at=12 WHERE session_hash=?", ("a"*64,))
+                  db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                VALUES(?,?,?,?,?,?,?,?)""", ("c"*64,"browser-session-test","device-session-test-001","b"*64,13,13,23,33))
+                  try:
+                      db.execute("""INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at)
+                                    VALUES(?,?,?,?,?,?,?,?)""", ("d"*64,"browser-session-test","device-session-test-001","b"*64,14,14,40,39))
+                      raise AssertionError("Browser session beyond absolute expiry unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  db.execute("DELETE FROM accounts WHERE account_id='browser-session-test'")
+                  assert db.execute("SELECT COUNT(*) FROM browser_sessions WHERE session_hash IN (?,?)", ("a"*64,"c"*64)).fetchone()[0] == 0
+                  print("PASS browser session uniqueness, revocation rotation, expiry bound, and account cascade")
+
+                  # Memory idempotency rows must reference an existing encrypted memory revision.
+                  db.execute("""INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_kind,created_at,updated_at)
+                                VALUES('memory-test',1,'migration-ledger-test','pending',X'01',X'02',1,'rehearsal',1,1)""")
+                  db.execute("""INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at)
+                                VALUES('migration-ledger-test','idempotency-key-0001','memory-test',1,'request-hash',2)""")
+                  try:
+                      db.execute("""INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at)
+                                    VALUES('migration-ledger-test','short','missing-memory',1,'request-hash',3)""")
+                      raise AssertionError("Invalid memory idempotency reference unexpectedly succeeded")
+                  except sqlite3.IntegrityError:
+                      pass
+                  print("PASS memory idempotency key and foreign-key constraints")
+              finally:
+                  db.close()
+          finally:
+              if os.path.exists(db_path):
+                  os.unlink(db_path)
+          PY

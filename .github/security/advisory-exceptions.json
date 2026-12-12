@@ -8,9 +8,9 @@
       "advisories": [
         "RUSTSEC-2024-0429"
       ],
-      "reason": "Tauri's Linux GTK3 dependency requires glib 0.18; the upstream fix starts at 0.20 and cannot be substituted without a GTK migration. OpenJarvis does not directly use VariantStrIter. This Linux-only upstream risk remains visible and must be reviewed again before expiry.",
+      "reason": "FORMAL REASSESSMENT 2026-12-12: RUSTSEC-2024-0429 is a real unsoundness in glib::VariantStrIter iterator methods, fixed in glib >=0.20.0. The locked Linux GTK3 dependency path is Tauri 2.12.2 -> tray-icon 0.25.1 -> libappindicator 0.9.0 -> gtk 0.18.2 -> glib 0.18.5; gtk 0.18 requires the glib 0.18 series, so a direct lockfile override is incompatible and the supported fix requires a coordinated GTK/Tauri migration or compatible upstream release. Source-level review of both application-owned Rust files found no calls to array_iter_str, VariantStrIter, or the affected iterator API. This narrows direct application exposure but does not prove third-party GTK/Tauri code cannot invoke the API. Retain as a time-limited Linux-only transitive risk, not as a resolved vulnerability. Re-review by 2027-01-15, or earlier if the GTK/Tauri dependency path changes or application code begins using GVariant string-array iteration.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2024-0429.html",
-      "expires": "2026-12-16"
+      "expires": "2027-01-15"
     },
     {
       "lockfile": "uv.lock",

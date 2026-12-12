@@ -1,0 +1,51 @@
+name: Rust lockfile security refresh
+
+on:
+  push:
+    branches: [neo/clean-engineering-2026-12-07]
+    paths:
+      - ".github/workflows/rust-lockfile-refresh.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/clean-engineering-2026-12-07
+          persist-credentials: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve patched serde_json and non-yanked serde family in core workspace
+        working-directory: rust
+        run: |
+          cargo update -p serde_json --precise 1.0.157
+          cargo update -p serde --precise 1.0.228
+          cargo update -p serde_core --precise 1.0.228
+          cargo update -p serde_derive --precise 1.0.228
+          cargo tree -i serde --locked
+          cargo tree -i serde_json --locked
+          cargo check --workspace --locked
+      - name: Resolve patched serde_json and non-yanked serde family in desktop workspace
+        working-directory: frontend/src-tauri
+        run: |
+          cargo update -p serde_json --precise 1.0.157
+          cargo update -p serde --precise 1.0.228
+          cargo update -p serde_core --precise 1.0.228
+          cargo update -p serde_derive --precise 1.0.228
+          cargo tree -i serde --locked
+          cargo tree -i serde_json --locked
+      - name: Commit both refreshed lockfiles
+        run: |
+          if git diff --quiet -- rust/Cargo.lock frontend/src-tauri/Cargo.lock; then
+            echo "Both lockfiles already resolve the reviewed non-yanked serde family and patched serde_json; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rust/Cargo.lock frontend/src-tauri/Cargo.lock
+          git commit -m "fix(deps): resolve non-yanked serde family"
+          git push origin HEAD:neo/clean-engineering-2026-12-07

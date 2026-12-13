@@ -1,0 +1,65 @@
+name: NEO exact PR4 Python security verification
+
+on:
+  push:
+    branches:
+      - neo/orjson-security-audit-2026-12-13
+    paths:
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/neo-orjson-security-audit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neo-orjson-security-audit-2026-12-13
+  cancel-in-progress: false
+
+jobs:
+  python-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Verify lockfile is frozen and contains no upstream orjson
+        run: |
+          uv sync --frozen --extra learning-dspy --extra openhands --no-install-project --no-dev
+          python - <<'PY'
+          import tomllib
+          from pathlib import Path
+          lock = tomllib.loads(Path("uv.lock").read_text())
+          packages = lock.get("package", [])
+          names = {p.get("name", "").lower() for p in packages}
+          assert "orjson" not in names, "upstream orjson remains in uv.lock"
+          assert "meteorjson" in names, "meteorjson missing from uv.lock"
+          for package in packages:
+              for dep in package.get("dependencies", []):
+                  assert dep.get("name", "").lower() != "orjson", (
+                      f"{package.get('name')} still depends on upstream orjson"
+                  )
+          print(f"PASS: {len(packages)} packages locked; no upstream orjson dependency.")
+          PY
+      - name: Verify compatibility shim and both integrations
+        run: |
+          uv run --frozen python - <<'PY'
+          import importlib.metadata as metadata
+          import meteorjson
+          import orjson
+          assert orjson.dumps({"neo": "ok"}) == meteorjson.dumps({"neo": "ok"})
+          try:
+              metadata.distribution("orjson")
+          except metadata.PackageNotFoundError:
+              pass
+          else:
+              raise AssertionError("upstream orjson distribution is installed")
+          print("PASS: orjson compatibility import resolves through meteorjson.")
+          PY
+          uv run --frozen python -c 'import dspy, orjson; assert orjson.loads(orjson.dumps({"dspy": True})) == {"dspy": True}; print("PASS: DSPy integration import")'
+          uv run --frozen python -c 'import openhands.sdk, orjson; assert orjson.loads(orjson.dumps({"openhands": True})) == {"openhands": True}; print("PASS: OpenHands integration import")'
+      - name: Run locked Python dependency security audit
+        run: uv run --frozen python scripts/security/audit_dependencies.py python --lockfile uv.lock --output "$RUNNER_TEMP/python-dependency-audit.json"

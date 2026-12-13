@@ -124,7 +124,21 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        elif command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+            # GitHub's Windows ARM64 runner provides PowerShell but not unzip.
+            # Convert Git Bash paths before passing them through the process
+            # environment; this avoids shell quoting and MSYS path ambiguity.
+            ARCHIVE_WIN="$(cygpath -w "$ARCHIVE_FILE")"
+            DEST_WIN="$(cygpath -w "$OLLAMA_TMP_DIR")"
+            OLLAMA_ARCHIVE_WIN="$ARCHIVE_WIN" OLLAMA_DEST_WIN="$DEST_WIN" \
+                powershell.exe -NoProfile -NonInteractive -Command \
+                'Expand-Archive -LiteralPath $env:OLLAMA_ARCHIVE_WIN -DestinationPath $env:OLLAMA_DEST_WIN -Force'
+        else
+            echo "zip extraction requires unzip, or PowerShell with cygpath on Windows"
+            exit 1
+        fi
         ;;
 esac
 

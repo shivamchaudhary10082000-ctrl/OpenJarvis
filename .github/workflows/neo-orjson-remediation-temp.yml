@@ -91,3 +91,4 @@ jobs:
           fi
           git commit -m "fix(security): lock meteorjson compatibility bridge"
           git push origin HEAD:neo/tmp-orjson-meteorjson-2026-12-13
+# Trigger corrected isolated verification

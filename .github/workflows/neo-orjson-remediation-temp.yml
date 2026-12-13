@@ -58,7 +58,7 @@ jobs:
 
       - name: Verify compatibility shim in fresh processes
         run: |
-          python - <<'PY'
+          uv run --frozen python - <<'PY'
           import importlib.metadata as metadata
           import meteorjson
           import orjson
@@ -71,12 +71,12 @@ jobs:
               raise AssertionError("upstream orjson distribution is installed")
           print("orjson imports resolve through meteorjson; upstream distribution absent.")
           PY
-          python -c 'import dspy, orjson; assert orjson.loads(orjson.dumps({"dspy": True})) == {"dspy": True}; print("DSPy import path passed")'
-          python -c 'import openhands.sdk, orjson; assert orjson.loads(orjson.dumps({"openhands": True})) == {"openhands": True}; print("OpenHands SDK import path passed")'
+          uv run --frozen python -c 'import dspy, orjson; assert orjson.loads(orjson.dumps({"dspy": True})) == {"dspy": True}; print("DSPy import path passed")'
+          uv run --frozen python -c 'import openhands.sdk, orjson; assert orjson.loads(orjson.dumps({"openhands": True})) == {"openhands": True}; print("OpenHands SDK import path passed")'
 
       - name: Run locked Python dependency security audit
         run: |
-          python scripts/security/audit_dependencies.py python --lockfile uv.lock --output "$RUNNER_TEMP/python-dependency-audit.json"
+          uv run --frozen python scripts/security/audit_dependencies.py python --lockfile uv.lock --output "$RUNNER_TEMP/python-dependency-audit.json"
           cat "$RUNNER_TEMP/python-dependency-audit.json"
 
       - name: Commit generated lockfile only

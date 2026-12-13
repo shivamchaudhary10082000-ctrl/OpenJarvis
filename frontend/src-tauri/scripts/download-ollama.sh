@@ -132,9 +132,11 @@ case "$ARCHIVE_TYPE" in
             # environment; this avoids shell quoting and MSYS path ambiguity.
             ARCHIVE_WIN="$(cygpath -w "$ARCHIVE_FILE")"
             DEST_WIN="$(cygpath -w "$OLLAMA_TMP_DIR")"
-            OLLAMA_ARCHIVE_WIN="$ARCHIVE_WIN" OLLAMA_DEST_WIN="$DEST_WIN" \
-                powershell.exe -NoProfile -NonInteractive -Command \
-                'Expand-Archive -LiteralPath $env:OLLAMA_ARCHIVE_WIN -DestinationPath $env:OLLAMA_DEST_WIN -Force'
+            # Embed the generated runner paths in PowerShell single-quoted
+            # literals. Git Bash does not reliably forward ad-hoc environment
+            # assignments to powershell.exe on all hosted Windows images.
+            powershell.exe -NoProfile -NonInteractive -Command \
+                "Expand-Archive -LiteralPath '$ARCHIVE_WIN' -DestinationPath '$DEST_WIN' -Force"
         else
             echo "zip extraction requires unzip, or PowerShell with cygpath on Windows"
             exit 1

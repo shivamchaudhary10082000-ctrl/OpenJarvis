@@ -106,7 +106,11 @@ OLLAMA_TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$OLLAMA_TMP_DIR"' EXIT
 
 echo "Downloading: $ASSET_URL"
-ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive"
+case "$ARCHIVE_TYPE" in
+    zip) ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive.zip" ;;
+    tgz) ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive.tgz" ;;
+    zst) ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive.tar.zst" ;;
+esac
 curl -fSL --progress-bar "$ASSET_URL" -o "$ARCHIVE_FILE"
 
 echo "Extracting..."

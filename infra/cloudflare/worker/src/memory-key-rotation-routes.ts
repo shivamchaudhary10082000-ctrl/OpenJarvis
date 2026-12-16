@@ -94,10 +94,11 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
  if(action==="memories"&&req.method==="POST"){
   if(r.status!=="staging")return fail(409,"memory_rotation_not_staging","Memory revisions can only be staged while rotation is staging");
   const x=await body(req),records=x?.records;if(!Array.isArray(records)||records.length<1||records.length>100)return fail(400,"invalid_rotation_batch","records must contain 1 to 100 encrypted revisions");
-  const statements=[];
+  const statements=[];const seenMemoryIds=new Set<string>();
   for(const item of records){
    if(!item||typeof item.memory_id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(item.memory_id)||!Number.isSafeInteger(item.expected_revision)||item.expected_revision<1||
     typeof item.payload_ciphertext!=="string"||!/^[A-Za-z0-9_-]{16,900000}$/.test(item.payload_ciphertext)||typeof item.payload_nonce!=="string"||!/^[A-Za-z0-9_-]{16}$/.test(item.payload_nonce))return fail(400,"invalid_rotation_memory","Each revision requires ID, expected revision, ciphertext and a 96-bit AES-GCM nonce");
+   if(seenMemoryIds.has(item.memory_id))return fail(400,"duplicate_rotation_memory","A memory ID may appear only once per staging batch");seenMemoryIds.add(item.memory_id);
    try{bytes(item.payload_ciphertext);bytes(item.payload_nonce)}catch{return fail(400,"invalid_rotation_memory","Ciphertext and nonce must be canonical base64url")}
    statements.push(env.DB.prepare("INSERT INTO memory_key_rotation_memory_stage(account_id,rotation_id,memory_id,expected_revision,payload_ciphertext,payload_nonce,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM memory_key_rotations WHERE account_id=? AND rotation_id=? AND status='staging') AND EXISTS(SELECT 1 FROM memory_records m WHERE m.account_id=? AND m.memory_id=? AND m.revision=? AND m.key_version=? AND m.trust_state='approved' AND m.retired_at IS NULL AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id)) ON CONFLICT(account_id,rotation_id,memory_id) DO UPDATE SET created_at=excluded.created_at WHERE memory_key_rotation_memory_stage.expected_revision=excluded.expected_revision AND memory_key_rotation_memory_stage.payload_ciphertext=excluded.payload_ciphertext AND memory_key_rotation_memory_stage.payload_nonce=excluded.payload_nonce")
     .bind(account,rotationId,item.memory_id,item.expected_revision,bytes(item.payload_ciphertext),bytes(item.payload_nonce),now,account,rotationId,account,item.memory_id,item.expected_revision,r.from_key_version));

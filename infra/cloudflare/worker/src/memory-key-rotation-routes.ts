@@ -36,6 +36,10 @@ function recoveryEnvelope(v:unknown,account:string):RecoveryEnvelope|null{
 }
 export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,account:string,device:RotationDevice,path:string):Promise<Response|null>{
  const now=Math.floor(Date.now()/1000);
+ if(path==="/memory/key/rotation/current"&&req.method==="GET"){
+  const current=await env.DB.prepare("SELECT rotation_id,from_key_version,to_key_version,status,expected_approved_count,expected_device_count,created_at,updated_at FROM memory_key_rotations WHERE account_id=? AND status IN ('staging','verified') ORDER BY created_at DESC LIMIT 1").bind(account).first<any>();
+  return json({rotation:current||null});
+ }
  if(path==="/memory/key/rotation/begin"&&req.method==="POST"){
   const x=await body(req);if(!Number.isSafeInteger(x?.expected_active_key_version)||x.expected_active_key_version<1)return fail(400,"invalid_rotation_request","expected_active_key_version must be a positive integer");
   const state=await env.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?").bind(account).first<{active_key_version:number}>();
@@ -74,6 +78,7 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
  }
  if(action!=="status"&&r.created_by_device_id!==device.device_id)return fail(403,"memory_rotation_owner_device_required","Only the device that began this rotation may stage, verify, activate or abort it");
  if(action==="abort"&&req.method==="POST"){
+  if(r.status==="aborted")return json({rotation_id:rotationId,status:"aborted"});
   if(!["staging","verified"].includes(r.status))return fail(409,"memory_rotation_not_abortable","Only an unactivated rotation can be aborted");
   await env.DB.batch([
    env.DB.prepare("UPDATE memory_key_rotations SET status='aborted',updated_at=? WHERE account_id=? AND rotation_id=? AND status IN ('staging','verified')").bind(now,account,rotationId),
@@ -119,6 +124,7 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
   return json({rotation_id:rotationId,staged_device_count:items.length,recovery_envelope_staged:true},201);
  }
  if(action==="verify"&&req.method==="POST"){
+  if(r.status==="verified")return json({rotation_id:rotationId,status:"verified",approved_memories:r.expected_approved_count,trusted_devices:r.expected_device_count});
   if(r.status!=="staging")return fail(409,"memory_rotation_not_staging","Only a staging rotation can be verified");
   const [pending,approved,devices,staged,stagedDevices,stale,unstaged,recovery,snapshotCount,deviceSetChanged]=await Promise.all([
    env.DB.prepare("SELECT COUNT(*) AS n FROM memory_records m WHERE m.account_id=? AND m.trust_state='pending' AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id)").bind(account).first<any>(),
@@ -138,6 +144,7 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
   return json({rotation_id:rotationId,status:"verified",approved_memories:Number(staged?.n||0),trusted_devices:Number(stagedDevices?.n||0)});
  }
  if(action==="activate"&&req.method==="POST"){
+  if(r.status==="activated")return json({rotation_id:rotationId,status:"activated",active_key_version:r.to_key_version,old_ciphertext_retired:true,old_envelopes_revoked:true});
   if(r.status!=="verified")return fail(409,"memory_rotation_not_verified","Only a verified rotation can be activated");
   const sql=[
    "UPDATE account_memory_key_state SET active_key_version=?,updated_at=? WHERE account_id=? AND active_key_version=? AND EXISTS(SELECT 1 FROM memory_key_rotations r WHERE r.account_id=? AND r.rotation_id=? AND r.status='verified' AND r.expected_approved_count=(SELECT COUNT(*) FROM memory_key_rotation_memory_stage s WHERE s.account_id=r.account_id AND s.rotation_id=r.rotation_id) AND r.expected_device_count=(SELECT COUNT(*) FROM memory_key_rotation_device_stage d WHERE d.account_id=r.account_id AND d.rotation_id=r.rotation_id) AND r.expected_device_count=(SELECT COUNT(*) FROM memory_key_rotation_device_snapshot s WHERE s.account_id=r.account_id AND s.rotation_id=r.rotation_id)) AND NOT EXISTS(SELECT 1 FROM memory_records p WHERE p.account_id=? AND p.trust_state='pending' AND p.revision=(SELECT MAX(q.revision) FROM memory_records q WHERE q.account_id=p.account_id AND q.memory_id=p.memory_id)) AND NOT EXISTS(SELECT 1 FROM memory_records m WHERE m.account_id=? AND m.key_version=? AND m.retired_at IS NULL AND m.trust_state='approved' AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id) AND NOT EXISTS(SELECT 1 FROM memory_key_rotation_memory_stage s WHERE s.account_id=m.account_id AND s.rotation_id=? AND s.memory_id=m.memory_id AND s.expected_revision=m.revision)) AND NOT EXISTS(SELECT 1 FROM memory_key_rotation_memory_stage s LEFT JOIN memory_records m ON m.account_id=s.account_id AND m.memory_id=s.memory_id AND m.revision=s.expected_revision AND m.key_version=? AND m.trust_state='approved' AND m.retired_at IS NULL WHERE s.account_id=? AND s.rotation_id=? AND m.memory_id IS NULL) AND (SELECT COUNT(*) FROM devices WHERE account_id=? AND revoked_at IS NULL AND approval_status='approved')=? AND NOT EXISTS(SELECT 1 FROM memory_key_rotation_device_stage s LEFT JOIN devices d ON d.account_id=s.account_id AND d.device_id=s.recipient_device_id AND d.revoked_at IS NULL AND d.approval_status='approved' WHERE s.account_id=? AND s.rotation_id=? AND d.device_id IS NULL) AND NOT EXISTS(SELECT 1 FROM devices d LEFT JOIN device_key_agreement_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id AND k.revoked_at IS NULL LEFT JOIN memory_key_rotation_device_snapshot s ON s.account_id=d.account_id AND s.rotation_id=? AND s.device_id=d.device_id AND s.key_fingerprint=k.fingerprint WHERE d.account_id=? AND d.revoked_at IS NULL AND d.approval_status='approved' AND s.device_id IS NULL) AND NOT EXISTS(SELECT 1 FROM memory_key_rotation_device_snapshot s LEFT JOIN devices d ON d.account_id=s.account_id AND d.device_id=s.device_id AND d.revoked_at IS NULL AND d.approval_status='approved' LEFT JOIN device_key_agreement_keys k ON k.account_id=s.account_id AND k.device_id=s.device_id AND k.fingerprint=s.key_fingerprint AND k.revoked_at IS NULL WHERE s.account_id=? AND s.rotation_id=? AND (d.device_id IS NULL OR k.device_id IS NULL))",

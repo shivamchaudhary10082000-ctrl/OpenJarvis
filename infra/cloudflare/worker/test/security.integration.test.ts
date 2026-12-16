@@ -1247,12 +1247,8 @@ describe("D1-backed encrypted memory and task concurrency", () => {
       "INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,1,?,'approved',?,?,1,?,'user',?,?)",
     ).bind(memoryId, account, new Uint8Array([1,2,3,4]), new Uint8Array([5,6,7,8,9,10,11,12]), device.id, timestamp, timestamp).run();
     await bindings.DB.prepare(
-      "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,1,'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM,?,'{}',?,?,?, ?,?)",
-    ).bind(account, device.id, "S".repeat(43), "N".repeat(16), "C".repeat(64), device.id, timestamp).run().catch(async () => {
-      await bindings.DB.prepare(
-        "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,1,'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM',?,?,?,?,?,?,?)",
-      ).bind(account, device.id, JSON.stringify({ kty:"EC",crv:"P-256",x:ephemeralJwk.x,y:ephemeralJwk.y }), "S".repeat(43), "N".repeat(16), "C".repeat(64), device.id, timestamp).run();
-    });
+      "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,1,'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM',?,?,?,?,?,?)",
+    ).bind(account, device.id, JSON.stringify({ kty:"EC",crv:"P-256",x:ephemeralJwk.x,y:ephemeralJwk.y }), "S".repeat(43), "N".repeat(16), "C".repeat(64), device.id, timestamp).run();
     await bindings.DB.prepare(
       "INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,created_at) VALUES(?,1,'neo-memory-recovery/v1','AES-256-GCM',?,?,?)",
     ).bind(account, "N".repeat(16), "C".repeat(64), timestamp).run();

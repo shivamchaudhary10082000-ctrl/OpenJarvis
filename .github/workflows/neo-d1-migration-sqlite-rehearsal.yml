@@ -121,7 +121,7 @@ jobs:
                   ).fetchall()
                   assert objects, "Migrations created no schema objects"
                   tables = {name for kind, name in objects if kind == "table"}
-                  required_memory_key_tables = {"device_key_agreement_keys", "account_memory_key_state", "memory_key_envelopes", "memory_key_recovery_envelopes", "memory_key_rotations", "memory_key_rotation_memory_stage", "memory_key_rotation_device_stage", "memory_key_rotation_recovery_stage"}
+                  required_memory_key_tables = {"device_key_agreement_keys", "account_memory_key_state", "memory_key_envelopes", "memory_key_recovery_envelopes", "memory_key_rotations", "memory_key_rotation_memory_stage", "memory_key_rotation_device_stage", "memory_key_rotation_recovery_stage", "memory_key_rotation_device_snapshot"}
                   assert required_memory_key_tables.issubset(tables), f"Missing AMK lifecycle tables: {required_memory_key_tables - tables}"
                   print("PASS migrations 0014–0015 create AMK envelopes, rotation state, ciphertext staging and retirement schema")
                   print(f"PASS foreign_key_check after all {len(paths)} migrations")

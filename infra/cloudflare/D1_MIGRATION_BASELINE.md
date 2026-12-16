@@ -6,7 +6,7 @@
 
 ## Decision
 
-- **Migration chain:** 13/13 migration files pass the isolated SQLite rehearsal.
+- **Migration chain:** 15/15 migration files are scheduled for isolated SQLite rehearsal; fresh verification is pending.
 - **Remote migration state:** migrations 0001–0012 were successfully applied to the disposable application staging D1; migration 0013 remains pending in workflow run `46281250413`.
 - **Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY` after successful initialization.
 - **Historical restore attestation:** the pre-initialization backup/restore was verified for the original empty source, but it is now invalidated for future migrations (`RESTORE_VERIFIED=NO`) because the backup predates remote migration run `46281250413`.
@@ -32,9 +32,9 @@ The remote workflow allow-list and isolated rehearsal require this exact ordered
 11. `0011_browser_sessions.sql`
 12. `0012_immutable_terminal_provider_reservations.sql`
 13. `0013_trusted_device_approval.sql`
-14. `0014_account_memory_key_envelopes.sql` (local design-only; not in the remote apply allow-list)
+14. `0014_account_memory_key_envelopes.sql` (local design-only; not in the remote apply allow-list)\n15. `0015_memory_key_rotation_protocol.sql` (local design-only; not in the remote apply allow-list)
 
-The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0013 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, the backup was created after the latest successful remote schema-migration baseline, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list.
+The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0013 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, the backup was created after the latest successful remote schema-migration baseline, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list. Migration 0015 adds the staged AMK rotation state machine and ciphertext-retirement schema; it remains local-only alongside 0014 until separately reviewed and approved.
 
 ## Isolated SQLite verification
 
@@ -118,6 +118,6 @@ Migration `0014_account_memory_key_envelopes.sql` adds local schema support for:
 - Storing opaque device-bound AMK envelopes and an opaque user-held recovery envelope.
 - Revoking a device's public-key binding and envelopes when that device is revoked.
 
-**This migration is design/engineering-branch only.** It is deliberately excluded from the remote disposable-staging migration allow-list. The remote gate remains limited to migrations 0001–0013, the approval marker remains `PREFLIGHT_ONLY`, and no remote migration or deployment is authorized by this schema addition. The local SQLite rehearsal now covers the 14-file chain; that local result does not mean migration 0013 or 0014 has been applied to Cloudflare D1.
+**This migration is design/engineering-branch only.** It is deliberately excluded from the remote disposable-staging migration allow-list. The remote gate remains limited to migrations 0001–0013, the approval marker remains `PREFLIGHT_ONLY`, and no remote migration or deployment is authorized by this schema addition. The local SQLite rehearsal is being expanded to the 15-file chain; this does not mean migration 0013, 0014 or 0015 has been applied to Cloudflare D1.
 
 The recovery envelope is encrypted with a randomly generated 256-bit recovery key. NEO must present that recovery key once to the owner and require the owner to save it outside the server. No plaintext recovery key or AMK is sent to D1. The owner-local D1 restore remains a separate prerequisite before any remote migration.

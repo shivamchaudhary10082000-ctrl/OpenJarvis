@@ -1,3 +1,4 @@
+import { handleMemoryKeyRotationRoute } from "./memory-key-rotation-routes";
 type MemoryKeyEnv = { DB: D1Database };
 type MemoryKeyDevice = { device_id: string; account_id: string; revoked_at: number | null; approval_status: "pending" | "approved" | "rejected" };
 type DeviceEnvelope = { protocol:"neo-memory-envelope/v1"; algorithm:"ECDH-P256/HKDF-SHA256/AES-256-GCM"; account_id:string; recipient_device_id:string; key_version:number; ephemeral_public_key_jwk:JsonWebKey; hkdf_salt:string; nonce:string; ciphertext:string };
@@ -32,6 +33,8 @@ function parseRecoveryEnvelope(v:unknown,account:string):RecoveryEnvelope|null{
 async function parseBody(req:Request):Promise<any>{try{return await req.json();}catch{return null;}}
 export async function handleMemoryKeyRoute(req:Request,env:MemoryKeyEnv,account:string,device:MemoryKeyDevice,path:string):Promise<Response|null>{
  const ts=Math.floor(Date.now()/1000);
+ const rotationResponse=await handleMemoryKeyRotationRoute(req,env,account,device,path);
+ if(rotationResponse)return rotationResponse;
  if(path==="/memory/key/state"&&req.method==="GET"){
   const row=await env.DB.prepare("SELECT active_key_version,initialized_by_device_id,created_at,updated_at FROM account_memory_key_state WHERE account_id=?").bind(account).first<any>();
   return mkJson({initialized:!!row,...(row||{})});

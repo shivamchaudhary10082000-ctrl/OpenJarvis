@@ -8,8 +8,8 @@ const id=()=>crypto.randomUUID();
 const b64=/^[A-Za-z0-9_-]+$/;
 async function body(req:Request):Promise<any>{
  try{
-  const declared=Number(req.headers.get("content-length")||0);if(declared>8_000_000)return null;
-  const raw=await req.text();if(raw.length>8_000_000)return null;return JSON.parse(raw);
+  const declared=Number(req.headers.get("content-length")||0);if(declared>1_000_000)return null;
+  const raw=await req.text();if(raw.length>1_000_000)return null;return JSON.parse(raw);
  }catch{return null}
 }
 function bytes(value:string):Uint8Array{
@@ -86,7 +86,7 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
   const statements=[];
   for(const item of records){
    if(!item||typeof item.memory_id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(item.memory_id)||!Number.isSafeInteger(item.expected_revision)||item.expected_revision<1||
-    typeof item.payload_ciphertext!=="string"||!/^[A-Za-z0-9_-]{16,7000000}$/.test(item.payload_ciphertext)||typeof item.payload_nonce!=="string"||!/^[A-Za-z0-9_-]{16}$/.test(item.payload_nonce))return fail(400,"invalid_rotation_memory","Each revision requires ID, expected revision, ciphertext and a 96-bit AES-GCM nonce");
+    typeof item.payload_ciphertext!=="string"||!/^[A-Za-z0-9_-]{16,900000}$/.test(item.payload_ciphertext)||typeof item.payload_nonce!=="string"||!/^[A-Za-z0-9_-]{16}$/.test(item.payload_nonce))return fail(400,"invalid_rotation_memory","Each revision requires ID, expected revision, ciphertext and a 96-bit AES-GCM nonce");
    try{bytes(item.payload_ciphertext);bytes(item.payload_nonce)}catch{return fail(400,"invalid_rotation_memory","Ciphertext and nonce must be canonical base64url")}
    statements.push(env.DB.prepare("INSERT INTO memory_key_rotation_memory_stage(account_id,rotation_id,memory_id,expected_revision,payload_ciphertext,payload_nonce,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM memory_key_rotations WHERE account_id=? AND rotation_id=? AND status='staging') AND EXISTS(SELECT 1 FROM memory_records m WHERE m.account_id=? AND m.memory_id=? AND m.revision=? AND m.key_version=? AND m.trust_state='approved' AND m.retired_at IS NULL AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id))")
     .bind(account,rotationId,item.memory_id,item.expected_revision,bytes(item.payload_ciphertext),bytes(item.payload_nonce),now,account,rotationId,account,item.memory_id,item.expected_revision,r.from_key_version));

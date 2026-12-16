@@ -32,7 +32,8 @@ The remote workflow allow-list and isolated rehearsal require this exact ordered
 11. `0011_browser_sessions.sql`
 12. `0012_immutable_terminal_provider_reservations.sql`
 13. `0013_trusted_device_approval.sql`
-14. `0014_account_memory_key_envelopes.sql` (local design-only; not in the remote apply allow-list)\n15. `0015_memory_key_rotation_protocol.sql` (local design-only; not in the remote apply allow-list)
+14. `0014_account_memory_key_envelopes.sql` (local design-only; not in the remote apply allow-list)
+15. `0015_memory_key_rotation_protocol.sql` (local design-only; not in the remote apply allow-list)
 
 The remote apply workflow fails closed unless the one-time approval file and commit marker explicitly authorize the exact 0001–0013 set, the recovery attestation is verified, the encrypted backup artifact hash/source identity match, the backup was created after the latest successful remote schema-migration baseline, and the target D1 UUID is exact. The local SQLite rehearsal independently enforces the exact ordered SQL allow-list. Migration 0015 adds the staged AMK rotation state machine and ciphertext-retirement schema; it remains local-only alongside 0014 until separately reviewed and approved.
 

@@ -1318,6 +1318,33 @@ describe("D1-backed encrypted memory and task concurrency", () => {
     expect(staged?.n).toBe(0);
   });
 
+  it("refuses rotation verification when the trusted-device set changes after begin", async () => {
+    const account = "amk-device-snapshot-" + crypto.randomUUID();
+    const owner = await enrolDevice(account, "AMK snapshot owner");
+    const timestamp = Math.floor(Date.now() / 1000);
+    const agreement = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const agreementJwk = await crypto.subtle.exportKey("jwk", agreement.publicKey);
+    const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const ephemeralJwk = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+    await bindings.DB.prepare("INSERT INTO account_memory_key_state(account_id,active_key_version,initialized_by_device_id,created_at,updated_at) VALUES(?,1,?,?,?)").bind(account,owner.id,timestamp,timestamp).run();
+    await bindings.DB.prepare("INSERT INTO device_key_agreement_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?)")
+      .bind(account,owner.id,"neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",JSON.stringify({kty:"EC",crv:"P-256",x:agreementJwk.x,y:agreementJwk.y}),"ecdh.p256."+"c".repeat(48),timestamp).run();
+    const begin=await call(owner,"/v1/memory/key/rotation/begin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expected_active_key_version:1})});
+    expect(begin.status).toBe(201);
+    const {rotation_id}=await begin.json() as {rotation_id:string};
+    const staged=await call(owner,"/v1/memory/key/rotation/"+rotation_id+"/envelopes",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+      device_envelopes:[{protocol:"neo-memory-envelope/v1",algorithm:"ECDH-P256/HKDF-SHA256/AES-256-GCM",account_id:account,recipient_device_id:owner.id,key_version:2,ephemeral_public_key_jwk:{kty:"EC",crv:"P-256",x:ephemeralJwk.x,y:ephemeralJwk.y},hkdf_salt:"S".repeat(43),nonce:"N".repeat(16),ciphertext:"C".repeat(64)}],
+      recovery_envelope:{protocol:"neo-memory-recovery/v1",algorithm:"AES-256-GCM",account_id:account,key_version:2,nonce:"N".repeat(16),ciphertext:"C".repeat(64)},
+    })});
+    expect(staged.status).toBe(201);
+    await enrolDevice(account,"New device after rotation began");
+    const verified=await call(owner,"/v1/memory/key/rotation/"+rotation_id+"/verify",{method:"POST"});
+    expect(verified.status).toBe(409);
+    expect(await verified.json()).toMatchObject({error:{code:"memory_rotation_verification_failed"}});
+    const state=await bindings.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?").bind(account).first<any>();
+    expect(state?.active_key_version).toBe(1);
+  });
+
   it("refuses activation when the approved-memory snapshot changes after verification", async () => {
     const account = "amk-rotation-race-" + crypto.randomUUID();
     const device = await enrolDevice(account, "AMK rotation race owner");

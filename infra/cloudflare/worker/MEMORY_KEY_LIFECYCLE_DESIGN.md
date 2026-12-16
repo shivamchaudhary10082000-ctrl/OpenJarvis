@@ -151,3 +151,33 @@ A client-side preparation primitive, `prepareMemoryReencryption`, has been added
 6. Keep migration 0015 local-only and excluded from the remote allow-list until isolated restore evidence and separate owner approval.
 
 The helper and tests are committed on the PR branch, but no fresh CI result is available yet for the new head. The AMK rotation release gate remains **blocked** until the full protocol and retirement behavior above are implemented and tested.
+
+
+## 11. Server-side AMK rotation protocol — 17 December 2026
+
+Implemented on the clean engineering branch; fresh CI verification is pending.
+
+Migration \`0015_memory_key_rotation_protocol.sql\` is local-only. It adds:
+- a per-account rotation state row with a partial unique index preventing simultaneous open rotations;
+- ciphertext-only staged memory revisions, device envelopes and recovery envelopes;
+- \`memory_records.retired_at\` to distinguish ciphertext that has been cryptographically superseded while retaining audit/trust metadata.
+
+Authenticated Worker endpoints:
+- \`POST /v1/memory/key/rotation/begin\` — compare active version, block unresolved latest pending reviews, reject inconsistent approved-memory key versions, require every approved active device to have a bound ECDH key, and capture expected memory/device counts.
+- \`POST /v1/memory/key/rotation/{id}/memories\` — stage ciphertext-only replacements with expected source revisions; no plaintext AMK or memory payload is accepted.
+- \`POST /v1/memory/key/rotation/{id}/envelopes\` — stage exactly one N+1 envelope per currently approved active device plus one N+1 recovery envelope.
+- \`POST /v1/memory/key/rotation/{id}/verify\` — compare the staged snapshot to the latest approved memory set, reject pending reviews, and require the trusted-device set and all envelopes to remain complete.
+- \`POST /v1/memory/key/rotation/{id}/activate\` — in one D1 batch, compare-and-swap the active version, append new approved revisions, preserve latest deletion tombstones, clear old ciphertext/nonces, remove old device/recovery envelopes, mark activation and audit it. The first CAS statement gates the rest of the transaction; if it does not change exactly one row, the batch does not retire old data.
+- \`POST /v1/memory/key/rotation/{id}/abort\` and \`GET /v1/memory/key/rotation/{id}/status\` — clear staged ciphertext on abort and expose state/counts without exposing key material. Mutating operations are restricted to the device that began the rotation.
+
+Memory sync filters retired ciphertext after migration 0015 is present. Older schemas without the retirement column retain their legacy query path; the rotation endpoints themselves require the new local-only schema.
+
+### Explicit residual limits
+
+- The server cannot erase an AMK already copied into an offline device's local storage. This protocol distributes N+1 envelopes to the full active trusted-device set and rejects N-version writes after activation, but client-side cache invalidation, offline outbox recovery and mandatory re-unwrapping on reconnect remain separate required work. Do not claim all stale local keys are invalidated yet.
+- The server cannot independently prove that client-submitted ciphertext decrypts to the same plaintext. The client must complete authenticated decryption/re-encryption and verify every staged result before upload; server checks revisions, versions, completeness and atomicity.
+- The client orchestration that fetches the complete memory snapshot, invokes \`prepareMemoryReencryption\`, creates envelopes for every approved device, batches staging, resumes safely after network loss and zeroes key bytes is not yet implemented.
+- The new integration tests cover a successful server rotation and a concurrent memory-revision change between verification and activation. Broader failure-injection coverage (partial batch retry, concurrent device revocation/enrollment, zero-approved-memory accounts, abort races, recovery-key round trip and multi-page snapshots) remains required.
+- Migration 0015 remains excluded from the remote D1 allow-list. No remote migration, deployment or live rotation has occurred.
+
+The protocol is therefore a server-side implementation slice, **not a user-ready rotation feature**. Keep the release gate blocked until fresh Worker and exact SQLite migration rehearsals pass, client orchestration and stale-local-key handling are implemented, and recovery/physical multi-device acceptance is complete.

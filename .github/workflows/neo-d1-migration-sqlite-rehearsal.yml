@@ -52,7 +52,7 @@ jobs:
           assert migration_files[-2] == "0014_account_memory_key_envelopes.sql" and migration_files[-1] == "0015_memory_key_rotation_protocol.sql", "Migrations 0014 and 0015 must remain the two local-only migrations"
           baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
           assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
-          assert "15/15 migration files are scheduled for isolated SQLite rehearsal; fresh run pending" in baseline, "Baseline document is missing the exact 13-file isolated rehearsal result"
+          assert "15/15 migration files are scheduled for isolated SQLite rehearsal; fresh run pending" in baseline, "Baseline document must state that all 15 files are scheduled for a fresh isolated rehearsal"
           assert "migrations 0001–0012 were successfully applied to the disposable application staging D1; migration 0013 remains pending" in baseline, "Baseline must distinguish the remote 12-migration schema from pending 0013"
           assert "Migration approval:** one-time approval was consumed; gate reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
           assert "`0014_account_memory_key_envelopes.sql`" in baseline and "`0015_memory_key_rotation_protocol.sql`" in baseline and "design-only" in baseline, "Baseline must mark migrations 0014 and 0015 as local design-only"

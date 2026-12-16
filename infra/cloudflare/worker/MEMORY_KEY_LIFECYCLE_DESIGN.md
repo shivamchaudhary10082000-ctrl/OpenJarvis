@@ -135,7 +135,7 @@ A client-side preparation primitive, `prepareMemoryReencryption`, has been added
 
 - requires two 256-bit keys and a strictly increasing key version;
 - rejects an identical old/new key (the replacement must be independently generated);
-- requires a complete caller-supplied revision snapshot, rejects pending review items and ambiguous latest revisions, and refuses mixed source key versions;
+- requires a complete caller-supplied revision snapshot, rejects unresolved pending reviews (but permits historical pending revisions superseded by a later durable decision), rejects ambiguous latest durable revisions, and refuses mixed source key versions;
 - selects only each memory's latest durable approved revision, decrypts with the source AMK and re-encrypts under the replacement AMK with fresh AES-GCM nonces and the new key version;
 - returns ciphertext-only staged outputs and expected source revisions; it does not mutate the input records or contact the Worker.
 

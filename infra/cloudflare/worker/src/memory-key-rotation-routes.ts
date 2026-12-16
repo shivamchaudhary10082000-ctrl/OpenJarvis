@@ -53,6 +53,12 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
   try{await env.DB.prepare("INSERT INTO memory_key_rotations(account_id,rotation_id,from_key_version,to_key_version,status,expected_approved_count,expected_device_count,created_by_device_id,created_at,updated_at) VALUES(?,?,?,?,'staging',?,?,?,?,?)")
    .bind(account,rotationId,state.active_key_version,state.active_key_version+1,Number(approved?.n||0),Number(devices?.n||0),device.device_id,now,now).run()}
   catch{return fail(409,"memory_rotation_conflict","Another rotation is open or this rotation could not be created")}
+  const snapshot=await env.DB.prepare("INSERT INTO memory_key_rotation_device_snapshot(account_id,rotation_id,device_id,key_fingerprint) SELECT ?,?,d.device_id,k.fingerprint FROM devices d JOIN device_key_agreement_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id AND k.revoked_at IS NULL WHERE d.account_id=? AND d.revoked_at IS NULL AND d.approval_status='approved' AND EXISTS(SELECT 1 FROM memory_key_rotations WHERE account_id=? AND rotation_id=? AND status='staging')")
+   .bind(account,rotationId,account,account,rotationId).run();
+  if(snapshot.meta.changes!==Number(devices?.n||0)){
+   await env.DB.prepare("UPDATE memory_key_rotations SET status='aborted',updated_at=? WHERE account_id=? AND rotation_id=? AND status='staging'").bind(now,account,rotationId).run();
+   return fail(409,"memory_rotation_device_set_changed","Trusted devices changed while the rotation snapshot was being created");
+  }
   await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)")
    .bind(id(),account,device.device_id,"memory_key.rotation_started",JSON.stringify({rotation_id:rotationId,from_key_version:state.active_key_version,to_key_version:state.active_key_version+1}),now).run();
   return json({rotation_id:rotationId,status:"staging",from_key_version:state.active_key_version,to_key_version:state.active_key_version+1,expected_approved_count:Number(approved?.n||0),expected_device_count:Number(devices?.n||0)},201);

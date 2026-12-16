@@ -127,3 +127,27 @@ The local migration rehearsal validates all 14 SQL files in an isolated SQLite d
 ### Provider privacy enforcement
 
 The client memory-chat method selects one exact configured provider and sends with fallback disabled. The Worker rejects the request unless the signed-in client request carries matching owner consent and the corresponding server-side flags are explicitly set: MODEL_PRIMARY_MEMORY_POLICY_REVIEWED=true plus MODEL_PRIMARY_MEMORY_OWNER_OPT_IN=true for the primary provider, or MODEL_BACKUP_MEMORY_POLICY_REVIEWED=true plus MODEL_BACKUP_MEMORY_OWNER_OPT_IN=true for the backup. All flags default to unset/deny. No live Cloudflare configuration has been changed; provider private-memory forwarding remains disabled until the provider's current data-use/retention policy is reviewed and the owner separately approves that exact provider.
+
+
+## 10. AMK rotation implementation checkpoint — 16 December 2026
+
+A client-side preparation primitive, `prepareMemoryReencryption`, has been added to `infra/cloudflare/clients/web/neo-memory-key.ts` with focused Vitest coverage. It:
+
+- requires two 256-bit keys and a strictly increasing key version;
+- rejects an identical old/new key (the replacement must be independently generated);
+- requires a complete caller-supplied revision snapshot, rejects pending review items and ambiguous latest revisions, and refuses mixed source key versions;
+- selects only each memory's latest durable approved revision, decrypts with the source AMK and re-encrypts under the replacement AMK with fresh AES-GCM nonces and the new key version;
+- returns ciphertext-only staged outputs and expected source revisions; it does not mutate the input records or contact the Worker.
+
+**This is a preparation primitive, not end-to-end key rotation.** It does not upload replacement revisions, create next-version envelopes, atomically switch the account active key, purge historical ciphertext, retire old recovery envelopes, invalidate old local keys on other devices, or resume an interrupted rotation. The existing append-only `memory_records` table retains old ciphertext. Therefore old-key holders may still decrypt historical copies. Do not expose this helper as a user-facing rotation control or claim stale-key invalidation is complete.
+
+### Required next implementation slice
+
+1. Prepare a local-only migration (proposed 0015) adding explicit rotation state and a ciphertext-retirement marker. Preserve audit metadata while allowing old payload bytes and nonces to be retired; do not delete trust-state/tombstone history.
+2. Add an authenticated, compare-and-swap rotation protocol: begin from active version N; stage replacement envelopes and recovery envelope for N+1; append re-encrypted revisions with expected-revision guards; verify every latest durable approved record is N+1 and no unresolved pending reviews remain; atomically activate N+1; only then retire all N ciphertext and old envelopes.
+3. Ensure interrupted operations remain on N until verification passes; provide explicit resume/abort semantics and prevent two concurrent rotations.
+4. Ensure old-key local copies are deleted only after the server confirms activation and ciphertext retirement. Devices offline during rotation must be forced through explicit recovery/re-enrolment and must not continue to submit N-version writes.
+5. Add D1 SQLite rehearsal tests for concurrent rotation, partial batches, missing pages, stale revisions, pending/rejected/deleted memories, corrupted ciphertext, rollback, retry/idempotency, old-key rejection and ciphertext retirement.
+6. Keep migration 0015 local-only and excluded from the remote allow-list until isolated restore evidence and separate owner approval.
+
+The helper and tests are committed on the PR branch, but no fresh CI result is available yet for the new head. The AMK rotation release gate remains **blocked** until the full protocol and retirement behavior above are implemented and tested.

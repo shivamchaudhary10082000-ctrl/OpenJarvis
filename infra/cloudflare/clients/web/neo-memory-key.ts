@@ -44,6 +44,7 @@ export type PreparedMemoryRotation={source_key_version:number;target_key_version
  * function deliberately does not retire old ciphertext or change server state. */
 export async function prepareMemoryReencryption(records:MemoryRevisionRecord[],oldKey:Uint8Array,newKey:Uint8Array,accountId:string,sourceVersion:number,targetVersion:number):Promise<PreparedMemoryRotation>{
  if(!(oldKey instanceof Uint8Array)||oldKey.length!==32||!(newKey instanceof Uint8Array)||newKey.length!==32)throw new Error("Both AMKs must be exactly 32 bytes");
+ if(oldKey.every((value,index)=>value===newKey[index]))throw new Error("Rotation requires a newly generated independent AMK");
  if(!Number.isSafeInteger(sourceVersion)||sourceVersion<1||!Number.isSafeInteger(targetVersion)||targetVersion<=sourceVersion)throw new Error("Target AMK version must be greater than the source version");
  if(!Array.isArray(records))throw new Error("A complete memory revision snapshot is required");
  const latest=new Map<string,MemoryRevisionRecord>(),ambiguous=new Set<string>();

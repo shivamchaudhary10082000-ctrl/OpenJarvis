@@ -683,8 +683,15 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (!validCipher(x) || typeof x.memory_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(x.memory_id)) return fail(400,"invalid_memory","Invalid encrypted memory payload");
       // Once an account AMK exists, reject writes encrypted under a retired/stale key version.
       // Accounts without AMK state retain the legacy version-1 path until bootstrap is enabled.
-      const memoryKeyState = await env.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?")
-        .bind(account).first<{ active_key_version: number }>();
+      let memoryKeyState: { active_key_version: number } | null = null;
+      try {
+        memoryKeyState = await env.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?")
+          .bind(account).first<{ active_key_version: number }>();
+      } catch (error) {
+        // Migration 0014 is intentionally local-only; older remote schemas have no AMK state yet.
+        // Preserve their legacy write path until that schema is separately approved and applied.
+        if (!(error instanceof Error) || !/no such table: account_memory_key_state/i.test(error.message)) throw error;
+      }
       if (memoryKeyState && memoryKeyState.active_key_version !== x.key_version) {
         return fail(409,"memory_key_version_conflict","Memory payload does not use the active account memory key version");
       }

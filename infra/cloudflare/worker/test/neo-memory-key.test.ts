@@ -30,6 +30,7 @@ describe("NEO account memory key lifecycle primitives",()=>{
   const rows:MemoryRevisionRecord[]=[
    {memory_id:"memory_rotate_0001",revision:3,trust_state:"approved",payload_ciphertext:first.ciphertext,payload_nonce:first.nonce,key_version:1},
    {memory_id:"memory_rotate_0001",revision:1,trust_state:"rejected",payload_ciphertext:"old",payload_nonce:"old",key_version:1},
+   {memory_id:"memory_rotate_0001",revision:2,trust_state:"pending",payload_ciphertext:"pending",payload_nonce:"pending",key_version:1},
    {memory_id:"memory_rotate_0002",revision:2,trust_state:"approved",payload_ciphertext:second.ciphertext,payload_nonce:second.nonce,key_version:1},
   ];
   const plan=await prepareMemoryReencryption(rows,oldKey,newKey,account,1,2);
@@ -46,6 +47,7 @@ describe("NEO account memory key lifecycle primitives",()=>{
   const encrypted=await encryptMemoryPayload({category:"knowledge",content:"Rotate me"},oldKey,account,"memory_rotate_0003",1);
   const base:MemoryRevisionRecord={memory_id:"memory_rotate_0003",revision:1,trust_state:"approved",payload_ciphertext:encrypted.ciphertext,payload_nonce:encrypted.nonce,key_version:1};
   await expect(prepareMemoryReencryption([{...base,trust_state:"pending"}],oldKey,newKey,account,1,2)).rejects.toThrow("pending memory");
+  await expect(prepareMemoryReencryption([{...base,revision:2,trust_state:"approved"},{...base,revision:3,trust_state:"pending"}],oldKey,newKey,account,1,2)).rejects.toThrow("pending memory");
   await expect(prepareMemoryReencryption([base],oldKey,oldKey,account,1,2)).rejects.toThrow("independent AMK");
   await expect(prepareMemoryReencryption([{...base,key_version:2}],oldKey,newKey,account,1,2)).rejects.toThrow("mixed key versions");
   await expect(prepareMemoryReencryption([base,{...base}],oldKey,newKey,account,1,2)).rejects.toThrow("ambiguous latest revisions");

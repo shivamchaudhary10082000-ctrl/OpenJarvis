@@ -681,6 +681,13 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/memory" && req.method === "POST") {
       const x = await bodyJson<any>(req,env);
       if (!validCipher(x) || typeof x.memory_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(x.memory_id)) return fail(400,"invalid_memory","Invalid encrypted memory payload");
+      // Once an account AMK exists, reject writes encrypted under a retired/stale key version.
+      // Accounts without AMK state retain the legacy version-1 path until bootstrap is enabled.
+      const memoryKeyState = await env.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?")
+        .bind(account).first<{ active_key_version: number }>();
+      if (memoryKeyState && memoryKeyState.active_key_version !== x.key_version) {
+        return fail(409,"memory_key_version_conflict","Memory payload does not use the active account memory key version");
+      }
       const t=now();
       const sourceKind=String(x.source_kind || "user").slice(0,40);
       const idempotencyKey=req.headers.get("idempotency-key")||"";

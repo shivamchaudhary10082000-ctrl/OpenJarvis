@@ -1204,6 +1204,28 @@ describe("D1-backed encrypted memory and task concurrency", () => {
     }
   });
 
+  it("rejects stale AMK-version writes after the account key version advances", async () => {
+    const device = await enrolDevice("memory-stale-key-" + crypto.randomUUID(), "Stale AMK device");
+    const timestamp = Math.floor(Date.now() / 1000);
+    await bindings.DB.prepare(
+      "INSERT INTO account_memory_key_state(account_id,active_key_version,initialized_by_device_id,created_at,updated_at) VALUES(?,2,?,?,?)",
+    ).bind(device.account, device.id, timestamp, timestamp).run();
+
+    const stale = await call(device, "/v1/memory", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(encryptedPayload({ memory_id: "stale-amk-write", key_version: 1 })),
+    });
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({ error: { code: "memory_key_version_conflict" } });
+
+    const current = await call(device, "/v1/memory", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(encryptedPayload({ memory_id: "current-amk-write", key_version: 2 })),
+    });
+    expect(current.status).toBe(201);
+    await expect(current.json()).resolves.toMatchObject({ memory_id: "current-amk-write", key_version: undefined, trust_state: "pending" });
+  });
+
   it("completes encrypted memory capture, pending approval, retrieval and exact-provider chat injection", async () => {
     const account = "encrypted-memory-chat-" + crypto.randomUUID();
     const device = await enrolDevice(account, "Encrypted memory chat device");

@@ -38,6 +38,8 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
   const pending=await env.DB.prepare("SELECT COUNT(*) AS n FROM memory_records m WHERE m.account_id=? AND m.trust_state='pending' AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id)").bind(account).first<{n:number}>();
   if(Number(pending?.n||0))return fail(409,"memory_review_pending","Resolve latest pending memory reviews before rotation");
   const approved=await env.DB.prepare("SELECT COUNT(*) AS n FROM memory_records m WHERE m.account_id=? AND m.key_version=? AND m.retired_at IS NULL AND m.trust_state='approved' AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id)").bind(account,state.active_key_version).first<{n:number}>();
+  const mismatched=await env.DB.prepare("SELECT COUNT(*) AS n FROM memory_records m WHERE m.account_id=? AND m.key_version<>? AND m.retired_at IS NULL AND m.trust_state='approved' AND m.revision=(SELECT MAX(p.revision) FROM memory_records p WHERE p.account_id=m.account_id AND p.memory_id=m.memory_id)").bind(account,state.active_key_version).first<{n:number}>();
+  if(Number(mismatched?.n||0))return fail(409,"memory_key_version_inconsistent","Latest approved memories do not all use the active AMK version");
   const devices=await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id=? AND revoked_at IS NULL AND approval_status='approved'").bind(account).first<{n:number}>();
   const unbound=await env.DB.prepare("SELECT COUNT(*) AS n FROM devices d LEFT JOIN device_key_agreement_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id AND k.revoked_at IS NULL WHERE d.account_id=? AND d.revoked_at IS NULL AND d.approval_status='approved' AND k.device_id IS NULL").bind(account).first<{n:number}>();
   if(Number(devices?.n||0)<1||Number(unbound?.n||0))return fail(409,"trusted_device_key_missing","Every approved active device must have a bound ECDH key");
@@ -58,6 +60,7 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
   const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM memory_key_rotation_memory_stage WHERE account_id=? AND rotation_id=?) AS staged_memories,(SELECT COUNT(*) FROM memory_key_rotation_device_stage WHERE account_id=? AND rotation_id=?) AS staged_devices").bind(account,rotationId,account,rotationId).first<any>();
   return json({...r,...counts});
  }
+ if(action!=="status"&&r.created_by_device_id!==device.device_id)return fail(403,"memory_rotation_owner_device_required","Only the device that began this rotation may stage, verify, activate or abort it");
  if(action==="abort"&&req.method==="POST"){
   if(!["staging","verified"].includes(r.status))return fail(409,"memory_rotation_not_abortable","Only an unactivated rotation can be aborted");
   await env.DB.batch([
@@ -67,6 +70,8 @@ export async function handleMemoryKeyRotationRoute(req:Request,env:RotationEnv,a
    env.DB.prepare("DELETE FROM memory_key_rotation_recovery_stage WHERE account_id=? AND rotation_id=? AND EXISTS(SELECT 1 FROM memory_key_rotations WHERE account_id=? AND rotation_id=? AND status='aborted')").bind(account,rotationId,account,rotationId),
    env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) SELECT ?,?,?,?, ?,? WHERE EXISTS(SELECT 1 FROM memory_key_rotations WHERE account_id=? AND rotation_id=? AND status='aborted')").bind(id(),account,device.device_id,"memory_key.rotation_aborted",JSON.stringify({rotation_id:rotationId}),now,account,rotationId)
   ]);
+  const finalState=await env.DB.prepare("SELECT status FROM memory_key_rotations WHERE account_id=? AND rotation_id=?").bind(account,rotationId).first<{status:string}>();
+  if(finalState?.status!=="aborted")return fail(409,"memory_rotation_state_conflict","Rotation changed before abort could complete");
   return json({rotation_id:rotationId,status:"aborted"});
  }
  if(action==="memories"&&req.method==="POST"){

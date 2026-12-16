@@ -47,16 +47,17 @@ export async function prepareMemoryReencryption(records:MemoryRevisionRecord[],o
  if(oldKey.every((value,index)=>value===newKey[index]))throw new Error("Rotation requires a newly generated independent AMK");
  if(!Number.isSafeInteger(sourceVersion)||sourceVersion<1||!Number.isSafeInteger(targetVersion)||targetVersion<=sourceVersion)throw new Error("Target AMK version must be greater than the source version");
  if(!Array.isArray(records))throw new Error("A complete memory revision snapshot is required");
- const latest=new Map<string,MemoryRevisionRecord>(),ambiguous=new Set<string>();
+ const latest=new Map<string,MemoryRevisionRecord>(),ambiguous=new Set<string>(),pending=new Map<string,number>();
  for(const record of records){
   if(!record||typeof record.memory_id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(record.memory_id)||!Number.isSafeInteger(record.revision)||record.revision<1)throw new Error("Memory snapshot contains an invalid record identity");
   if(!["pending","approved","rejected","quarantined","deleted"].includes(record.trust_state))throw new Error("Memory snapshot contains an unknown trust state");
-  if(record.trust_state==="pending")throw new Error("Resolve pending memory reviews before rotating the account key");
+  if(record.trust_state==="pending"){pending.set(record.memory_id,Math.max(pending.get(record.memory_id)||0,record.revision));continue;}
   const prior=latest.get(record.memory_id);
   if(!prior||record.revision>prior.revision){latest.set(record.memory_id,record);ambiguous.delete(record.memory_id);}
   else if(record.revision===prior.revision)ambiguous.add(record.memory_id);
  }
  if(ambiguous.size)throw new Error("Memory snapshot contains ambiguous latest revisions; refusing partial rotation");
+ for(const [memoryId,revision] of pending){const durable=latest.get(memoryId);if(!durable||revision>durable.revision)throw new Error("Resolve pending memory reviews before rotating the account key");}
  const approved=[...latest.values()].filter(r=>r.trust_state==="approved");
  const output:ReencryptedMemoryRevision[]=[];
  for(const record of approved){

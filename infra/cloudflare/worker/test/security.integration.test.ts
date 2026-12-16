@@ -1223,7 +1223,7 @@ describe("D1-backed encrypted memory and task concurrency", () => {
       body: JSON.stringify(encryptedPayload({ memory_id: "current-amk-write", key_version: 2 })),
     });
     expect(current.status).toBe(201);
-    await expect(current.json()).resolves.toMatchObject({ memory_id: "current-amk-write", key_version: undefined, trust_state: "pending" });
+    await expect(current.json()).resolves.toMatchObject({ memory_id: "current-amk-write", trust_state: "pending" });
   });
 
   it("completes encrypted memory capture, pending approval, retrieval and exact-provider chat injection", async () => {

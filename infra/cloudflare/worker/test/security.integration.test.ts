@@ -1226,6 +1226,133 @@ describe("D1-backed encrypted memory and task concurrency", () => {
     await expect(current.json()).resolves.toMatchObject({ memory_id: "current-amk-write", trust_state: "pending" });
   });
 
+  it("performs an atomic server-coordinated AMK rotation and retires old ciphertext", async () => {
+    const account = "amk-rotation-" + crypto.randomUUID();
+    const device = await enrolDevice(account, "AMK rotation owner");
+    const timestamp = Math.floor(Date.now() / 1000);
+    const agreement = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const agreementJwk = await crypto.subtle.exportKey("jwk", agreement.publicKey);
+    const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const ephemeralJwk = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+    await bindings.DB.prepare(
+      "INSERT INTO account_memory_key_state(account_id,active_key_version,initialized_by_device_id,created_at,updated_at) VALUES(?,1,?,?,?)",
+    ).bind(account, device.id, timestamp, timestamp).run();
+    await bindings.DB.prepare(
+      "INSERT INTO device_key_agreement_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?)",
+    ).bind(account, device.id, "neo-device-key-agreement/v1", "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+      JSON.stringify({ kty: "EC", crv: "P-256", x: agreementJwk.x, y: agreementJwk.y }),
+      "ecdh.p256." + "a".repeat(48), timestamp).run();
+    const memoryId = "rotation-memory-" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      "INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,1,?,'approved',?,?,1,?,'user',?,?)",
+    ).bind(memoryId, account, new Uint8Array([1,2,3,4]), new Uint8Array([5,6,7,8,9,10,11,12]), device.id, timestamp, timestamp).run();
+    await bindings.DB.prepare(
+      "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,1,'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM,?,'{}',?,?,?, ?,?)",
+    ).bind(account, device.id, "S".repeat(43), "N".repeat(16), "C".repeat(64), device.id, timestamp).run().catch(async () => {
+      await bindings.DB.prepare(
+        "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,1,'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM',?,?,?,?,?,?,?)",
+      ).bind(account, device.id, JSON.stringify({ kty:"EC",crv:"P-256",x:ephemeralJwk.x,y:ephemeralJwk.y }), "S".repeat(43), "N".repeat(16), "C".repeat(64), device.id, timestamp).run();
+    });
+    await bindings.DB.prepare(
+      "INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,created_at) VALUES(?,1,'neo-memory-recovery/v1','AES-256-GCM',?,?,?)",
+    ).bind(account, "N".repeat(16), "C".repeat(64), timestamp).run();
+
+    const begin = await call(device, "/v1/memory/key/rotation/begin", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expected_active_key_version: 1 }),
+    });
+    expect(begin.status).toBe(201);
+    const rotation = await begin.json() as { rotation_id: string; expected_approved_count: number; expected_device_count: number };
+    expect(rotation).toMatchObject({ expected_approved_count: 1, expected_device_count: 1 });
+
+    const stageMemory = await call(device, "/v1/memory/key/rotation/" + rotation.rotation_id + "/memories", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ records: [{
+        memory_id: memoryId, expected_revision: 1,
+        payload_ciphertext: "R".repeat(32), payload_nonce: "Q".repeat(16),
+      }] }),
+    });
+    expect(stageMemory.status).toBe(201);
+
+    const stageEnvelopes = await call(device, "/v1/memory/key/rotation/" + rotation.rotation_id + "/envelopes", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        device_envelopes: [{
+          protocol: "neo-memory-envelope/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+          account_id: account, recipient_device_id: device.id, key_version: 2,
+          ephemeral_public_key_jwk: { kty:"EC",crv:"P-256",x:ephemeralJwk.x,y:ephemeralJwk.y },
+          hkdf_salt: "S".repeat(43), nonce: "N".repeat(16), ciphertext: "C".repeat(64),
+        }],
+        recovery_envelope: {
+          protocol: "neo-memory-recovery/v1", algorithm: "AES-256-GCM",
+          account_id: account, key_version: 2, nonce: "N".repeat(16), ciphertext: "C".repeat(64),
+        },
+      }),
+    });
+    expect(stageEnvelopes.status).toBe(201);
+
+    const verified = await call(device, "/v1/memory/key/rotation/" + rotation.rotation_id + "/verify", { method: "POST" });
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toMatchObject({ status: "verified", approved_memories: 1, trusted_devices: 1 });
+    const activated = await call(device, "/v1/memory/key/rotation/" + rotation.rotation_id + "/activate", { method: "POST" });
+    expect(activated.status).toBe(200);
+    expect(await activated.json()).toMatchObject({ status: "activated", active_key_version: 2, old_ciphertext_retired: true, old_envelopes_revoked: true });
+
+    const state = await bindings.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?").bind(account).first<any>();
+    expect(state?.active_key_version).toBe(2);
+    const revisions = await bindings.DB.prepare("SELECT revision,key_version,trust_state,length(payload_ciphertext) AS cipher_len,retired_at FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision").bind(account,memoryId).all<any>();
+    expect(revisions.results).toMatchObject([
+      { revision: 1, key_version: 1, cipher_len: 0 },
+      { revision: 2, key_version: 2, trust_state: "approved", cipher_len: 24, retired_at: null },
+    ]);
+    expect(revisions.results[0].retired_at).not.toBeNull();
+    const oldEnvelope = await bindings.DB.prepare("SELECT revoked_at FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=1").bind(account,device.id).first<any>();
+    const newEnvelope = await bindings.DB.prepare("SELECT revoked_at FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=2").bind(account,device.id).first<any>();
+    expect(oldEnvelope?.revoked_at).not.toBeNull();
+    expect(newEnvelope?.revoked_at).toBeNull();
+    const synced = await call(device, "/v1/memory");
+    expect(synced.status).toBe(200);
+    const syncedBody = await synced.json() as { records: Array<{ memory_id:string; revision:number; key_version:number }> };
+    expect(syncedBody.records).toEqual([expect.objectContaining({ memory_id: memoryId, revision: 2, key_version: 2 })]);
+    const staged = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM memory_key_rotation_memory_stage WHERE account_id=? AND rotation_id=?").bind(account,rotation.rotation_id).first<any>();
+    expect(staged?.n).toBe(0);
+  });
+
+  it("refuses activation when the approved-memory snapshot changes after verification", async () => {
+    const account = "amk-rotation-race-" + crypto.randomUUID();
+    const device = await enrolDevice(account, "AMK rotation race owner");
+    const timestamp = Math.floor(Date.now() / 1000);
+    const agreement = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const agreementJwk = await crypto.subtle.exportKey("jwk", agreement.publicKey);
+    const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const ephemeralJwk = await crypto.subtle.exportKey("jwk", ephemeral.publicKey);
+    await bindings.DB.prepare("INSERT INTO account_memory_key_state(account_id,active_key_version,initialized_by_device_id,created_at,updated_at) VALUES(?,1,?,?,?)").bind(account,device.id,timestamp,timestamp).run();
+    await bindings.DB.prepare("INSERT INTO device_key_agreement_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?)")
+      .bind(account,device.id,"neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",JSON.stringify({kty:"EC",crv:"P-256",x:agreementJwk.x,y:agreementJwk.y}),"ecdh.p256."+"b".repeat(48),timestamp).run();
+    const memoryId="rotation-race-"+crypto.randomUUID().replace(/-/g,"");
+    await bindings.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,1,?,'approved',?,?,1,?,'user',?,?)")
+      .bind(memoryId,account,new Uint8Array([1,2,3]),new Uint8Array([4,5,6,7,8,9,10,11]),device.id,timestamp,timestamp).run();
+    const begin=await call(device,"/v1/memory/key/rotation/begin",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({expected_active_key_version:1})});
+    const {rotation_id}=await begin.json() as {rotation_id:string};
+    await call(device,"/v1/memory/key/rotation/"+rotation_id+"/memories",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({records:[{memory_id:memoryId,expected_revision:1,payload_ciphertext:"R".repeat(32),payload_nonce:"Q".repeat(16)}]})});
+    await call(device,"/v1/memory/key/rotation/"+rotation_id+"/envelopes",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+      device_envelopes:[{protocol:"neo-memory-envelope/v1",algorithm:"ECDH-P256/HKDF-SHA256/AES-256-GCM",account_id:account,recipient_device_id:device.id,key_version:2,ephemeral_public_key_jwk:{kty:"EC",crv:"P-256",x:ephemeralJwk.x,y:ephemeralJwk.y},hkdf_salt:"S".repeat(43),nonce:"N".repeat(16),ciphertext:"C".repeat(64)}],
+      recovery_envelope:{protocol:"neo-memory-recovery/v1",algorithm:"AES-256-GCM",account_id:account,key_version:2,nonce:"N".repeat(16),ciphertext:"C".repeat(64)},
+    })});
+    const verified=await call(device,"/v1/memory/key/rotation/"+rotation_id+"/verify",{method:"POST"});
+    expect(verified.status).toBe(200);
+    await bindings.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,2,?,'approved',?,?,1,?,'user',?,?)")
+      .bind(memoryId,account,new Uint8Array([9,9,9]),new Uint8Array([8,8,8,8,8,8,8,8]),device.id,timestamp+1,timestamp+1).run();
+    const activated=await call(device,"/v1/memory/key/rotation/"+rotation_id+"/activate",{method:"POST"});
+    expect(activated.status).toBe(409);
+    expect(await activated.json()).toMatchObject({error:{code:"memory_rotation_activation_conflict"}});
+    const state=await bindings.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?").bind(account).first<any>();
+    expect(state?.active_key_version).toBe(1);
+    const old=await bindings.DB.prepare("SELECT length(payload_ciphertext) AS n,retired_at FROM memory_records WHERE account_id=? AND memory_id=? AND revision=1").bind(account,memoryId).first<any>();
+    expect(old?.n).toBe(3);
+    expect(old?.retired_at).toBeNull();
+  });
+
   it("completes encrypted memory capture, pending approval, retrieval and exact-provider chat injection", async () => {
     const account = "encrypted-memory-chat-" + crypto.randomUUID();
     const device = await enrolDevice(account, "Encrypted memory chat device");

@@ -1306,6 +1306,10 @@ describe("D1-backed encrypted memory and task concurrency", () => {
     const newEnvelope = await bindings.DB.prepare("SELECT revoked_at FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=2").bind(account,device.id).first<any>();
     expect(oldEnvelope?.n).toBe(0);
     expect(newEnvelope?.revoked_at).toBeNull();
+    const oldRecovery = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM memory_key_recovery_envelopes WHERE account_id=? AND key_version=1").bind(account).first<any>();
+    const newRecovery = await bindings.DB.prepare("SELECT revoked_at FROM memory_key_recovery_envelopes WHERE account_id=? AND key_version=2").bind(account).first<any>();
+    expect(oldRecovery?.n).toBe(0);
+    expect(newRecovery?.revoked_at).toBeNull();
     const synced = await call(device, "/v1/memory");
     expect(synced.status).toBe(200);
     const syncedBody = await synced.json() as { records: Array<{ memory_id:string; revision:number; key_version:number }> };

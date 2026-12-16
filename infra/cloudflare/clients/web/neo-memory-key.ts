@@ -1,4 +1,5 @@
 import {wrapAccountMemoryKey,unwrapAccountMemoryKey,type AccountKeyEnvelope} from "./neo-key-agreement";
+import {decryptMemoryPayload,encryptMemoryPayload,type MemoryRevisionRecord} from "./neo-memory-crypto";
 export const MEMORY_RECOVERY_PROTOCOL="neo-memory-recovery/v1" as const;
 export const MEMORY_RECOVERY_ALGORITHM="AES-256-GCM" as const;
 export type MemoryRecoveryEnvelope={protocol:typeof MEMORY_RECOVERY_PROTOCOL;algorithm:typeof MEMORY_RECOVERY_ALGORITHM;account_id:string;key_version:number;nonce:string;ciphertext:string};
@@ -32,4 +33,40 @@ export async function initializeAccountMemoryKey(accountId:string,deviceId:strin
 }
 export async function openDeviceMemoryKey(e:AccountKeyEnvelope,privateKey:CryptoKey,accountId:string,deviceId:string,keyVersion:number):Promise<Uint8Array>{
  return unwrapAccountMemoryKey(e,privateKey,accountId,deviceId,keyVersion);
+}
+
+
+export type ReencryptedMemoryRevision={memory_id:string;expected_revision:number;source_key_version:number;key_version:number;payload_nonce:string;payload_ciphertext:string};
+export type PreparedMemoryRotation={source_key_version:number;target_key_version:number;approved_records_seen:number;reencrypted_records:ReencryptedMemoryRevision[]};
+/** Prepare (but never upload or activate) a client-side AMK re-encryption batch.
+ * The caller must provide a complete, fresh, paginated management snapshot.
+ * Pending records and ambiguous latest durable revisions fail closed. This
+ * function deliberately does not retire old ciphertext or change server state. */
+export async function prepareMemoryReencryption(records:MemoryRevisionRecord[],oldKey:Uint8Array,newKey:Uint8Array,accountId:string,sourceVersion:number,targetVersion:number):Promise<PreparedMemoryRotation>{
+ if(!(oldKey instanceof Uint8Array)||oldKey.length!==32||!(newKey instanceof Uint8Array)||newKey.length!==32)throw new Error("Both AMKs must be exactly 32 bytes");
+ if(!Number.isSafeInteger(sourceVersion)||sourceVersion<1||!Number.isSafeInteger(targetVersion)||targetVersion<=sourceVersion)throw new Error("Target AMK version must be greater than the source version");
+ if(!Array.isArray(records))throw new Error("A complete memory revision snapshot is required");
+ const latest=new Map<string,MemoryRevisionRecord>(),ambiguous=new Set<string>();
+ for(const record of records){
+  if(!record||typeof record.memory_id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(record.memory_id)||!Number.isSafeInteger(record.revision)||record.revision<1)throw new Error("Memory snapshot contains an invalid record identity");
+  if(!["pending","approved","rejected","quarantined","deleted"].includes(record.trust_state))throw new Error("Memory snapshot contains an unknown trust state");
+  if(record.trust_state==="pending")throw new Error("Resolve pending memory reviews before rotating the account key");
+  const prior=latest.get(record.memory_id);
+  if(!prior||record.revision>prior.revision){latest.set(record.memory_id,record);ambiguous.delete(record.memory_id);}
+  else if(record.revision===prior.revision)ambiguous.add(record.memory_id);
+ }
+ if(ambiguous.size)throw new Error("Memory snapshot contains ambiguous latest revisions; refusing partial rotation");
+ const approved=[...latest.values()].filter(r=>r.trust_state==="approved");
+ const output:ReencryptedMemoryRevision[]=[];
+ for(const record of approved){
+  if(record.key_version!==sourceVersion)throw new Error("Approved memories use mixed key versions; recover every required key before rotation");
+  if(typeof record.payload_nonce!=="string"||typeof record.payload_ciphertext!=="string"||!record.payload_nonce||!record.payload_ciphertext)throw new Error("Approved memory ciphertext is incomplete; refusing partial rotation");
+  const payload=await decryptMemoryPayload({protocol:"neo-memory-payload/v1",account_id:accountId,memory_id:record.memory_id,key_version:sourceVersion,nonce:record.payload_nonce,ciphertext:record.payload_ciphertext},oldKey,accountId,record.memory_id,sourceVersion);
+  try{
+   const encrypted=await encryptMemoryPayload(payload,newKey,accountId,record.memory_id,targetVersion);
+   output.push({memory_id:record.memory_id,expected_revision:record.revision,source_key_version:sourceVersion,key_version:targetVersion,payload_nonce:encrypted.nonce,payload_ciphertext:encrypted.ciphertext});
+  }finally{payload.content="";if(payload.source!==undefined)payload.source="";}
+ }
+ if(output.length!==approved.length)throw new Error("Not every latest approved memory was re-encrypted");
+ return {source_key_version:sourceVersion,target_key_version:targetVersion,approved_records_seen:approved.length,reencrypted_records:output};
 }

@@ -1269,6 +1269,14 @@ describe("D1-backed encrypted memory and task concurrency", () => {
       }] }),
     });
     expect(stageMemory.status).toBe(201);
+    const retryMemoryStage = await call(device, "/v1/memory/key/rotation/" + rotation.rotation_id + "/memories", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ records: [{
+        memory_id: memoryId, expected_revision: 1,
+        payload_ciphertext: "R".repeat(32), payload_nonce: "Q".repeat(16),
+      }] }),
+    });
+    expect(retryMemoryStage.status).toBe(201);
 
     const stageEnvelopes = await call(device, "/v1/memory/key/rotation/" + rotation.rotation_id + "/envelopes", {
       method: "POST", headers: { "content-type": "application/json" },

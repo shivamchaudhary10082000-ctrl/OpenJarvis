@@ -59,3 +59,12 @@ CREATE TABLE IF NOT EXISTS memory_key_rotation_recovery_stage (
   PRIMARY KEY (account_id, rotation_id),
   FOREIGN KEY (account_id, rotation_id) REFERENCES memory_key_rotations(account_id, rotation_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS memory_key_rotation_device_snapshot (
+  account_id TEXT NOT NULL,
+  rotation_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  key_fingerprint TEXT NOT NULL CHECK (length(key_fingerprint) = 58),
+  PRIMARY KEY (account_id, rotation_id, device_id),
+  FOREIGN KEY (account_id, rotation_id) REFERENCES memory_key_rotations(account_id, rotation_id) ON DELETE CASCADE
+);

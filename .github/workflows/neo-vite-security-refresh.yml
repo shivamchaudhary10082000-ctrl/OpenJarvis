@@ -1,0 +1,72 @@
+name: NEO Vite critical security refresh
+
+on:
+  push:
+    branches:
+      - neo/clean-engineering-2026-12-07
+    paths:
+      - ".github/workflows/neo-vite-security-refresh.yml"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neo-vite-security-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-verify:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/clean-engineering-2026-12-07
+
+      - name: Set up supported Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.22.0"
+
+      - name: Install exact npm version
+        run: npm install --global npm@11.19.0
+
+      - name: Regenerate manifest and lockfile with fixed Vite
+        working-directory: frontend
+        run: npm install --save-dev --save-exact vite@8.3.7 --package-lock-only --ignore-scripts
+
+      - name: Install exactly from regenerated lockfile
+        working-directory: frontend
+        run: npm ci
+
+      - name: Verify fixed Vite resolution and dependency audit
+        working-directory: frontend
+        run: |
+          node --input-type=module -e "import fs from 'node:fs'; const p=JSON.parse(fs.readFileSync('package.json')); const l=JSON.parse(fs.readFileSync('package-lock.json')); if(p.devDependencies.vite!=='8.3.7'||l.packages['node_modules/vite']?.version!=='8.3.7') process.exit(1); console.log('PASS: manifest and lockfile resolve Vite 8.3.7');"
+          npm audit --audit-level=critical
+
+      - name: Verify frontend tests, types and production build
+        working-directory: frontend
+        run: |
+          npm test
+          npx tsc --noEmit
+          npm run build
+
+      - name: Commit only npm-generated frontend dependency files
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --check
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package.json frontend/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No dependency changes were generated; refusing an empty commit."
+            exit 1
+          fi
+          git commit -m "fix(frontend): update Vite to patched 8.3.7"
+          git push origin HEAD:neo/clean-engineering-2026-12-07

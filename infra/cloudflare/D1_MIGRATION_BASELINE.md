@@ -95,22 +95,31 @@ Read-only source/recovery equivalence workflow run [46269676468](https://github.
 
 The disposable Worker and browser Alpha were subsequently redeployed successfully by workflow [46282581654](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46282581654). The deployment used the exact application D1 UUID and skipped the migration job. Live runner smoke checks passed for Worker health, browser assets, Google client ID configuration, D1-backed OIDC challenge issuance and unauthenticated API rejection. Real Google sign-in and authenticated browser/device operations remain pending owner-side verification.
 
+
 The one-time owner approval was used for workflow run `46281250413`. The workflow verified the exact staging database identity, exported a fresh pre-migration SQL backup to the ephemeral runner, verified the owner-local restore attestation and exact encrypted backup artifact SHA-256/source identity, applied the exact 12-file allow-list, and passed post-apply checks. The final remote migration listing showed all 12 entries applied and no migrations remaining.
 
 The migration gate has been reset to `PREFLIGHT_ONLY` to prevent accidental repeat application. Migration 0013 is pending owner review and has not been applied remotely. The recovery-only database was not migrated. No merge to `main`, production deployment, or real AI provider activation was performed.
 
+
 ## Updated deployment/authentication evidence (2026-11-30)
 
-The latest known successful disposable staging deployment is [run 46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815), commit `a598b733354424e857cf5e53ca881777a286f2e1`, Worker version `136bdfdb-2132-4b34-8532-1c3356699105`. Its runner-side health probe returned `status=ok`, `environment=disposable-staging`. Browser assets, the configured Google Web client ID, D1-backed OIDC challenge issuance and HTTP 401 on unauthenticated device listing also passed; the migration job was skipped.
+The latest known successful disposable staging deployment is [run 46371058815](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46371058815), commit `a598b733354424e857cf5e53ca881777a286f2e1`, Worker version `136bdfdb-2132-4b34-8532-1c3356699105`. Its runner-side health probe returned `{"status":"ok","environment":"disposable-staging"}`. Browser assets, the configured Google Web client ID, D1-backed OIDC challenge issuance and HTTP 401 on unauthenticated device listing also passed; the migration job was skipped.
 
 PR #1 records owner-side real Google sign-in, browser session resolution and browser-device enrollment on 30 November. The deployment job does not independently replay that authenticated session or verify cross-device revocation propagation. These remain separate verification gates.
 
+Latest branch-head deployment trigger [46307335941](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/46307335941) was skipped because its commit lacked the explicit deployment marker. No deployment or migration failure is inferred from that skip.
+
 The current migration approval remains `PREFLIGHT_ONLY`; this review did not run any D1 migration.
+
 
 ## 7 December 2026 — AMK schema design boundary
 
-Migration `0014_account_memory_key_envelopes.sql` adds local schema support for separate device ECDH public keys, account AMK state, device-bound opaque envelopes and user-held recovery envelopes.
+Migration `0014_account_memory_key_envelopes.sql` adds local schema support for:
+- Persisting each approved device's public ECDH key and fingerprint separately from its ECDSA request-signing key.
+- Tracking the active account memory-key version.
+- Storing opaque device-bound AMK envelopes and an opaque user-held recovery envelope.
+- Revoking a device's public-key binding and envelopes when that device is revoked.
 
-Migration `0015_memory_key_rotation_protocol.sql` adds local-only AMK rotation state and ciphertext-retirement schema. Both migrations remain excluded from the remote apply allow-list. The remote gate remains limited to migrations 0001–0013, approval remains `PREFLIGHT_ONLY`, and no remote migration or deployment is authorized by this schema addition.
+**This migration is design/engineering-branch only.** It is deliberately excluded from the remote disposable-staging migration allow-list. The remote gate remains limited to migrations 0001–0013, the approval marker remains `PREFLIGHT_ONLY`, and no remote migration or deployment is authorized by this schema addition. The local SQLite rehearsal is being expanded to the 15-file chain; this does not mean migration 0013, 0014 or 0015 has been applied to Cloudflare D1.
 
-The recovery envelope uses a randomly generated 256-bit recovery key. NEO must present that recovery key once to the owner and require the owner to save it outside the server. No plaintext recovery key or AMK is sent to D1. The owner-local D1 restore remains a separate prerequisite before any remote migration.
+The recovery envelope is encrypted with a randomly generated 256-bit recovery key. NEO must present that recovery key once to the owner and require the owner to save it outside the server. No plaintext recovery key or AMK is sent to D1. The owner-local D1 restore remains a separate prerequisite before any remote migration.

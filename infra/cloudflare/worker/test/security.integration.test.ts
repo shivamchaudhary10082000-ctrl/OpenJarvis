@@ -1376,6 +1376,14 @@ describe("D1-backed encrypted memory and task concurrency", () => {
     })});
     const verified=await call(device,"/v1/memory/key/rotation/"+rotation_id+"/verify",{method:"POST"});
     expect(verified.status).toBe(200);
+    await bindings.DB.prepare("DELETE FROM memory_key_rotation_recovery_stage WHERE account_id=? AND rotation_id=?").bind(account,rotation_id).run();
+    const withoutRecovery = await call(device,"/v1/memory/key/rotation/"+rotation_id+"/activate",{method:"POST"});
+    expect(withoutRecovery.status).toBe(409);
+    expect(await withoutRecovery.json()).toMatchObject({error:{code:"memory_rotation_activation_conflict"}});
+    const unchanged = await bindings.DB.prepare("SELECT active_key_version FROM account_memory_key_state WHERE account_id=?").bind(account).first<any>();
+    expect(unchanged?.active_key_version).toBe(1);
+    await bindings.DB.prepare("INSERT INTO memory_key_rotation_recovery_stage(account_id,rotation_id,protocol,algorithm,nonce,ciphertext,created_at) VALUES(?,?,'neo-memory-recovery/v1','AES-256-GCM,?,?,?)")
+      .bind(account,rotation_id,"N".repeat(16),"C".repeat(64),timestamp).run();
     await bindings.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,2,?,'approved',?,?,1,?,'user',?,?)")
       .bind(memoryId,account,new Uint8Array([9,9,9]),new Uint8Array([8,8,8,8,8,8,8,8]),device.id,timestamp+1,timestamp+1).run();
     const activated=await call(device,"/v1/memory/key/rotation/"+rotation_id+"/activate",{method:"POST"});

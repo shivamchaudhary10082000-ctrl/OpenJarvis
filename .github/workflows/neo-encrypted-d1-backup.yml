@@ -102,7 +102,7 @@ jobs:
           TOML
           grep -Fqx 'database_name = "neo-staging-db"' /tmp/neo-d1-backup.wrangler.toml
           grep -Fqx 'database_id = "dd4c03d6-a286-4ac9-abbc-8f162b692acc"' /tmp/neo-d1-backup.wrangler.toml
-          if grep -Eq 'REPLACE-WITH-|\\[triggers\\]|assets|workers_dev' /tmp/neo-d1-backup.wrangler.toml; then
+          if grep -Eq 'REPLACE-WITH-|\[triggers\]|assets|workers_dev' /tmp/neo-d1-backup.wrangler.toml; then
             echo "::error::Unexpected Worker deployment configuration in backup-only config."
             exit 1
           fi

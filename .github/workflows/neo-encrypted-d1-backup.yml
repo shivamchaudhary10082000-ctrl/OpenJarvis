@@ -148,9 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           archive=/tmp/age-v1.4.0-linux-amd64.tar.gz
-          curl --fail --silent --show-error --location \\
-            "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz" \\
-            --output "$archive"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz"
           echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $archive" | sha256sum --check --status
           tar -xzf "$archive" -C /tmp
           test -x /tmp/age/age

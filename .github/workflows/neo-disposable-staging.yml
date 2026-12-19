@@ -144,9 +144,10 @@ jobs:
               continue
             fi
             migration_paths=()
-            for number in $(seq -w 1 13); do
-              matches="$(find infra/cloudflare/migrations -maxdepth 1 -type f -name "${number}_*.sql" -print)"
-              [[ -n "$matches" ]] || { echo "::error::Expected migration ${number} is missing from the deployment checkout."; exit 1; }
+            for number in $(seq 1 13); do
+              printf -v migration_number '%04d' "$number"
+              matches="$(find infra/cloudflare/migrations -maxdepth 1 -type f -name "${migration_number}_*.sql" -print)"
+              [[ -n "$matches" ]] || { echo "::error::Expected migration ${migration_number} is missing from the deployment checkout."; exit 1; }
               migration_paths+=("$matches")
             done
             if git diff --quiet "$run_sha" "$GITHUB_SHA" -- "${migration_paths[@]}"; then

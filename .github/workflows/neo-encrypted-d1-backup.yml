@@ -1,3 +1,4 @@
+# Standalone PQ encryption self-test runs on push; export remains separately gated by explicit approval.
 name: NEO encrypted disposable D1 backup
 
 on:

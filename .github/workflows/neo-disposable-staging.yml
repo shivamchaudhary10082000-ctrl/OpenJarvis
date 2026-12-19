@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - neo/foundation-architecture
+      - neo/clean-engineering-2026-12-07
     paths:
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/**"
@@ -112,46 +113,52 @@ jobs:
           fs.writeFileSync(path, config);
           NODE
 
-      - name: Refuse Worker deployment until D1 migration 0013 is approved, restored and applied
+      - name: Verify successful D1 migration evidence for the exact 0001–0013 schema
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          approval="$(tr -d '[:space:]' < infra/cloudflare/D1_MIGRATION_APPROVAL.txt)"
-          restore_status="$(sed -n 's/^RESTORE_VERIFIED=//p' infra/cloudflare/D1_RESTORE_ATTESTATION.txt)"
-          [[ "$approval" == "APPLY_0001_0013" ]] || {
-            echo "::error::Worker deployment is blocked until migration 0013 has separate explicit approval."
-            exit 1
-          }
-          [[ "$restore_status" == "YES" ]] || {
-            echo "::error::Worker deployment is blocked until a fresh owner-local recovery restore is attested."
-            exit 1
-          }
           test -n "$GH_TOKEN" || {
             echo "::error::GitHub Actions read permission is required to verify the completed migration run."
             exit 1
           }
 
+          # The D1 apply workflow intentionally runs on neo/foundation-architecture.
+          # The Worker may be deployed from the clean-engineering branch, which is
+          # historically divergent. Do not require the migration commit to be an
+          # ancestor of the Worker commit; prove instead that all 13 migration SQL
+          # files used by the successful apply run are byte-identical to this build.
           runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/neo-disposable-staging.yml/runs?branch=neo/foundation-architecture&event=push&per_page=100")"
-          candidate_ids="$(printf '%s' "$runs" | jq -r '.workflow_runs[] | select(.head_commit.message | contains("[neo-d1-apply]")) | .id' | sort -rn)"
+          candidate_ids="$(printf '%s' "$runs" | jq -r '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and (.head_commit.message | contains("[neo-d1-apply]"))) | .id' | sort -rn)"
           verified_run=""
           for run_id in $candidate_ids; do
             jobs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")"
-            if printf '%s' "$jobs" | jq -e '.jobs[] | select(.name == "migrate-disposable-d1" and .conclusion == "success")' >/dev/null; then
-              run_sha="$(printf '%s' "$runs" | jq -r --argjson id "$run_id" '.workflow_runs[] | select(.id == $id) | .head_sha')"
-              comparison="$(gh api "/repos/$GITHUB_REPOSITORY/compare/$run_sha...$GITHUB_SHA" --jq .status)"
-              if [[ "$comparison" == "ahead" || "$comparison" == "identical" ]]; then
-                verified_run="$run_id"
-                break
-              fi
+            if ! printf '%s' "$jobs" | jq -e '.jobs[] | select(.name == "migrate-disposable-d1" and .conclusion == "success")' >/dev/null; then
+              continue
+            fi
+            run_sha="$(printf '%s' "$runs" | jq -r --argjson id "$run_id" '.workflow_runs[] | select(.id == $id) | .head_sha')"
+            [[ "$run_sha" =~ ^[0-9a-f]{40}$ ]] || continue
+            if ! git fetch --no-tags origin "$run_sha"; then
+              echo "::warning::Could not fetch migration evidence commit $run_sha; checking an older candidate."
+              continue
+            fi
+            migration_paths=()
+            for number in $(seq -w 1 13); do
+              matches="$(find infra/cloudflare/migrations -maxdepth 1 -type f -name "${number}_*.sql" -print)"
+              [[ -n "$matches" ]] || { echo "::error::Expected migration ${number} is missing from the deployment checkout."; exit 1; }
+              migration_paths+=("$matches")
+            done
+            if git diff --quiet "$run_sha" "$GITHUB_SHA" -- "${migration_paths[@]}"; then
+              verified_run="$run_id"
+              break
             fi
           done
           [[ -n "$verified_run" ]] || {
-            echo "::error::No successful ancestor run applying D1 migrations 0001–0013 was found; refusing Worker deployment."
+            echo "::error::No successful remote D1 migration run was found with SQL files 0001–0013 byte-identical to this Worker build; refusing deployment."
             exit 1
           }
-          echo "Successful D1 migration run $verified_run is an ancestor of this Worker deployment."
+          echo "Successful D1 migration run $verified_run verified against byte-identical migrations 0001–0013. Approval and recovery attestations were consumed by the migration workflow and need not remain set after the owner resets them."
       - name: Deploy NEO Worker and browser assets to disposable staging
         working-directory: infra/cloudflare/worker
         run: npx wrangler deploy --config ../wrangler.disposable.toml

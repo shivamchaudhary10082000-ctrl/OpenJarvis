@@ -24,7 +24,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  encryption-self-test:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install pinned age and verify post-quantum round trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=/tmp/age-v1.4.0-linux-amd64.tar.gz
+          curl --fail --silent --show-error --location \
+            "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz" \
+            --output "$archive"
+          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $archive" | sha256sum --check --status
+          tar -xzf "$archive" -C /tmp
+          test -x /tmp/age/age
+          test -x /tmp/age/age-keygen
+          test -x /tmp/age/age-inspect
+          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
+          sudo install -m 0755 /tmp/age/age-keygen /usr/local/bin/age-keygen
+          sudo install -m 0755 /tmp/age/age-inspect /usr/local/bin/age-inspect
+          [[ "$(age --version)" == "v1.4.0" ]]
+          [[ "$(age-keygen --version)" == "v1.4.0" ]]
+          [[ "$(age-inspect --version)" == "v1.4.0" ]]
+
+          test_dir="$(mktemp -d)"
+          trap 'rm -rf "$test_dir" "$archive" /tmp/age' EXIT
+          age-keygen -o "$test_dir/identity" >/dev/null 2>&1
+          age-keygen -y "$test_dir/identity" > "$test_dir/recipients.txt"
+          printf 'NEO post-quantum encryption self-test\n' > "$test_dir/plaintext"
+          age --encrypt --recipients-file "$test_dir/recipients.txt" --output "$test_dir/ciphertext.age" "$test_dir/plaintext"
+          age --decrypt --identity "$test_dir/identity" --output "$test_dir/decrypted" "$test_dir/ciphertext.age"
+          cmp "$test_dir/plaintext" "$test_dir/decrypted"
+          age-inspect --json "$test_dir/ciphertext.age" | jq -e '.postquantum == "yes"' >/dev/null
+          echo "Pinned age v1.4.0 post-quantum encrypt/decrypt round trip passed."
+
+
   export-encrypt:
+    needs: encryption-self-test
     if: |
       (github.ref == 'refs/heads/neo/foundation-architecture' || github.ref == 'refs/heads/neo/clean-engineering-2026-12-07') &&
       (
@@ -56,37 +94,6 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_D1_BACKUP_TOKEN."; exit 1; }
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID variable."; exit 1; }
           [[ "$AGE_RECIPIENT" == age1pq1* ]] || { echo "::error::Set NEO_BACKUP_AGE_RECIPIENT to the owner's post-quantum age public key."; exit 1; }
-
-      - name: Install pinned age and verify post-quantum round trip
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive=/tmp/age-v1.4.0-linux-amd64.tar.gz
-          curl --fail --silent --show-error --location \
-            "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz" \
-            --output "$archive"
-          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $archive" | sha256sum --check --status
-          tar -xzf "$archive" -C /tmp
-          test -x /tmp/age/age
-          test -x /tmp/age/age-keygen
-          test -x /tmp/age/age-inspect
-          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
-          sudo install -m 0755 /tmp/age/age-keygen /usr/local/bin/age-keygen
-          sudo install -m 0755 /tmp/age/age-inspect /usr/local/bin/age-inspect
-          [[ "$(age --version)" == "v1.4.0" ]]
-          [[ "$(age-keygen --version)" == "v1.4.0" ]]
-          [[ "$(age-inspect --version)" == "v1.4.0" ]]
-
-          test_dir="$(mktemp -d)"
-          trap 'rm -rf "$test_dir" "$archive" /tmp/age' EXIT
-          age-keygen -o "$test_dir/identity" >/dev/null 2>&1
-          age-keygen -y "$test_dir/identity" > "$test_dir/recipients.txt"
-          printf 'NEO post-quantum encryption self-test\n' > "$test_dir/plaintext"
-          age --encrypt --recipients-file "$test_dir/recipients.txt" --output "$test_dir/ciphertext.age" "$test_dir/plaintext"
-          age --decrypt --identity "$test_dir/identity" --output "$test_dir/decrypted" "$test_dir/ciphertext.age"
-          cmp "$test_dir/plaintext" "$test_dir/decrypted"
-          age-inspect --json "$test_dir/ciphertext.age" | jq -e '.postquantum == "yes"' >/dev/null
-          echo "Pinned age v1.4.0 post-quantum encrypt/decrypt round trip passed."
 
       - name: Materialize and verify disposable config
         shell: bash

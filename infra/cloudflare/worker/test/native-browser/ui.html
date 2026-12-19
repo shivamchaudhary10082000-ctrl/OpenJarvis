@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>NEO Browser Alpha UI test</title></head>
+  <body>
+    <div class="shell">
+      <header class="topbar"><a class="brand" href="/" aria-label="NEO home"><span class="brand-mark">N</span><span>NEO</span></a><div class="top-actions"><span id="connection-state" class="state state-idle">Not connected</span><div id="google-signin-top"></div></div></header>
+      <main class="main">
+        <section class="welcome" id="welcome"><div class="eyebrow">YOUR PERSONAL AI</div><h1>A clearer way<br>to think and do.</h1><p>One assistant. Your authorised devices. Your control.</p><div id="google-signin" aria-label="Sign in with Google"></div></section>
+        <section id="chat-panel" class="chat-panel" hidden>
+          <div class="chat-heading"><div><div class="eyebrow">PRIVATE WORKSPACE</div><h2>Your conversation</h2></div><button id="clear-button" class="button button-quiet" type="button">New chat</button><button id="logout-button" class="button button-quiet" type="button">Sign out</button></div>
+          <section class="memory-manager"><div class="memory-manager-heading"><h3>Memory review</h3><button id="memory-refresh" type="button">Refresh</button></div><div id="memory-status" role="status"></div><div id="memory-records"></div></section>
+          <section class="memory-manager"><div class="memory-manager-heading"><h3>Save a memory</h3></div><form id="memory-create-form"><select id="memory-create-category"><option value="identity">Identity</option></select><textarea id="memory-create-content"></textarea><div id="memory-create-status"></div><button id="memory-create-button" type="submit">Encrypt and save</button></form></section>
+          <section class="memory-manager"><h3>Encrypted memory key</h3><button id="memory-key-refresh" type="button">Refresh</button><div id="memory-key-status"></div><button id="memory-key-initialize" type="button" hidden>Initialize</button><div id="memory-key-save-panel" hidden><textarea id="memory-key-recovery-display"></textarea><button id="memory-key-copy" type="button">Copy</button><button id="memory-key-confirm" type="button">Confirm</button><button id="memory-key-cancel" type="button">Cancel</button></div><div id="memory-key-restore-panel" hidden><input id="memory-key-recovery-input"><button id="memory-key-restore" type="button">Restore</button><button id="memory-key-envelope-restore" type="button">Receive</button></div></section>
+          <section class="memory-manager"><h3>Authorised devices</h3><button id="device-refresh" type="button">Refresh</button><div id="device-status"></div><div id="device-records"></div></section>
+          <section class="memory-manager"><h3>Model diagnostics</h3><button id="model-refresh" type="button">Refresh</button><div id="model-status"></div><div id="model-response-status"></div></section>
+          <section class="memory-manager"><h3>Use approved memory in chat</h3><label><input id="memory-recall-enabled" type="checkbox" disabled> Include approved memories</label><span id="memory-recall-provider"></span><div id="memory-recall-gate-status"></div><label><input id="memory-recall-policy-reviewed" type="checkbox" disabled> Policy reviewed</label><label><input id="memory-recall-provider-allows" type="checkbox" disabled> Provider allows</label><label><input id="memory-recall-user-opt-in" type="checkbox" disabled> I consent</label></section>
+          <p class="composer-note">Conversation history is encrypted and stored on this browser only.</p>
+          <div id="messages" class="messages" aria-live="polite"><div class="empty-state">Your conversation starts here. Ask NEO anything.</div></div>
+          <form id="chat-form" class="composer"><label for="message-input">Message NEO</label><textarea id="message-input" rows="1" required></textarea><button id="send-button" type="submit">Send</button></form>
+        </section>
+        <div id="error-panel" role="alert" hidden></div>
+      </main><footer><span>NEO Alpha · Test</span><span id="device-label">No device enrolled</span></footer>
+    </div>
+    <script type="module" src="/ui-entry.ts"></script>
+  </body>
+</html>

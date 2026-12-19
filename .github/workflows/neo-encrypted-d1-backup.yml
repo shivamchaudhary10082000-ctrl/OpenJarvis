@@ -69,10 +69,13 @@ jobs:
           tar -xzf "$archive" -C /tmp
           test -x /tmp/age/age
           test -x /tmp/age/age-keygen
+          test -x /tmp/age/age-inspect
           sudo install -m 0755 /tmp/age/age /usr/local/bin/age
           sudo install -m 0755 /tmp/age/age-keygen /usr/local/bin/age-keygen
+          sudo install -m 0755 /tmp/age/age-inspect /usr/local/bin/age-inspect
           [[ "$(age --version)" == "v1.4.0" ]]
           [[ "$(age-keygen --version)" == "v1.4.0" ]]
+          [[ "$(age-inspect --version)" == "v1.4.0" ]]
 
           test_dir="$(mktemp -d)"
           trap 'rm -rf "$test_dir" "$archive" /tmp/age' EXIT

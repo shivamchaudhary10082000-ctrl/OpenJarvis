@@ -28,6 +28,8 @@ jobs:
   encryption-self-test:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      AGE_RECIPIENT: ${{ vars.NEO_BACKUP_AGE_RECIPIENT }}
     timeout-minutes: 10
     steps:
       - name: Install pinned age and verify post-quantum round trip
@@ -59,7 +61,10 @@ jobs:
           age --decrypt --identity "$test_dir/identity" --output "$test_dir/decrypted" "$test_dir/ciphertext.age"
           cmp "$test_dir/plaintext" "$test_dir/decrypted"
           age-inspect --json "$test_dir/ciphertext.age" | jq -e '.postquantum == "yes"' >/dev/null
-          echo "Pinned age v1.4.0 post-quantum encrypt/decrypt round trip passed."
+          [[ "$AGE_RECIPIENT" == age1pq1* ]]
+          age --encrypt --recipient "$AGE_RECIPIENT" --output "$test_dir/configured-recipient.age" "$test_dir/plaintext"
+          age-inspect --json "$test_dir/configured-recipient.age" | jq -e '.postquantum == "yes"' >/dev/null
+          echo "Pinned age v1.4.0 round trip and configured post-quantum recipient encryption passed."
 
 
   export-encrypt:

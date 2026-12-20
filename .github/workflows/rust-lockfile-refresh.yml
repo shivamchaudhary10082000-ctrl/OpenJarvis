@@ -32,6 +32,9 @@ jobs:
           cargo tree --manifest-path frontend/src-tauri/Cargo.toml -i serde
           cargo check --manifest-path rust/Cargo.toml --workspace --locked
 
+      - name: Install the reviewed cargo-deny audit tool
+        run: cargo install cargo-deny --version 0.21.0 --locked --force
+
       - name: Run full Rust advisory checks after exception validation
         run: |
           set -euo pipefail

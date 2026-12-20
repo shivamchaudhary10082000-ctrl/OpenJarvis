@@ -53,9 +53,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Test restore attestation gate
-        run: node --test infra/cloudflare/worker/scripts/test-d1-restore-attestation.mjs
-
 
       - name: Validate deployment credentials and identity configuration
         shell: bash
@@ -421,6 +418,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Test restore attestation gate
+        run: node --test infra/cloudflare/worker/scripts/test-d1-restore-attestation.mjs
+
 
       - id: approval
         name: Validate explicit preflight or apply approval

@@ -63,4 +63,5 @@ jobs:
             exit 1
           fi
           git commit -m "security: update vulnerable frontend semver and Vite"
+          git pull --rebase origin neo/audit-hardening-2026-12-20
           git push origin HEAD:neo/audit-hardening-2026-12-20

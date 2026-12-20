@@ -376,6 +376,57 @@ describe("D1-backed Access and device proof", () => {
     expect(unsigned.status).toBe(401);
   });
 
+  it("rolls back first-device enrollment when its audit event insert fails", async () => {
+    const kid = "neo-google-enrollment-audit-" + crypto.randomUUID();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input) === "https://www.googleapis.com/oauth2/v3/certs") {
+        return new Response(JSON.stringify({ keys: [{ ...googlePublicJwk, kid, alg: "RS256" }] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("unexpected upstream", { status: 502 });
+    });
+    const googleBindings = { DB: bindings.DB, GOOGLE_OAUTH_CLIENT_IDS: "neo-browser-test-client" } as Env;
+    const challengeResponse = await worker.fetch(new Request(baseUrl + "/v1/auth/challenge", {
+      headers: { "cf-connecting-ip": "192.0.2." + crypto.randomUUID() },
+    }), googleBindings);
+    expect(challengeResponse.status).toBe(200);
+    const challenge = await challengeResponse.json() as { nonce: string };
+    const account = "google:device-enrollment-audit-failure-" + crypto.randomUUID();
+    const token = await googleIdToken(account.slice("google:".length), challenge.nonce, kid);
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    const deviceId = crypto.randomUUID().replace(/-/g, "");
+    const trigger = "fail_first_device_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.enrolled'
+       BEGIN SELECT RAISE(ABORT, 'injected first-device audit failure'); END`,
+    ).run();
+    try {
+      const response = await worker.fetch(new Request(baseUrl + "/v1/devices", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+          "x-neo-device-id": deviceId,
+          origin: baseUrl,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ label: "First browser device", platform: "browser", public_key_jwk: publicJwk, capabilities: ["chat"] }),
+      }), googleBindings);
+      expect(response.status).toBe(401);
+      const deviceRow = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE device_id=? AND account_id=?")
+        .bind(deviceId, account).first<{n:number}>();
+      expect(deviceRow?.n).toBe(0);
+      const auditRow = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=?")
+        .bind(account, deviceId).first<{n:number}>();
+      expect(auditRow?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
   it("holds second-device enrollment pending until a trusted device approves it", async () => {
     const account = "device-approval-" + crypto.randomUUID();
     const trusted = await enrolDevice(account, "First trusted device");

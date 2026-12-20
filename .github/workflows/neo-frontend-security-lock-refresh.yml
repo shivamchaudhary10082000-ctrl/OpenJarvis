@@ -1,0 +1,66 @@
+name: NEO frontend security lock refresh
+
+on:
+  push:
+    branches: [neo/audit-hardening-2026-12-20]
+    paths:
+      - ".github/workflows/neo-frontend-security-lock-refresh.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neo-frontend-security-lock-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-verify:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/audit-hardening-2026-12-20
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install pinned npm
+        run: npm install --global npm@11.19.0
+      - name: Update vulnerable semver and Vite resolutions
+        working-directory: frontend
+        run: npm update semver vite --package-lock-only --ignore-scripts
+      - name: Install exact frontend lock
+        working-directory: frontend
+        run: npm ci
+      - name: Reject unaccepted frontend advisories
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test scripts/check-audit.node-test.mjs
+          audit_status=0
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || audit_status=$?
+          cat "$RUNNER_TEMP/npm-audit.json"
+          if [ "$audit_status" -gt 1 ]; then exit "$audit_status"; fi
+          node scripts/check-audit.mjs "$RUNNER_TEMP/npm-audit.json"
+      - name: Verify frontend tests, types and production build
+        working-directory: frontend
+        run: |
+          npm test
+          npx tsc --noEmit
+          npm run build
+      - name: Commit only package-manager-generated frontend lockfile
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No frontend lockfile changes were produced."
+            exit 1
+          fi
+          git commit -m "security: update vulnerable frontend semver and Vite"
+          git push origin HEAD:neo/audit-hardening-2026-12-20

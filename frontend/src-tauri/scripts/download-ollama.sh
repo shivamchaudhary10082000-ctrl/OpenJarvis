@@ -124,11 +124,25 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        if [[ "${NEO_FORCE_PYTHON_ZIP:-0}" != "1" ]] && command -v unzip &>/dev/null; then
+        if [[ "${NEO_FORCE_PYTHON_ZIP:-0}" == "1" ]]; then
+            if command -v python &>/dev/null; then
+                echo "NEO_ZIP_EXTRACTOR=python"
+                python -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
+            elif command -v py &>/dev/null; then
+                echo "NEO_ZIP_EXTRACTOR=py"
+                py -3 -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
+            else
+                echo "Forced Python ZIP extraction requires Python 3."
+                exit 1
+            fi
+        elif command -v unzip &>/dev/null; then
+            echo "NEO_ZIP_EXTRACTOR=unzip"
             unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
         elif command -v python &>/dev/null; then
+            echo "NEO_ZIP_EXTRACTOR=python"
             python -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
         elif command -v py &>/dev/null; then
+            echo "NEO_ZIP_EXTRACTOR=py"
             py -3 -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
         else
             echo "ZIP extraction requires unzip or Python 3."

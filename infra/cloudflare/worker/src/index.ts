@@ -537,9 +537,10 @@ async function route(req: Request, env: Env): Promise<Response> {
           .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt),
         env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,CASE WHEN approval_status='approved' THEN 'device.enrolled' ELSE 'device.enrollment.pending' END,? FROM devices WHERE device_id=? AND account_id=? AND changes()=1")
           .bind(enrollmentAuditId, claims.sub, deviceId, createdAt, deviceId, claims.sub),
-      ]);
+      ]).catch(() => null);
+      if (!enrollmentResults) return fail(500, "device_enrollment_failed", "Device enrollment could not be committed safely");
       if (enrollmentResults[0].meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
-      if (enrollmentResults[1].meta.changes !== 1) throw new Error("Device enrollment has no matching audit event");
+      if (enrollmentResults[1].meta.changes !== 1) return fail(500, "device_enrollment_audit_failed", "Device enrollment audit could not be committed safely");
       const created = await env.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?").bind(deviceId, claims.sub).first<{approval_status:"pending"|"approved"|"rejected"}>();
       const approvalStatus = created?.approval_status || "pending";
       if (approvalStatus === "approved" && x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
@@ -604,9 +605,10 @@ async function route(req: Request, env: Env): Promise<Response> {
         updateStatement,
         env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
           .bind(auditEventId,account,targetId,action === "approve" ? "device.approved" : "device.rejected",timestamp),
-      ]);
+      ]).catch(() => null);
+      if (!transitionResults) return fail(500, "device_approval_failed", "Device approval transition could not be committed safely");
       if (transitionResults[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
-      if (transitionResults[1].meta.changes !== 1) throw new Error("Device approval transition has no matching audit event");
+      if (transitionResults[1].meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device approval audit could not be committed safely");
       return json({ device_id: targetId, status: action === "approve" ? "approved" : "rejected", reviewed_by_device_id: device.device_id });
     }
     const revoke = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})$/);
@@ -620,9 +622,10 @@ async function route(req: Request, env: Env): Promise<Response> {
           .bind(revokeAuditId,account,revoke[1],"device.revoked",revokedAt),
         env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE event_id=? AND account_id=? AND device_id=? AND event_type='device.revoked')")
           .bind(revokedAt,revoke[1],account,revokeAuditId,account,revoke[1]),
-      ]);
+      ]).catch(() => null);
+      if (!revokeResults) return fail(500,"device_revocation_failed","Device revocation could not be committed safely");
       if (!revokeResults[0].meta.changes) return fail(404,"not_found","Device not found");
-      if (revokeResults[1].meta.changes !== 1) throw new Error("Device revocation has no matching audit event");
+      if (revokeResults[1].meta.changes !== 1) return fail(500,"device_revocation_audit_failed","Device revocation audit could not be committed safely");
       return new Response(null,{status:204,headers:{...apiSecurityHeaders,"cache-control":"no-store"}});
     }
     if (path === "/devices/key-agreement" && req.method === "POST") {

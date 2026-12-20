@@ -564,6 +564,72 @@ describe("D1-backed Access and device proof", () => {
     expect(repeated.status).toBe(409);
   });
 
+  it("rolls back trusted-device enrollment when its audit event insert fails", async () => {
+    const account = "trusted-device-enrollment-audit-failure-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const label = "Audit rollback " + crypto.randomUUID();
+    const trigger = "fail_trusted_enrollment_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.enrollment.pending'
+       BEGIN SELECT RAISE(ABORT, 'injected trusted-device enrollment audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(trusted, "/v1/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          label, platform: "browser",
+          public_key_jwk: await crypto.subtle.exportKey("jwk", (await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+          )).publicKey),
+          capabilities: ["chat"],
+        }),
+      });
+      expect(response.status).toBe(500);
+      const device = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM devices WHERE account_id=? AND label=?",
+      ).bind(account, label).first<{n:number}>();
+      expect(device?.n).toBe(0);
+      const audit = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND event_type='device.enrollment.pending'",
+      ).bind(account).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
+  it("rolls back device rejection when its audit event insert fails", async () => {
+    const account = "device-rejection-audit-failure-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const pending = await enrolDevice(account, "Pending device", ["cpu"], false);
+    const trigger = "fail_device_rejection_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.rejected'
+       BEGIN SELECT RAISE(ABORT, 'injected device rejection audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(trusted, "/v1/devices/" + pending.id + "/reject", { method: "POST", body: "{}" });
+      expect(response.status).toBe(500);
+      const stored = await bindings.DB.prepare(
+        "SELECT approval_status,rejected_at,rejected_by_device_id FROM devices WHERE device_id=? AND account_id=?",
+      ).bind(pending.id, account).first<{approval_status:string;rejected_at:number|null;rejected_by_device_id:string|null}>();
+      expect(stored).toMatchObject({
+        approval_status: "pending",
+        rejected_at: null,
+        rejected_by_device_id: null,
+      });
+      const audit = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.rejected'",
+      ).bind(account, pending.id).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
   it("rolls back device approval when its audit event insert fails", async () => {
     const account = "device-approval-audit-failure-" + crypto.randomUUID();
     const trusted = await enrolDevice(account, "Trusted owner");

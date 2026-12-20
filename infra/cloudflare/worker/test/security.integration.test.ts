@@ -564,6 +564,36 @@ describe("D1-backed Access and device proof", () => {
     expect(repeated.status).toBe(409);
   });
 
+  it("enrolls a new device from an authenticated trusted device with a distinct server ID and audit event", async () => {
+    const account = "trusted-device-enrollment-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const label = "New trusted enrollment " + crypto.randomUUID();
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+    );
+    const response = await call(trusted, "/v1/devices", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        label, platform: "browser",
+        public_key_jwk: await crypto.subtle.exportKey("jwk", pair.publicKey),
+        capabilities: ["chat"],
+      }),
+    });
+    expect(response.status).toBe(201);
+    const result = await response.json() as { device_id:string; account_id:string; status:string };
+    expect(result).toMatchObject({ account_id: account, status: "pending" });
+    expect(result.device_id).not.toBe(trusted.id);
+    const stored = await bindings.DB.prepare(
+      "SELECT approval_status,label FROM devices WHERE device_id=? AND account_id=?",
+    ).bind(result.device_id, account).first<{approval_status:string;label:string}>();
+    expect(stored).toMatchObject({ approval_status: "pending", label });
+    const audit = await bindings.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.enrollment.pending'",
+    ).bind(account, result.device_id).first<{n:number}>();
+    expect(audit?.n).toBe(1);
+  });
+
   it("rolls back trusted-device enrollment when its audit event insert fails", async () => {
     const account = "trusted-device-enrollment-audit-failure-" + crypto.randomUUID();
     const trusted = await enrolDevice(account, "Trusted owner");

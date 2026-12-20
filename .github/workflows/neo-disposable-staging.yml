@@ -53,6 +53,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Test restore attestation gate
+        run: node --test infra/cloudflare/worker/scripts/test-d1-restore-attestation.mjs
+
 
       - name: Validate deployment credentials and identity configuration
         shell: bash
@@ -561,6 +564,34 @@ jobs:
       - name: Show current remote migration state
         working-directory: infra/cloudflare/worker
         run: npx wrangler d1 migrations list neo-staging-db --remote --config ../wrangler.disposable.toml
+
+      - name: Require exactly migrations 0001-0012 pending state before applying 0013
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute neo-staging-db --remote --json --command "SELECT name FROM d1_migrations ORDER BY id" --config ../wrangler.disposable.toml > /tmp/neo-d1-before-migrations.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const value=JSON.parse(fs.readFileSync("/tmp/neo-d1-before-migrations.json","utf8"));
+          const names=[];
+          const visit=(item)=>{
+            if(!item||typeof item!=="object")return;
+            if(typeof item.name==="string" && /^\\d{4}_.+\\.sql$/.test(item.name)) names.push(item.name);
+            for(const child of Object.values(item))visit(child);
+          };
+          visit(value);
+          const expected=[
+            "0001_neo_core.sql","0002_device_request_nonces.sql","0003_task_capabilities.sql",
+            "0004_api_rate_limits.sql","0005_provider_spend_limits.sql","0006_provider_spend_settlement_guard.sql",
+            "0007_offline_idempotency.sql","0008_provider_token_budgets.sql","0009_enforce_settled_token_budgets.sql",
+            "0010_oidc_login_challenges.sql","0011_browser_sessions.sql","0012_immutable_terminal_provider_reservations.sql"
+          ];
+          if(JSON.stringify(names)!==JSON.stringify(expected)){
+            throw new Error("Refusing apply: expected exactly migrations 0001-0012 already applied, with 0013 as the only pending migration; got "+JSON.stringify(names));
+          }
+          console.log("Pre-apply migration ledger verified: exactly 0001-0012 applied; 0013 is the sole pending migration.");
+          NODE
       
       - name: Materialize read-only recovery D1 config
         shell: bash
@@ -658,14 +689,22 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run_id" > /tmp/neo-d1-baseline-run.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const r=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));
+          BACKUP_RUN_ID="$backup_run_id" BASELINE_RUN_ID="$baseline_run_id" node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import { validateRestoreRunMetadata } from "./infra/cloudflare/worker/scripts/verify-d1-restore-attestation.mjs";
+          const backup=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));
           const baseline=JSON.parse(fs.readFileSync("/tmp/neo-d1-baseline-run.json","utf8"));
-          if(r.path!==".github/workflows/neo-encrypted-d1-backup.yml")throw new Error("Restore attestation references a run that is not the encrypted D1 backup workflow");
-          if(r.conclusion!=="success"||r.status!=="completed")throw new Error("Referenced encrypted backup run did not succeed");
-          if(r.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(r.event))throw new Error("Referenced backup run was not created on the engineering branch by an allowed event");
-          if(baseline.path!==".github/workflows/neo-disposable-staging.yml"||baseline.conclusion!=="success"||baseline.status!=="completed"||baseline.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(baseline.event))throw new Error("Source schema baseline does not reference a successful disposable migration workflow on the engineering branch");
-          if(!baseline.completed_at||Date.parse(r.created_at)<=Date.parse(baseline.completed_at))throw new Error("Encrypted backup predates the latest recorded remote schema migration; create and restore a fresh backup first");
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, "backup_commit="+r.head_sha+"\nbackup_attempt="+r.run_attempt+"\nbaseline_completed_at="+baseline.completed_at+"\n");
+          const verified=validateRestoreRunMetadata({
+            backup,
+            baseline,
+            expectedBackupRunId: process.env.BACKUP_RUN_ID,
+            expectedBaselineRunId: process.env.BASELINE_RUN_ID,
+          });
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,
+            "backup_commit="+verified.backupCommit+"\n"+
+            "backup_attempt="+verified.backupAttempt+"\n"+
+            "baseline_completed_at="+verified.baselineCompletedAt+"\n");
+          NODE
           NODE
 
       - name: Download the exact backup artifact cited by restore attestation
@@ -715,6 +754,52 @@ jobs:
         working-directory: infra/cloudflare/worker
         run: npx wrangler d1 migrations apply neo-staging-db --remote --config ../wrangler.disposable.toml
 
+      - name: Verify migration 0013 is the only newly applied migration
+        if: steps.approval.outputs.apply == 'true' && steps.backup.outputs.ready == 'true'
+        working-directory: infra/cloudflare/worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute neo-staging-db --remote --json --command "SELECT name FROM d1_migrations ORDER BY id" --config ../wrangler.disposable.toml > /tmp/neo-d1-after-migrations.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const value=JSON.parse(fs.readFileSync("/tmp/neo-d1-after-migrations.json","utf8"));
+          const names=[];
+          const visit=(item)=>{
+            if(!item||typeof item!=="object")return;
+            if(typeof item.name==="string" && /^\\d{4}_.+\\.sql$/.test(item.name)) names.push(item.name);
+            for(const child of Object.values(item))visit(child);
+          };
+          visit(value);
+          const expected=[
+            "0001_neo_core.sql","0002_device_request_nonces.sql","0003_task_capabilities.sql",
+            "0004_api_rate_limits.sql","0005_provider_spend_limits.sql","0006_provider_spend_settlement_guard.sql",
+            "0007_offline_idempotency.sql","0008_provider_token_budgets.sql","0009_enforce_settled_token_budgets.sql",
+            "0010_oidc_login_challenges.sql","0011_browser_sessions.sql","0012_immutable_terminal_provider_reservations.sql",
+            "0013_trusted_device_approval.sql"
+          ];
+          if(JSON.stringify(names)!==JSON.stringify(expected)){
+            throw new Error("Post-apply migration ledger mismatch: "+JSON.stringify(names));
+          }
+          console.log("Post-apply migration ledger verified: exactly 0001-0013 applied.");
+          NODE
+          npx wrangler d1 execute neo-staging-db --remote --json --command "SELECT name FROM pragma_table_info('devices') WHERE name IN ('approval_status','approved_at','approved_by_device_id','rejected_at','rejected_by_device_id')" --config ../wrangler.disposable.toml > /tmp/neo-d1-approval-columns.json
+          npx wrangler d1 execute neo-staging-db --remote --json --command "SELECT name FROM sqlite_master WHERE type='index' AND name='devices_by_account_approval'" --config ../wrangler.disposable.toml > /tmp/neo-d1-approval-index.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const read=p=>JSON.parse(fs.readFileSync(p,"utf8"));
+          const names=[];
+          const visit=(item)=>{if(!item||typeof item!=="object")return;if(typeof item.name==="string")names.push(item.name);for(const child of Object.values(item))visit(child);};
+          visit(read("/tmp/neo-d1-approval-columns.json"));
+          const expected=["approval_status","approved_at","approved_by_device_id","rejected_at","rejected_by_device_id"];
+          for(const name of expected)if(!names.includes(name))throw new Error("Missing migration 0013 device column: "+name);
+          const indexes=[];
+          const visitIndex=(item)=>{if(!item||typeof item!=="object")return;if(typeof item.name==="string")indexes.push(item.name);for(const child of Object.values(item))visitIndex(child);};
+          visitIndex(read("/tmp/neo-d1-approval-index.json"));
+          if(!indexes.includes("devices_by_account_approval"))throw new Error("Migration 0013 approval index missing");
+          console.log("Migration 0013 columns and devices_by_account_approval index verified.");
+          NODE
+
       - name: Verify final migration state and critical schema objects
         if: steps.approval.outputs.apply == 'true' && steps.backup.outputs.ready == 'true'
         working-directory: infra/cloudflare/worker
@@ -743,7 +828,7 @@ jobs:
       - name: Cleanup ephemeral D1 export and verification files
         if: always()
         run: |
-          rm -f /tmp/neo-staging-pre-migration.sql /tmp/neo-d1-export.log /tmp/neo-d1-info.json /tmp/neo-d1-bookmark.json /tmp/neo-d1-schema.json /tmp/neo-d1-triggers.json /tmp/neo-d1-session-indexes.json
+          rm -f /tmp/neo-staging-pre-migration.sql /tmp/neo-d1-export.log /tmp/neo-d1-info.json /tmp/neo-d1-bookmark.json /tmp/neo-d1-before-migrations.json /tmp/neo-d1-after-migrations.json /tmp/neo-d1-approval-columns.json /tmp/neo-d1-approval-index.json /tmp/neo-d1-schema.json /tmp/neo-d1-triggers.json /tmp/neo-d1-session-indexes.json
 
       - name: Cleanup backup attestation download
         if: always()

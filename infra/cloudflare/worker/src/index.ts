@@ -531,13 +531,17 @@ async function route(req: Request, env: Env): Promise<Response> {
         return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled" }, 200);
       }
       const createdAt = now();
-      const inserted = await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status, approved_at) SELECT ?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN 'pending' ELSE 'approved' END,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN NULL ELSE ? END")
-        .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt).run();
-      if (inserted.meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
+      const enrollmentAuditId = id();
+      const enrollmentResults = await env.DB.batch([
+        env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status, approved_at) SELECT ?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN 'pending' ELSE 'approved' END,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN NULL ELSE ? END")
+          .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt),
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,CASE WHEN approval_status='approved' THEN 'device.enrolled' ELSE 'device.enrollment.pending' END,? FROM devices WHERE device_id=? AND account_id=? AND changes()=1")
+          .bind(enrollmentAuditId, claims.sub, deviceId, createdAt, deviceId, claims.sub),
+      ]);
+      if (enrollmentResults[0].meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
+      if (enrollmentResults[1].meta.changes !== 1) throw new Error("Device enrollment has no matching audit event");
       const created = await env.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?").bind(deviceId, claims.sub).first<{approval_status:"pending"|"approved"|"rejected"}>();
       const approvalStatus = created?.approval_status || "pending";
-      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)")
-        .bind(id(), claims.sub, deviceId, approvalStatus === "approved" ? "device.enrolled" : "device.enrollment.pending", createdAt).run();
       if (approvalStatus === "approved" && x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
         const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
         return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 201, {
@@ -582,16 +586,8 @@ async function route(req: Request, env: Env): Promise<Response> {
       const deviceId = req.headers.get("x-neo-device-id") || id().replace(/-/g,"");
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) return fail(400,"invalid_device","Invalid device id");
       const createdAt = now();
-      const enrollmentAuditId = id();
-      const enrollmentResults = await env.DB.batch([
-        env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')")
-          .bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt),
-        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
-          .bind(enrollmentAuditId,account,deviceId,"device.enrollment.pending",createdAt),
-      ]);
-      if (enrollmentResults[0].meta.changes !== 1 || enrollmentResults[1].meta.changes !== 1) {
-        throw new Error("Device enrollment and audit event were not committed together");
-      }
+      await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')").bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt).run();
+      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,deviceId,"device.enrollment.pending",createdAt).run();
       return json({ device_id: deviceId, account_id: account, status: "pending" },201);
     }
     const approval = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})\/(approve|reject)$/);

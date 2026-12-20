@@ -6,7 +6,7 @@
 
 ## Current state
 
-- **Migration chain:** all 13 checked-in migration files pass the isolated SQLite rehearsal.
+- **Migration chain:** 13/13 migration files pass the isolated SQLite rehearsal; all 13 checked-in migration files are listed below.
 - **Application staging D1:** `neo-staging-db` / `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
 - **Recovery D1:** `neo-staging-recovery-test` / `a426343d-7c85-4441-a46a-7b7cead38ceb`.
 - **Applied migrations:** 0001–0013 are applied to the application staging D1. GitHub Actions run [50567111870](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/50567111870) verified the pre-apply ledger (0001–0012), applied only 0013, then verified the exact final ledger 0001–0013 and the five device-approval columns plus `devices_by_account_approval`.

@@ -587,8 +587,16 @@ async function route(req: Request, env: Env): Promise<Response> {
       const deviceId = req.headers.get("x-neo-device-id") || id().replace(/-/g,"");
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) return fail(400,"invalid_device","Invalid device id");
       const createdAt = now();
-      await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')").bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt).run();
-      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,deviceId,"device.enrollment.pending",createdAt).run();
+      const enrollmentAuditId = id();
+      const enrollmentResults = await env.DB.batch([
+        env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')")
+          .bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt),
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+          .bind(enrollmentAuditId,account,deviceId,"device.enrollment.pending",createdAt),
+      ]).catch(() => null);
+      if (!enrollmentResults) return fail(500, "device_enrollment_failed", "Device enrollment could not be committed safely");
+      if (enrollmentResults[0].meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry");
+      if (enrollmentResults[1].meta.changes !== 1) return fail(500, "device_enrollment_audit_failed", "Device enrollment audit could not be committed safely");
       return json({ device_id: deviceId, account_id: account, status: "pending" },201);
     }
     const approval = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})\/(approve|reject)$/);

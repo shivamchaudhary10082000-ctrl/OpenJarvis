@@ -649,6 +649,8 @@ jobs:
         if: steps.approval.outputs.apply == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          BACKUP_RUN_ID: ${{ steps.approval.outputs.backup_run_id }}
+          BASELINE_RUN_ID: ${{ steps.approval.outputs.baseline_run_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -666,14 +668,19 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run_id" > /tmp/neo-d1-baseline-run.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const r=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));
+          import { validateRestoreRunMetadata } from "./infra/cloudflare/worker/scripts/verify-d1-restore-attestation.mjs";
+          const backup=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));
           const baseline=JSON.parse(fs.readFileSync("/tmp/neo-d1-baseline-run.json","utf8"));
-          if(r.path!==".github/workflows/neo-encrypted-d1-backup.yml")throw new Error("Restore attestation references a run that is not the encrypted D1 backup workflow");
-          if(r.conclusion!=="success"||r.status!=="completed")throw new Error("Referenced encrypted backup run did not succeed");
-          if(r.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(r.event))throw new Error("Referenced backup run was not created on the engineering branch by an allowed event");
-          if(baseline.path!==".github/workflows/neo-disposable-staging.yml"||baseline.conclusion!=="success"||baseline.status!=="completed"||baseline.head_branch!=="neo/foundation-architecture"||!["push","workflow_dispatch"].includes(baseline.event))throw new Error("Source schema baseline does not reference a successful disposable migration workflow on the engineering branch");
-          if(!baseline.completed_at||Date.parse(r.created_at)<=Date.parse(baseline.completed_at))throw new Error("Encrypted backup predates the latest recorded remote schema migration; create and restore a fresh backup first");
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, "backup_commit="+r.head_sha+"\nbackup_attempt="+r.run_attempt+"\nbaseline_completed_at="+baseline.completed_at+"\n");
+          const verified=validateRestoreRunMetadata({
+            backup,
+            baseline,
+            expectedBackupRunId: process.env.BACKUP_RUN_ID,
+            expectedBaselineRunId: process.env.BASELINE_RUN_ID,
+          });
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,
+            "backup_commit="+verified.backupCommit+"\n"+
+            "backup_attempt="+verified.backupAttempt+"\n"+
+            "baseline_completed_at="+verified.baselineCompletedAt+"\n");
           NODE
 
       - name: Download the exact backup artifact cited by restore attestation

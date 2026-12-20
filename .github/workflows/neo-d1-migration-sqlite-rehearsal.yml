@@ -3,7 +3,7 @@ name: NEO exact D1 migration SQLite rehearsal
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [main, neo/foundation-architecture]
     paths:
       - "infra/cloudflare/migrations/*.sql"
       - ".github/workflows/neo-d1-migration-sqlite-rehearsal.yml"

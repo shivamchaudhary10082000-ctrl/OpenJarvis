@@ -124,7 +124,7 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        if command -v unzip &>/dev/null; then
+        if [[ "${NEO_FORCE_PYTHON_ZIP:-0}" != "1" ]] && command -v unzip &>/dev/null; then
             unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
         elif command -v python &>/dev/null; then
             python -m zipfile -e "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"

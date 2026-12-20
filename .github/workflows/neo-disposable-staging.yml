@@ -577,7 +577,7 @@ jobs:
           const names=[];
           const visit=(item)=>{
             if(!item||typeof item!=="object")return;
-            if(typeof item.name==="string" && /^\\d{4}_.+\\.sql$/.test(item.name)) names.push(item.name);
+            if(typeof item.name==="string" && /^\d{4}_.+\.sql$/.test(item.name)) names.push(item.name);
             for(const child of Object.values(item))visit(child);
           };
           visit(value);
@@ -687,8 +687,6 @@ jobs:
           echo "baseline_run_id=$baseline_run_id" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$backup_run_id" > /tmp/neo-backup-run.json
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run_id" > /tmp/neo-d1-baseline-run.json
-          node --input-type=module <<'NODE'
-          import fs from "node:fs";
           BACKUP_RUN_ID="$backup_run_id" BASELINE_RUN_ID="$baseline_run_id" node --input-type=module <<'NODE'
           import fs from "node:fs";
           import { validateRestoreRunMetadata } from "./infra/cloudflare/worker/scripts/verify-d1-restore-attestation.mjs";
@@ -704,7 +702,6 @@ jobs:
             "backup_commit="+verified.backupCommit+"\n"+
             "backup_attempt="+verified.backupAttempt+"\n"+
             "baseline_completed_at="+verified.baselineCompletedAt+"\n");
-          NODE
           NODE
 
       - name: Download the exact backup artifact cited by restore attestation
@@ -767,7 +764,7 @@ jobs:
           const names=[];
           const visit=(item)=>{
             if(!item||typeof item!=="object")return;
-            if(typeof item.name==="string" && /^\\d{4}_.+\\.sql$/.test(item.name)) names.push(item.name);
+            if(typeof item.name==="string" && /^\d{4}_.+\.sql$/.test(item.name)) names.push(item.name);
             for(const child of Object.values(item))visit(child);
           };
           visit(value);

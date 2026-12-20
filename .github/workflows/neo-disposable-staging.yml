@@ -649,8 +649,6 @@ jobs:
         if: steps.approval.outputs.apply == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BACKUP_RUN_ID: ${{ steps.approval.outputs.backup_run_id }}
-          BASELINE_RUN_ID: ${{ steps.approval.outputs.baseline_run_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -666,7 +664,7 @@ jobs:
           echo "baseline_run_id=$baseline_run_id" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$backup_run_id" > /tmp/neo-backup-run.json
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run_id" > /tmp/neo-d1-baseline-run.json
-          node --input-type=module <<'NODE'
+          BACKUP_RUN_ID="$backup_run_id" BASELINE_RUN_ID="$baseline_run_id" node --input-type=module <<'NODE'
           import fs from "node:fs";
           import { validateRestoreRunMetadata } from "./infra/cloudflare/worker/scripts/verify-d1-restore-attestation.mjs";
           const backup=JSON.parse(fs.readFileSync("/tmp/neo-backup-run.json","utf8"));

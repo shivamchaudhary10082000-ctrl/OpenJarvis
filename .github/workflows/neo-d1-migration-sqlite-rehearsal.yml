@@ -52,7 +52,7 @@ jobs:
           baseline = open("infra/cloudflare/D1_MIGRATION_BASELINE.md", encoding="utf-8").read()
           assert all(f"`{name}`" in baseline for name in migration_files), "Baseline document does not list every exact migration"
           assert "13/13 migration files pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the exact 13-file isolated rehearsal result"
-          assert "all 13 checked-in migration files pass the isolated SQLite rehearsal" in baseline, "Baseline must record the complete migration rehearsal"
+          assert "all 13 checked-in migration files are listed below" in baseline, "Baseline must list the exact migration allow-list"
           assert "**Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
           assert "APPLY_0001_0013" in gate, "Migration approval label is not aligned to 0013"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"

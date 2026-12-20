@@ -384,6 +384,11 @@ describe("D1-backed Access and device proof", () => {
           status: 200, headers: { "content-type": "application/json" },
         });
       }
+      if (String(input) === issuer + "/cdn-cgi/access/certs") {
+        return new Response(JSON.stringify({ keys: [accessPublicJwk] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
       return new Response("unexpected upstream", { status: 502 });
     });
     const googleBindings = { DB: bindings.DB, GOOGLE_OAUTH_CLIENT_IDS: "neo-browser-test-client" } as Env;

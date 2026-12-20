@@ -21,8 +21,9 @@ test("rejects mismatched IDs and malformed backup identity",()=>{const x=base();
 test("workflow passes attested run IDs to the validator and uses updated_at",()=>{
  const workflowPath=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"../../../../.github/workflows/neo-disposable-staging.yml");
  const workflow=fs.readFileSync(workflowPath,"utf8");
- assert.match(workflow,/BACKUP_RUN_ID="\\$backup_run_id" BASELINE_RUN_ID="\\$baseline_run_id" node --input-type=module/);
- assert.match(workflow,/validateRestoreRunMetadata/);
- assert.doesNotMatch(workflow,/baseline\\.completed_at/);
- assert.doesNotMatch(workflow,/steps\\.approval\\.outputs\\.(backup_run_id|baseline_run_id)/);
+ assert.ok(workflow.includes('BACKUP_RUN_ID="$backup_run_id" BASELINE_RUN_ID="$baseline_run_id" node --input-type=module'));
+ assert.ok(workflow.includes("validateRestoreRunMetadata"));
+ assert.ok(!workflow.includes("baseline.completed_at"));
+ assert.ok(!workflow.includes("steps.approval.outputs.backup_run_id"));
+ assert.ok(!workflow.includes("steps.approval.outputs.baseline_run_id"));
 });

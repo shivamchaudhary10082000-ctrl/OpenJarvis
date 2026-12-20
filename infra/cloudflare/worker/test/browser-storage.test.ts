@@ -1,0 +1,266 @@
+import "fake-indexeddb/auto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NeoDeviceClient } from "../../clients/web/neo-client";
+import { ecdhPublicKeyFingerprint } from "../../clients/web/neo-key-agreement";
+
+// Node's WebCrypto CryptoKey is not structured-cloneable in every Node runtime,
+// while real browsers support storing CryptoKey in IndexedDB. Preserve CryptoKey
+// references in this fake IndexedDB adapter; plain data still uses structuredClone.
+const nativeStructuredClone = globalThis.structuredClone.bind(globalThis);
+globalThis.structuredClone = ((value: unknown, options?: StructuredSerializeOptions) => {
+  try {
+    return nativeStructuredClone(value, options);
+  } catch (error) {
+    if (!(error instanceof DOMException) || error.name !== "DataCloneError") throw error;
+    const clone = (item: any): any => {
+      if (item && typeof item === "object" && item.constructor?.name === "CryptoKey") return item;
+      if (Array.isArray(item)) return item.map(clone);
+      if (item && Object.getPrototypeOf(item) === Object.prototype) {
+        return Object.fromEntries(Object.entries(item).map(([key, nested]) => [key, clone(nested)]));
+      }
+      return item;
+    };
+    return clone(value);
+  }
+}) as typeof structuredClone;
+
+const account = () => "browser-test-account-" + crypto.randomUUID();
+const token = async () => "test-access-token";
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("browser IndexedDB persistence and recovery", () => {
+  it("persists a non-exportable device identity across client reconstruction and isolates accounts", async () => {
+    const scope = account();
+    const first = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const second = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const otherAccount = await NeoDeviceClient.create("https://neo.test", token, account());
+
+    expect(first.deviceId).toBe(second.deviceId);
+    expect(first.deviceId).not.toBe(otherAccount.deviceId);
+  });
+
+  it("recovers an encrypted memory cache after a simulated offline restart", async () => {
+    const scope = account();
+    const client = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const record = {
+      memory_id: "memory-1",
+      revision: 1,
+      trust_state: "approved",
+      updated_at: 100,
+      payload_ciphertext: "ciphertext-only",
+      payload_nonce: "nonce",
+      key_version: 1,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      records: [record],
+      next_cursor: "opaque-cursor",
+    }), { status: 200, headers: { "content-type": "application/json" } })));
+
+    const online = await client.syncMemory();
+    expect(online.records).toEqual([record]);
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const recoveredClient = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const offline = await recoveredClient.syncMemory();
+    expect(offline.offline).toBe(true);
+    expect(offline.records).toEqual([record]);
+  });
+
+  it("replays durable ciphertext outbox entries after reconstruction and keeps account scopes separate", async () => {
+    const scope = account();
+    const first = await NeoDeviceClient.create("https://neo.test", token, scope);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const queued = await first.createMemory({
+      memory_id: "memory-offline",
+      payload_ciphertext: "encrypted-content",
+      payload_nonce: "nonce",
+      key_version: 1,
+    });
+    expect(queued).toMatchObject({ status: "queued_offline", kind: "memory.create" });
+
+    const recovered = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const isolated = await NeoDeviceClient.create("https://neo.test", token, account());
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ memory_id: "memory-offline" }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await isolated.flushOutbox()).toMatchObject({ sent: 0, remaining: 0 });
+    expect(await recovered.flushOutbox()).toMatchObject({ sent: 1, remaining: 0, blocked_on: null });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(init.headers).get("idempotency-key")).toBeTruthy();
+    const bodyBytes = init.body instanceof Uint8Array ? init.body : new Uint8Array(init.body as ArrayBuffer);
+    const body = JSON.parse(new TextDecoder().decode(bodyBytes)) as Record<string, unknown>;
+    expect(body).toMatchObject({ payload_ciphertext: "encrypted-content", payload_nonce: "nonce" });
+    expect(body).not.toHaveProperty("plaintext");
+  });
+
+  it("supports Cloudflare Access cookie sessions without a JavaScript token callback", async () => {
+    const client = await NeoDeviceClient.create("https://neo.test", undefined, account());
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.request("/health");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBeNull();
+    expect(fetchMock.mock.calls[0][1]?.credentials).toBe("same-origin");
+  });
+
+  it("resolves the account scope from the authenticated same-origin session bootstrap", async () => {
+    const subject = account();
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      JSON.stringify({ account_id: subject }),
+      { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(NeoDeviceClient.resolveAccountScope("https://neo.test/")).resolves.toBe(subject);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("https://neo.test/v1/session");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.credentials).toBe("same-origin");
+    expect(init.cache).toBe("no-store");
+    expect(new Headers(init.headers).get("authorization")).toBeNull();
+  });
+
+  it("uses a fresh host token for session bootstrap without persisting it", async () => {
+    const subject = account();
+    const accessToken = vi.fn(async () => "bootstrap-only-ephemeral-token");
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      JSON.stringify({ account_id: subject }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(NeoDeviceClient.resolveAccountScope("https://neo.test", accessToken)).resolves.toBe(subject);
+
+    expect(accessToken).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization"))
+      .toBe("Bearer bootstrap-only-ephemeral-token");
+    expect(fetchMock.mock.calls[0][1]?.cache).toBe("no-store");
+  });
+
+  it("uses same-origin Access cookies for first device enrolment without a JavaScript bearer token", async () => {
+    const client = await NeoDeviceClient.create("https://neo.test", undefined, account());
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/devices/key-agreement")) {
+        const bodyText = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array);
+        const body = JSON.parse(bodyText) as { public_key_jwk: JsonWebKey };
+        return new Response(JSON.stringify({ fingerprint: await ecdhPublicKeyFingerprint(body.public_key_jwk) }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: "enrolled", session_type: "browser" }), { status: 201 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.enrol("Browser cookie device", "browser");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://neo.test/v1/devices");
+    expect(String(fetchMock.mock.calls[1][0])).toBe("https://neo.test/v1/devices/key-agreement");
+    for (const call of fetchMock.mock.calls) {
+      const init = call[1] as RequestInit;
+      expect(init.credentials).toBe("same-origin");
+      expect(new Headers(init.headers).get("authorization")).toBeNull();
+    }
+  });
+
+  it.each([401, 403])("keeps queued ciphertext intact when authentication is blocked with HTTP %s", async (status) => {
+    const client = await NeoDeviceClient.create("https://neo.test", token, account());
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const queued = await client.createMemory({
+      memory_id: "memory-auth-blocked",
+      payload_ciphertext: "encrypted-content",
+      payload_nonce: "nonce",
+      key_version: 1,
+    });
+    expect(queued).toMatchObject({ status: "queued_offline", kind: "memory.create" });
+
+    const blockedFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status }));
+    vi.stubGlobal("fetch", blockedFetch);
+    const blocked = await client.flushOutbox();
+    expect(blocked).toMatchObject({ sent: 0, remaining: 1 });
+    expect(blocked.blocked_on).toBeTruthy();
+
+    const recoveredFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 201 }));
+    vi.stubGlobal("fetch", recoveredFetch);
+    await expect(client.flushOutbox()).resolves.toMatchObject({
+      sent: 1,
+      remaining: 0,
+      blocked_on: null,
+    });
+  });
+
+  it("creates a fresh browser identity after the prior device identity is revoked and discarded", async () => {
+    const scope = account();
+    const first = await NeoDeviceClient.create("https://neo.test", token, scope);
+    const oldDeviceId = first.deviceId;
+
+    await first.discardRevokedIdentity();
+
+    const replacement = await NeoDeviceClient.create("https://neo.test", token, scope);
+    expect(replacement.deviceId).not.toBe(oldDeviceId);
+  });
+
+  it("revokes an account device through a signed DELETE request", async () => {
+    const client = await NeoDeviceClient.create("https://neo.test", token, account());
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.revokeDevice("device-to-revoke-123456");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("https://neo.test/v1/devices/device-to-revoke-123456");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("DELETE");
+    expect(new Headers(init.headers).get("x-neo-device-id")).toBe(client.deviceId);
+    expect(new Headers(init.headers).get("x-neo-signature")).toBeTruthy();
+  });
+
+  it("uses a fresh host-provided access token for enrolment and every request without persisting it", async () => {
+    const scope = account();
+    let issued = 0;
+    const accessToken = async () => `ephemeral-access-token-${++issued}`;
+    const client = await NeoDeviceClient.create("https://neo.test", accessToken, scope);
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/devices/key-agreement")) {
+        const bodyText = typeof init?.body === "string" ? init.body : new TextDecoder().decode(init?.body as Uint8Array);
+        const body = JSON.parse(bodyText) as { public_key_jwk: JsonWebKey };
+        return new Response(JSON.stringify({ fingerprint: await ecdhPublicKeyFingerprint(body.public_key_jwk) }), { status: 200 });
+      }
+      if (String(input).endsWith("/devices")) return new Response(JSON.stringify({ status: "enrolled" }), { status: 201 });
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await client.enrol("Android token device", "android");
+    await client.request("/health");
+    await client.request("/health");
+
+    expect(issued).toBe(4);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (let index = 0; index < 4; index++) {
+      expect(new Headers(fetchMock.mock.calls[index][1]?.headers).get("authorization"))
+        .toBe("Bearer ephemeral-access-token-" + (index + 1));
+    }
+
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("neo-device-identity", 3);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const stores = Array.from(db.objectStoreNames);
+      const tx = db.transaction(stores, "readonly");
+      const values = await Promise.all(stores.map((storeName) => new Promise<unknown[]>((resolve, reject) => {
+        const request = tx.objectStore(storeName).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      })));
+      expect(JSON.stringify(values)).not.toContain("ephemeral-access-token-");
+    } finally {
+      db.close();
+    }
+  });
+});

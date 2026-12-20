@@ -1,0 +1,3 @@
+Explicit staging-only deployment trigger.
+Target: neo-api-disposable-staging
+No D1 migration is authorized by this marker.

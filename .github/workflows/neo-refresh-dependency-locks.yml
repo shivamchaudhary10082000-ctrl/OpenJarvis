@@ -1,0 +1,114 @@
+name: NEO dependency lockfile refresh
+
+on:
+  push:
+    branches:
+      - neo/foundation-architecture
+    paths:
+      - ".github/workflows/neo-refresh-dependency-locks.yml"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "frontend/src-tauri/Cargo.toml"
+      - "frontend/src-tauri/Cargo.lock"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neo-dependency-lock-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-verify:
+    # The bot's lockfile commit must not start a second refresh cycle.
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/foundation-architecture
+
+      - name: Set up Node and exact npm toolchain
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install reviewed npm version
+        run: npm install --global npm@11.19.0
+
+      - name: Regenerate frontend lockfile with npm
+        working-directory: frontend
+        run: npm update dompurify --package-lock-only --ignore-scripts
+
+      - name: Install frontend dependencies from regenerated lock
+        working-directory: frontend
+        run: npm ci
+
+      - name: Enforce existing frontend audit policy
+        working-directory: frontend
+        run: |
+          node --test scripts/check-audit.node-test.mjs
+          audit_status=0
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || audit_status=$?
+          cat "$RUNNER_TEMP/npm-audit.json"
+          if [ "$audit_status" -gt 1 ]; then
+            exit "$audit_status"
+          fi
+          node scripts/check-audit.mjs "$RUNNER_TEMP/npm-audit.json"
+
+      - name: Verify frontend tests, types and production build
+        working-directory: frontend
+        run: |
+          npm test
+          npx tsc --noEmit
+          npm run build
+
+      - name: Install reviewed Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.0
+
+      - name: Regenerate backend and Tauri lockfiles with Cargo
+        run: |
+          cargo update --manifest-path rust/Cargo.toml -p pin-project-lite
+          cargo update --manifest-path frontend/src-tauri/Cargo.toml -p pin-project-lite
+
+      - name: Install the reviewed cargo-deny version
+        run: |
+          if ! cargo deny --version 2>/dev/null | grep -qx 'cargo-deny 0.21.0'; then
+            cargo install cargo-deny --version 0.21.0 --locked --force
+          fi
+
+      - name: Verify backend and Tauri advisories without suppressions
+        run: |
+          set -euo pipefail
+          for item in "rust/Cargo.toml:rust/Cargo.lock" "frontend/src-tauri/Cargo.toml:frontend/src-tauri/Cargo.lock"; do
+            manifest="${item%%:*}"
+            lockfile="${item#*:}"
+            config="$RUNNER_TEMP/deny-$(basename "$(dirname "$manifest")").toml"
+            python scripts/security/audit_dependencies.py cargo-config --lockfile "$lockfile" --output "$config"
+            cargo deny --manifest-path "$manifest" --config "$config" --locked --format json check --audit-compatible-output advisories sources
+          done
+
+      - name: Confirm the vulnerable and yanked versions are absent
+        run: |
+          ! grep -n -A2 -B1 '"node_modules/dompurify"' frontend/package-lock.json | grep -q '"version": "3.4.17"'
+          ! grep -n -A2 -B1 'name = "pin-project-lite"' rust/Cargo.lock frontend/src-tauri/Cargo.lock | grep -q 'version = "0.2.17"'
+
+      - name: Commit only package-manager-generated lockfiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package-lock.json rust/Cargo.lock frontend/src-tauri/Cargo.lock
+          if git diff --cached --quiet; then
+            echo "No lockfile changes were produced; refusing to create an empty commit."
+            exit 1
+          fi
+          git commit -m "fix(deps): refresh vulnerable and yanked lockfile entries"
+          git push origin HEAD:neo/foundation-architecture

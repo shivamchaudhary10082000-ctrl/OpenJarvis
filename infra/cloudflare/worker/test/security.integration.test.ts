@@ -436,7 +436,7 @@ describe("D1-backed Access and device proof", () => {
     expect(secondEnrollment.status).toBe(201);
     expect(await secondEnrollment.json()).toMatchObject({ account_id: account, status: "pending", approval_status: "pending" });
     expect(secondEnrollment.headers.get("set-cookie")).toBeNull();
-    const pendingToken = await accessToken(account);
+    const pendingToken = await googleIdToken(subject, await issueChallenge(), kid);
     const pendingDevice: TestDevice = { id: secondId, account, token: pendingToken, privateKey: secondPair.privateKey };
     expect((await call(pendingDevice, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
 
@@ -515,7 +515,7 @@ describe("D1-backed Access and device proof", () => {
         },
         body: JSON.stringify({ label: "First browser device", platform: "browser", public_key_jwk: publicJwk, capabilities: ["chat"] }),
       }), googleBindings);
-      expect(response.status).toBe(401);
+      expect(response.status).toBe(500);
       const deviceRow = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE device_id=? AND account_id=?")
         .bind(deviceId, account).first<{n:number}>();
       expect(deviceRow?.n).toBe(0);

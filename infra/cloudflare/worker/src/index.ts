@@ -477,7 +477,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (!path.startsWith("/")) return fail(404, "not_found", "Route not found");
   // First enrolment uses a verified identity token and binds a client-generated P-256 key.
-  if (path === "/devices" && req.method === "POST") {
+  // Requests carrying device proof belong to the authenticated trusted-device
+  // enrollment handler below; only unsigned identity-bootstrap requests enter here.
+  if (path === "/devices" && req.method === "POST" && !req.headers.has("x-neo-signature")) {
     try {
       // First enrolment must support the same cookie/assertion browser flow as
       // every subsequent signed request. A present invalid assertion fails closed.

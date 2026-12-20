@@ -469,7 +469,7 @@ describe("D1-backed Access and device proof", () => {
       headers: { cookie: "__Host-neo_session=" + secondSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
       body: "{}",
     }), googleBindings);
-    expect(revokedHeartbeat.status).toBe(403);
+    expect(revokedHeartbeat.status).toBe(401);
   });
 
   it("rolls back first-device enrollment when its audit event insert fails", async () => {

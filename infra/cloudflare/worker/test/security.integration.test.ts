@@ -376,6 +376,101 @@ describe("D1-backed Access and device proof", () => {
     expect(unsigned.status).toBe(401);
   });
 
+  it("completes nonce-bound Google sign-in across two devices with approval and revocation", async () => {
+    const kid = "neo-google-two-device-" + crypto.randomUUID();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input) === "https://www.googleapis.com/oauth2/v3/certs") {
+        return new Response(JSON.stringify({ keys: [{ ...googlePublicJwk, kid, alg: "RS256" }] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("unexpected upstream", { status: 502 });
+    });
+    const googleBindings = { DB: bindings.DB, GOOGLE_OAUTH_CLIENT_IDS: "neo-browser-test-client" } as Env;
+    const subject = "two-device-subject-" + crypto.randomUUID();
+    const account = "google:" + subject;
+    const firstId = crypto.randomUUID().replace(/-/g, "");
+    const secondId = crypto.randomUUID().replace(/-/g, "");
+    const firstPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const secondPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const firstPublicJwk = await crypto.subtle.exportKey("jwk", firstPair.publicKey);
+    const secondPublicJwk = await crypto.subtle.exportKey("jwk", secondPair.publicKey);
+
+    const issueChallenge = async () => {
+      const response = await worker.fetch(new Request(baseUrl + "/v1/auth/challenge", {
+        headers: { "cf-connecting-ip": "192.0.2." + crypto.randomUUID() },
+      }), googleBindings);
+      expect(response.status).toBe(200);
+      return (await response.json() as { nonce: string }).nonce;
+    };
+    const enroll = async (deviceId: string, publicKey: JsonWebKey, label: string) => {
+      const nonce = await issueChallenge();
+      const token = await googleIdToken(subject, nonce, kid);
+      return worker.fetch(new Request(baseUrl + "/v1/devices", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+          "x-neo-device-id": deviceId,
+          origin: baseUrl,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ label, platform: "browser", public_key_jwk: publicKey, capabilities: ["chat"] }),
+      }), googleBindings);
+    };
+
+    const firstEnrollment = await enroll(firstId, firstPublicJwk, "First trusted browser");
+    expect(firstEnrollment.status).toBe(201);
+    expect(await firstEnrollment.json()).toMatchObject({ account_id: account, status: "enrolled", session_type: "browser" });
+    const firstCookie = firstEnrollment.headers.get("set-cookie") || "";
+    expect(firstCookie).toMatch(/^__Host-neo_session=[A-Za-z0-9_-]{43};/);
+    const firstSession = firstCookie.split(";")[0].split("=")[1];
+    const firstDevice: TestDevice = { id: firstId, account, token: "", privateKey: firstPair.privateKey };
+
+    const secondEnrollment = await enroll(secondId, secondPublicJwk, "Second browser awaiting approval");
+    expect(secondEnrollment.status).toBe(201);
+    expect(await secondEnrollment.json()).toMatchObject({ account_id: account, status: "pending", approval_status: "pending" });
+    expect(secondEnrollment.headers.get("set-cookie")).toBeNull();
+    const pendingToken = await googleIdToken(subject, "unused-pending-proof", kid);
+    const pendingDevice: TestDevice = { id: secondId, account, token: pendingToken, privateKey: secondPair.privateKey };
+    expect((await call(pendingDevice, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
+
+    const approval = await worker.fetch(await signedRequest(firstDevice, "/v1/devices/" + secondId + "/approve", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + firstSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      body: "{}",
+    }), googleBindings);
+    expect(approval.status).toBe(200);
+    expect(await approval.json()).toMatchObject({ device_id: secondId, status: "approved", reviewed_by_device_id: firstId });
+
+    const secondEnrollmentAfterApproval = await enroll(secondId, secondPublicJwk, "Second approved browser");
+    expect(secondEnrollmentAfterApproval.status).toBe(200);
+    expect(await secondEnrollmentAfterApproval.json()).toMatchObject({ account_id: account, status: "enrolled", session_type: "browser" });
+    const secondCookie = secondEnrollmentAfterApproval.headers.get("set-cookie") || "";
+    expect(secondCookie).toMatch(/^__Host-neo_session=[A-Za-z0-9_-]{43};/);
+    const secondSession = secondCookie.split(";")[0].split("=")[1];
+    const secondDevice: TestDevice = { id: secondId, account, token: "", privateKey: secondPair.privateKey };
+
+    const secondHeartbeat = await worker.fetch(await signedRequest(secondDevice, "/v1/devices/heartbeat", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + secondSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      body: "{}",
+    }), googleBindings);
+    expect(secondHeartbeat.status).toBe(200);
+
+    const revoke = await worker.fetch(await signedRequest(firstDevice, "/v1/devices/" + secondId, {
+      method: "DELETE",
+      headers: { cookie: "__Host-neo_session=" + firstSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+    }), googleBindings);
+    expect(revoke.status).toBe(204);
+    const revokedHeartbeat = await worker.fetch(await signedRequest(secondDevice, "/v1/devices/heartbeat", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + secondSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      body: "{}",
+    }), googleBindings);
+    expect(revokedHeartbeat.status).toBe(403);
+  });
+
   it("rolls back first-device enrollment when its audit event insert fails", async () => {
     const kid = "neo-google-enrollment-audit-" + crypto.randomUUID();
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {

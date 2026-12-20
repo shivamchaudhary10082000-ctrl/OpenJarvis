@@ -417,6 +417,69 @@ describe("D1-backed Access and device proof", () => {
     expect(repeated.status).toBe(409);
   });
 
+  it("rolls back device approval when its audit event insert fails", async () => {
+    const account = "device-approval-audit-failure-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const pending = await enrolDevice(account, "Pending device", ["cpu"], false);
+    const trigger = "fail_device_approval_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.approved'
+       BEGIN SELECT RAISE(ABORT, 'injected device audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+      expect(response.status).toBe(500);
+      const stored = await bindings.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?")
+        .bind(pending.id, account).first<{approval_status:string}>();
+      expect(stored?.approval_status).toBe("pending");
+      const audit = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.approved'")
+        .bind(account, pending.id).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
+  it("rolls back device and browser-session revocation when its audit event insert fails", async () => {
+    const account = "device-revoke-audit-failure-" + crypto.randomUUID();
+    const device = await enrolDevice(account, "Revocation rollback device");
+    const publicKey = await bindings.DB.prepare("SELECT public_key_jwk FROM devices WHERE device_id=?")
+      .bind(device.id).first<{public_key_jwk:string}>();
+    const token = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const hash = await sha256Text(token);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const jwk = JSON.parse(publicKey!.public_key_jwk) as JsonWebKey;
+    const keyHash = await sha256Text("P-256." + jwk.x + "." + jwk.y);
+    await bindings.DB.prepare("INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(hash, device.account, device.id, keyHash, timestamp, timestamp, timestamp + 3600, timestamp + 86400).run();
+    const trigger = "fail_device_revoke_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.revoked'
+       BEGIN SELECT RAISE(ABORT, 'injected device audit failure'); END`,
+    ).run();
+    try {
+      const request = await signedRequest(device, "/v1/devices/" + device.id, {
+        method: "DELETE",
+        headers: { cookie: "__Host-neo_session=" + token, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      });
+      const response = await worker.fetch(request, bindings);
+      expect(response.status).toBe(500);
+      const storedDevice = await bindings.DB.prepare("SELECT revoked_at FROM devices WHERE device_id=? AND account_id=?")
+        .bind(device.id, account).first<{revoked_at:number|null}>();
+      expect(storedDevice?.revoked_at).toBeNull();
+      const storedSession = await bindings.DB.prepare("SELECT revoked_at FROM browser_sessions WHERE session_hash=?")
+        .bind(hash).first<{revoked_at:number|null}>();
+      expect(storedSession?.revoked_at).toBeNull();
+      const audit = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.revoked'")
+        .bind(account, device.id).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
   it("device revocation invalidates every browser session bound to that device", async () => {
     const device = await enrolDevice("session-device-revoke-" + crypto.randomUUID(), "Session device revoke");
     const publicKey = await bindings.DB.prepare("SELECT public_key_jwk FROM devices WHERE device_id=?")

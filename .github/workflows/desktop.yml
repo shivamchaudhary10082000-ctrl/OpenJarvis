@@ -94,6 +94,7 @@ jobs:
             exit 1
           }
           echo "Confirmed forced Python ZIP extraction."
+          node <<'NODE'
           const { writeFileSync } = require('node:fs');
           writeFileSync('frontend/src-tauri/tauri.arm64-test.conf.json', JSON.stringify({
             bundle: {

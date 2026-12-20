@@ -584,8 +584,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/devices" && req.method === "POST") {
       const x = await bodyJson<any>(req, env);
       if (typeof x.label !== "string" || x.label.length < 1 || x.label.length > 80 || !["android","ios","windows","macos","linux","browser","other"].includes(x.platform) || !x.public_key_jwk || x.public_key_jwk.kty !== "EC" || x.public_key_jwk.crv !== "P-256" || !isValidCapabilityList(x.capabilities)) return fail(400,"invalid_device","Invalid device registration");
-      const deviceId = req.headers.get("x-neo-device-id") || id().replace(/-/g,"");
-      if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) return fail(400,"invalid_device","Invalid device id");
+      // The authenticated x-neo-device-id identifies the trusted caller; the
+      // newly enrolled device must receive its own server-generated identifier.
+      const deviceId = id().replace(/-/g,"");
       const createdAt = now();
       const enrollmentAuditId = id();
       const enrollmentResults = await env.DB.batch([

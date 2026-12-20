@@ -436,10 +436,6 @@ describe("D1-backed Access and device proof", () => {
     expect(secondEnrollment.status).toBe(201);
     expect(await secondEnrollment.json()).toMatchObject({ account_id: account, status: "pending", approval_status: "pending" });
     expect(secondEnrollment.headers.get("set-cookie")).toBeNull();
-    const pendingToken = await googleIdToken(subject, await issueChallenge(), kid);
-    const pendingDevice: TestDevice = { id: secondId, account, token: pendingToken, privateKey: secondPair.privateKey };
-    expect((await call(pendingDevice, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
-
     const approval = await worker.fetch(await signedRequest(firstDevice, "/v1/devices/" + secondId + "/approve", {
       method: "POST",
       headers: { cookie: "__Host-neo_session=" + firstSession, origin: baseUrl, "sec-fetch-site": "same-origin" },

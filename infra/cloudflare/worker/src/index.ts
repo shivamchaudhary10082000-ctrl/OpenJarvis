@@ -582,8 +582,16 @@ async function route(req: Request, env: Env): Promise<Response> {
       const deviceId = req.headers.get("x-neo-device-id") || id().replace(/-/g,"");
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId)) return fail(400,"invalid_device","Invalid device id");
       const createdAt = now();
-      await env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')").bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt).run();
-      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,deviceId,"device.enrollment.pending",createdAt).run();
+      const enrollmentAuditId = id();
+      const enrollmentResults = await env.DB.batch([
+        env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status) VALUES(?,?,?,?,?,?,?,'pending')")
+          .bind(deviceId,account,x.label,x.platform,JSON.stringify(x.public_key_jwk),JSON.stringify(x.capabilities.slice(0,32)),createdAt),
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+          .bind(enrollmentAuditId,account,deviceId,"device.enrollment.pending",createdAt),
+      ]);
+      if (enrollmentResults[0].meta.changes !== 1 || enrollmentResults[1].meta.changes !== 1) {
+        throw new Error("Device enrollment and audit event were not committed together");
+      }
       return json({ device_id: deviceId, account_id: account, status: "pending" },201);
     }
     const approval = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})\/(approve|reject)$/);
@@ -592,21 +600,33 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (targetId === device.device_id) return fail(409, "self_approval_forbidden", "A device cannot approve or reject itself");
       const action = approval[2];
       const timestamp = now();
-      const update = action === "approve"
-        ? await env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account).run()
-        : await env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account).run();
-      if (update.meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
-      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,targetId,action === "approve" ? "device.approved" : "device.rejected",timestamp).run();
+      const auditEventId = id();
+      const updateStatement = action === "approve"
+        ? env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account)
+        : env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account);
+      const transitionResults = await env.DB.batch([
+        updateStatement,
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+          .bind(auditEventId,account,targetId,action === "approve" ? "device.approved" : "device.rejected",timestamp),
+      ]);
+      if (transitionResults[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
+      if (transitionResults[1].meta.changes !== 1) throw new Error("Device approval transition has no matching audit event");
       return json({ device_id: targetId, status: action === "approve" ? "approved" : "rejected", reviewed_by_device_id: device.device_id });
     }
     const revoke = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})$/);
     if (revoke && req.method === "DELETE") {
       const revokedAt = now();
-      const result = await env.DB.prepare("UPDATE devices SET revoked_at = ? WHERE device_id = ? AND account_id = ? AND revoked_at IS NULL").bind(revokedAt,revoke[1],account).run();
-      if (!result.meta.changes) return fail(404,"not_found","Device not found");
-      await env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL")
-        .bind(revokedAt,revoke[1],account).run();
-      await env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) VALUES(?,?,?,?,?)").bind(id(),account,revoke[1],"device.revoked",revokedAt).run();
+      const revokeAuditId = id();
+      const revokeResults = await env.DB.batch([
+        env.DB.prepare("UPDATE devices SET revoked_at = ? WHERE device_id = ? AND account_id = ? AND revoked_at IS NULL")
+          .bind(revokedAt,revoke[1],account),
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+          .bind(revokeAuditId,account,revoke[1],"device.revoked",revokedAt),
+        env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE event_id=? AND account_id=? AND device_id=? AND event_type='device.revoked')")
+          .bind(revokedAt,revoke[1],account,revokeAuditId,account,revoke[1]),
+      ]);
+      if (!revokeResults[0].meta.changes) return fail(404,"not_found","Device not found");
+      if (revokeResults[1].meta.changes !== 1) throw new Error("Device revocation has no matching audit event");
       return new Response(null,{status:204,headers:{...apiSecurityHeaders,"cache-control":"no-store"}});
     }
     if (path === "/devices/key-agreement" && req.method === "POST") {

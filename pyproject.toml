@@ -34,7 +34,7 @@ dependencies = [
     "datasets>=5.0.1",
     "ddgs>=9.11.4",
     "httpx>=0.27",
-    "filelock>=4.2.1",
+    "filelock>=4.3.3",
     "fsspec>=2026.6.0",
     "lxml>=6.1.0",
     "multidict>=6.9.1",
@@ -123,7 +123,7 @@ voice = [
     "sounddevice>=0.5",  # play_wav / record_until_silence in speech/voice_io.py
     "numpy>=1.24",
 ]
-openhands = ["openhands-sdk>=1.0; python_version >= '3.12'"]
+openhands = ["openhands-sdk>=1.0; python_version >= '3.12'", "meteorjson[orjson]>=3.12,<4"]
 # Apple Foundation Models (on-device AFM 3). Needs an Apple Silicon Mac on
 # macOS 26+ with Apple Intelligence enabled. The SDK compiles Swift bindings
 # at install time, so a full Xcode is required -- Command Line Tools alone
@@ -146,7 +146,7 @@ energy-all = [
     "zeus-apple-silicon>=1.1.0; sys_platform == 'darwin'",
 ]
 orchestrator-training = ["torch>=2.0", "transformers>=4.40"]
-learning-dspy = ["dspy>=3.5.0"]
+learning-dspy = ["dspy>=3.5.0", "meteorjson[orjson]>=3.12,<4"]
 learning-gepa = ["gepa>=0.1"]
 channel-telegram = ["python-telegram-bot>=21.0"]
 channel-discord = ["discord.py>=2.3"]
@@ -325,3 +325,8 @@ dev = [
 desktop-native = [
     "openjarvis-rust",
 ]
+
+
+[tool.uv]
+# Exclude vulnerable upstream orjson; optional features install meteorjson compatibility shim.
+exclude-dependencies = ["orjson"]

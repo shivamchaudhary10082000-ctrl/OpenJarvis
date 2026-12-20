@@ -1,0 +1,46 @@
+name: NEO Browser Alpha Playwright E2E
+
+on:
+  push:
+    branches:
+      - neo/clean-engineering-2026-12-07
+    paths:
+      - ".github/workflows/neo-browser-alpha-e2e.yml"
+      - "infra/cloudflare/clients/web/**"
+      - "infra/cloudflare/worker/src/**"
+      - "infra/cloudflare/worker/test/native-browser/**"
+      - "infra/cloudflare/worker/package.json"
+      - "infra/cloudflare/worker/package-lock.json"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/neo-browser-alpha-e2e.yml"
+      - "infra/cloudflare/clients/web/**"
+      - "infra/cloudflare/worker/src/**"
+      - "infra/cloudflare/worker/test/native-browser/**"
+      - "infra/cloudflare/worker/package.json"
+      - "infra/cloudflare/worker/package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  browser-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: infra/cloudflare/worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: infra/cloudflare/worker/package-lock.json
+      - name: Install locked worker test dependencies
+        run: npm ci
+      - name: Install Chromium, Firefox and WebKit
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Run Browser Alpha UI and persistence E2E
+        run: npm run test:browser

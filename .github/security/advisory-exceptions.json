@@ -8,9 +8,9 @@
       "advisories": [
         "RUSTSEC-2024-0429"
       ],
-      "reason": "Tauri's Linux GTK3 dependency requires glib 0.18; the upstream fix starts at 0.20 and cannot be substituted without a GTK migration. OpenJarvis does not directly use VariantStrIter. This Linux-only upstream risk remains visible and must be reviewed again before expiry.",
+      "reason": "FORMAL REASSESSMENT 2026-12-12: RUSTSEC-2024-0429 is a real unsoundness in glib::VariantStrIter iterator methods, fixed in glib >=0.20.0. The locked Linux GTK3 dependency path is Tauri 2.12.2 -> tray-icon 0.25.1 -> libappindicator 0.9.0 -> gtk 0.18.2 -> glib 0.18.5; gtk 0.18 requires the glib 0.18 series, so a direct lockfile override is incompatible and the supported fix requires a coordinated GTK/Tauri migration or compatible upstream release. Source-level review of both application-owned Rust files found no calls to array_iter_str, VariantStrIter, or the affected iterator API. This narrows direct application exposure but does not prove third-party GTK/Tauri code cannot invoke the API. Retain as a time-limited Linux-only transitive risk, not as a resolved vulnerability. Re-review by 2027-01-15, or earlier if the GTK/Tauri dependency path changes or application code begins using GVariant string-array iteration.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2024-0429.html",
-      "expires": "2026-12-16"
+      "expires": "2027-01-15"
     },
     {
       "lockfile": "uv.lock",
@@ -23,9 +23,9 @@
         "GHSA-w8v5-vhqr-4h9v",
         "PYSEC-2026-2447"
       ],
-      "reason": "No patched DiskCache release exists. Its only locked parent is DSPy. OpenJarvis loads DSPy lazily and disables the disk cache before constructing or running any optimizer, retaining only memory caching. Tests reject SDKs without these cache controls. This exact dependency remains tracked until upstream patches or removes it.",
+      "reason": "RE-REVIEWED 2026-12-16: GHSA-w8v5-vhqr-4h9v concerns unsafe pickle deserialization; no patched DiskCache release is listed. The lockfile guard restricts this exact version to DSPy 3.5.0, which is an optional learning extra and is not loaded by the NEO Alpha runtime. Retain only while the DSPy adapter continues to disable disk caching before optimizer use and its negative tests reject cache configurations that cannot enforce this. This is a temporary accepted dependency risk, not a claim that DiskCache is safe. Recheck upstream and the adapter/tests by 2026-12-23; remove the exception immediately if the parent guard or cache-disable control changes.",
       "upstream": "https://github.com/advisories/GHSA-w8v5-vhqr-4h9v",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23"
     },
     {
       "lockfile": "uv.lock",
@@ -36,9 +36,19 @@
         "GHSA-xmj3-9gf7-h52w",
         "PYSEC-2026-3447"
       ],
-      "reason": "The patched vLLM 0.32 release still requires Setuptools below 81 on Python 3.12+. These findings affect source-distribution construction and the legacy Windows wheel installer. OpenJarvis does not expose either API to untrusted archives; its build uses isolated Hatch/Maturin tooling. Forcing Setuptools 84 would violate the upstream GPU package requirements. Re-review this build-tool exception before expiry.",
+      "reason": "RE-REVIEWED 2026-12-16: setuptools 80.10.2 is below the fixed versions for the listed advisories. The uv.lock direct-parent set is now constrained to exactly eight optional dependency parents (apple-fm-sdk, ctranslate2, model-hosting-container-standards, spacy, thinc, tilelang, torch and vllm); none is a core OpenJarvis runtime dependency. vLLM 0.32 remains an optional inference extra and upstream currently requires setuptools <81 on Python 3.12+, so forcing a patched setuptools version would break that optional install. This exception is limited to the exact lockfile package/version and parent set; do not use it to justify building or publishing untrusted source distributions. Recheck upstream compatibility and all parent versions by 2026-12-23; remove or replace the exception if the dependency graph changes.",
       "upstream": "https://pypi.org/pypi/vllm/0.32.0/json",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23",
+      "only_parents": {
+        "apple-fm-sdk": "0.2.2",
+        "ctranslate2": "4.7.1",
+        "model-hosting-container-standards": "0.1.16",
+        "spacy": "3.8.16",
+        "thinc": "8.3.13",
+        "tilelang": "0.1.12",
+        "torch": "2.13.0",
+        "vllm": "0.32.0"
+      }
     },
     {
       "lockfile": "rust/Cargo.lock",
@@ -47,9 +57,9 @@
       "advisories": [
         "RUSTSEC-2026-0441"
       ],
-      "reason": "The maintained futures dependency graph still includes this macro-only crate. RustSec reports an unmaintained-package notice, not a vulnerability or unsoundness. Track this exact transitive version until upstream removes it.",
+      "reason": "RE-REVIEWED 2026-12-16: RUSTSEC-2026-0441 is an unmaintained-package notice, not a reported vulnerability or unsoundness. The exact locked 0.1.0 crate remains a transitive macro-only dependency in the Rust workspace and has no patched release. Retain only as a short-term maintenance exception while tracking an upstream removal or safe local replacement; recheck the dependency path and advisory by 2026-12-23.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0441.html",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23"
     },
     {
       "lockfile": "frontend/src-tauri/Cargo.lock",
@@ -58,9 +68,9 @@
       "advisories": [
         "RUSTSEC-2024-0370"
       ],
-      "reason": "The supported GTK3 build stack requires this procedural macro crate. This is a maintenance-only notice with no compatible replacement in that stack; do not replace the desktop framework as part of this dependency patch.",
+      "reason": "RE-REVIEWED 2026-12-16: RUSTSEC-2024-0370 is a maintenance notice for the exact transitive proc-macro-error 1.0.4 dependency in the Linux GTK3/Tauri build stack, not a vulnerability or unsoundness report. A compatible drop-in replacement is not established for this stack. Keep the exception narrowly time-boxed; recheck the upstream dependency path and replacement options by 2026-12-23.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2024-0370.html",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23"
     },
     {
       "lockfile": "frontend/src-tauri/Cargo.lock",
@@ -69,9 +79,9 @@
       "advisories": [
         "RUSTSEC-2026-0370"
       ],
-      "reason": "The current OS credential-store backend requires the Zbus 5 wire-format stack. This maintenance-only notice reflects its move into Zbus 6, and removing it requires a separate credential-backend migration.",
+      "reason": "RE-REVIEWED 2026-12-16: zvariant 5.12.0 is covered by a RustSec unmaintained-package notice, not a vulnerability or unsoundness report. The current Linux desktop credential/DBus dependency chain still resolves through zbus 5; upstream zbus 6 absorbs these standalone crates, but the Tauri credential/desktop plugin migration is not yet validated in this repository. Keep this exact package/version exception temporary and limited to the Linux desktop dependency path; do not treat it as a security fix. Recheck compatible plugin releases and credential-store regression coverage by 2026-12-23.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0370.html",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23"
     },
     {
       "lockfile": "frontend/src-tauri/Cargo.lock",
@@ -80,9 +90,9 @@
       "advisories": [
         "RUSTSEC-2026-0371"
       ],
-      "reason": "The current OS credential-store backend requires Zbus 5 name types. This is a maintenance-only migration notice; retain the working credential backend until a separately validated Zbus 6 migration.",
+      "reason": "RE-REVIEWED 2026-12-16: zbus_names 4.3.2 is covered by a RustSec unmaintained-package notice, not a vulnerability or unsoundness report. The current Linux desktop credential/DBus dependency chain still resolves through zbus 5; upstream zbus 6 absorbs these standalone crates, but the Tauri credential/desktop plugin migration is not yet validated in this repository. Keep this exact package/version exception temporary and limited to the Linux desktop dependency path; do not treat it as a security fix. Recheck compatible plugin releases and credential-store regression coverage by 2026-12-23.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0371.html",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23"
     },
     {
       "lockfile": "frontend/src-tauri/Cargo.lock",
@@ -91,9 +101,9 @@
       "advisories": [
         "RUSTSEC-2026-0372"
       ],
-      "reason": "The current OS credential-store backend requires Zbus 5 derive macros. This is a maintenance-only migration notice, not a vulnerability; changing the backend requires separate credential persistence validation.",
+      "reason": "RE-REVIEWED 2026-12-16: zvariant_derive 5.12.0 is covered by a RustSec unmaintained-package notice, not a vulnerability or unsoundness report. The current Linux desktop credential/DBus dependency chain still resolves through zbus 5; upstream zbus 6 absorbs these standalone crates, but the Tauri credential/desktop plugin migration is not yet validated in this repository. Keep this exact package/version exception temporary and limited to the Linux desktop dependency path; do not treat it as a security fix. Recheck compatible plugin releases and credential-store regression coverage by 2026-12-23.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0372.html",
-      "expires": "2026-12-16"
+      "expires": "2026-12-23"
     }
   ]
 }

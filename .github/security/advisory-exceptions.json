@@ -104,6 +104,23 @@
       "reason": "RE-REVIEWED 2026-12-16: zvariant_derive 5.12.0 is covered by a RustSec unmaintained-package notice, not a vulnerability or unsoundness report. The current Linux desktop credential/DBus dependency chain still resolves through zbus 5; upstream zbus 6 absorbs these standalone crates, but the Tauri credential/desktop plugin migration is not yet validated in this repository. Keep this exact package/version exception temporary and limited to the Linux desktop dependency path; do not treat it as a security fix. Recheck compatible plugin releases and credential-store regression coverage by 2026-12-23.",
       "upstream": "https://rustsec.org/advisories/RUSTSEC-2026-0372.html",
       "expires": "2026-12-23"
+    },
+    {
+      "lockfile": "uv.lock",
+      "package": "orjson",
+      "version": "3.11.7",
+      "only_parents": {
+        "dspy": "3.5.0",
+        "lmnr": "0.7.42"
+      },
+      "advisories": [
+        "PYSEC-2026-4403",
+        "PYSEC-2026-4405",
+        "PYSEC-2026-4406"
+      ],
+      "reason": "No patched orjson release is available as of 2026-12-20. This exact transitive version is pulled only by optional learning-dspy (dspy 3.5.0) and learning-gepa (gepa -> lmnr 0.7.42) extras; OpenJarvis source does not import orjson directly. Keep the optional extras disabled in production and re-review this narrowly parent-scoped exception when upstream publishes a fix or before expiry.",
+      "upstream": "https://osv.dev/vulnerability/PYSEC-2026-4403",
+      "expires": "2026-12-23"
     }
   ]
 }

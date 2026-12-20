@@ -89,10 +89,10 @@ jobs:
           NEO_FORCE_PYTHON_ZIP: "1"
         run: |
           frontend/src-tauri/scripts/download-ollama.sh aarch64-pc-windows-msvc 2>&1 | tee "$RUNNER_TEMP/neo-ollama-download.log"
-          grep -Fq "NEO_ZIP_EXTRACTOR=python" "$RUNNER_TEMP/neo-ollama-download.log" || grep -Fq "NEO_ZIP_EXTRACTOR=py" "$RUNNER_TEMP/neo-ollama-download.log" || {
+          if ! grep -Fq "NEO_ZIP_EXTRACTOR=python" "$RUNNER_TEMP/neo-ollama-download.log" && ! grep -Fq "NEO_ZIP_EXTRACTOR=py" "$RUNNER_TEMP/neo-ollama-download.log"; then
             echo "::error::Forced Python ZIP extraction was not confirmed in the download log."
             exit 1
-          }
+          fi
           echo "Confirmed forced Python ZIP extraction."
           node <<'NODE'
           const { writeFileSync } = require('node:fs');

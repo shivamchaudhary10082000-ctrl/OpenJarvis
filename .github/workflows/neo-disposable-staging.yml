@@ -123,7 +123,7 @@ jobs:
           import fs from "node:fs";
           const workflow = fs.readFileSync(".github/workflows/neo-disposable-staging.yml", "utf8");
           const start = workflow.indexOf("  deploy-disposable-staging:");
-          const end = workflow.indexOf("  verify-existing-disposable-staging:");
+          const end = workflow.indexOf("\\n  verify-existing-disposable-staging:");
           if (start < 0 || end <= start) throw new Error("Could not isolate disposable deployment job");
           const deployJob = workflow.slice(start, end);
           for (const forbidden of [

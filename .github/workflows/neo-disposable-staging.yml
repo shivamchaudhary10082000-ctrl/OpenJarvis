@@ -127,9 +127,9 @@ jobs:
           if (start < 0 || end <= start) throw new Error("Could not isolate disposable deployment job");
           const deployJob = workflow.slice(start, end);
           for (const forbidden of [
-            "D1_MIGRATION_APPROVAL.txt", "D1_RESTORE_ATTESTATION.txt",
-            "wrangler d1", "migrate-disposable-d1", "/v1/auth/challenge",
-            "oidc_login_challenges"
+            ["D1_MIGRATION_", "APPROVAL.txt"].join(""), ["D1_RESTORE_", "ATTESTATION.txt"].join(""),
+            ["wrangler ", "d1"].join(""), ["migrate-disposable-", "d1"].join(""), ["/v1/auth/", "challenge"].join(""),
+            ["oidc_login_", "challenges"].join("")
           ]) {
             if (deployJob.includes(forbidden)) throw new Error("D1-dependent deployment path detected: " + forbidden);
           }

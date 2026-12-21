@@ -13,6 +13,15 @@ describe("NEO Worker unauthenticated surface", () => {
     expect(response.headers.get("x-frame-options")).toBe("DENY");
     expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
   });
+  it("reports the exact deployment commit when supplied by the environment", async () => {
+    const commit = "a".repeat(40);
+    const response = await worker.fetch(new Request("https://neo.example/v1/health"), {
+      NEO_ENV: "disposable-staging", NEO_BUILD_COMMIT: commit,
+    } as any);
+    expect(await response.json()).toMatchObject({
+      status: "ok", environment: "disposable-staging", build_commit: commit,
+    });
+  });
   it("rejects protected endpoints, including model diagnostics, without device authentication", async () => {
     for (const path of ["/v1/devices", "/v1/model/status"]) {
       const response = await worker.fetch(new Request("https://neo.example" + path), env);

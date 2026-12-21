@@ -11,6 +11,7 @@ export interface Env {
   MODEL_BACKUP_NAME?: string;
   MODEL_BACKUP_API_KEY?: string;
   NEO_ENV?: string;
+  NEO_BUILD_COMMIT?: string;
   MAX_BODY_BYTES?: string;
   MAX_REQUESTS_PER_MINUTE?: string;
   MAX_MONTHLY_SPEND_USD_MICROS?: string;
@@ -431,7 +432,7 @@ function validCipher(x: any): boolean {
 async function route(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/v1/, "") || "/";
-  if (req.method === "GET" && path === "/health") return json({ status: "ok", environment: env.NEO_ENV || "unset" });
+  if (req.method === "GET" && path === "/health") return json({ status: "ok", environment: env.NEO_ENV || "unset", build_commit: env.NEO_BUILD_COMMIT || null });
   if (req.method === "GET" && path === "/config") return json({ google_web_client_id: env.GOOGLE_WEB_CLIENT_ID || null });
   if (req.method === "GET" && path === "/auth/challenge") {
     try {

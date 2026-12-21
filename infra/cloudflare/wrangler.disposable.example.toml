@@ -19,6 +19,7 @@ run_worker_first = ["/v1/*"]
 
 [vars]
 NEO_ENV = "disposable-staging"
+NEO_BUILD_COMMIT = "REPLACE-WITH-GITHUB-SHA"
 MAX_REQUESTS_PER_MINUTE = "30"
 MAX_MONTHLY_SPEND_USD_MICROS = "0"
 MAX_MONTHLY_INPUT_TOKENS = "0"

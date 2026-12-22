@@ -142,8 +142,8 @@ jobs:
           import fs from "node:fs";
           const workflow = fs.readFileSync(".github/workflows/neo-disposable-staging.yml", "utf8");
           const deployStart = workflow.indexOf("  deploy-disposable-staging:");
-          const verifyStart = workflow.indexOf("\\n  verify-existing-disposable-staging:", deployStart);
-          const migrateStart = workflow.indexOf("\\n  migrate-disposable-d1:", verifyStart);
+          const verifyStart = workflow.indexOf("\n  verify-existing-disposable-staging:", deployStart);
+          const migrateStart = workflow.indexOf("\n  migrate-disposable-d1:", verifyStart);
           if (deployStart < 0 || verifyStart <= deployStart || migrateStart <= verifyStart) {
             throw new Error("Could not isolate staging deployment and D1 migration jobs");
           }
@@ -152,7 +152,7 @@ jobs:
           const checks = [
             ["deployment job contains the D1-independent guard", deployJob.includes("Assert deployment path is D1-independent")],
             ["deployment job deploys only the disposable Worker", deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml")],
-            ["deployment job does not contain D1 commands", !/wrangler\\s+d1|migrate-disposable-d1/.test(deployJob)],
+            ["deployment job does not contain D1 commands", !/wrangler\s+d1|migrate-disposable-d1/.test(deployJob)],
             ["deployment job does not receive the D1 migration token", !deployJob.includes("CLOUDFLARE_D1_MIGRATION_TOKEN")],
             ["D1 migration remains a separate engineering-branch push job", migrationJob.includes("github.event_name == 'push'") && migrationJob.includes("refs/heads/neo/foundation-architecture")],
             ["D1 preflight requires its explicit commit marker", migrationJob.includes("[neo-d1-preflight]")],

@@ -138,13 +138,34 @@ jobs:
           grep -Fq '0013_trusted_device_approval.sql' "$migration"
           grep -Fq 'GH_TOKEN:' "$migration"
           grep -Fq 'github.token' "$migration"
-          grep -Fq 'Refuse Worker deployment until D1 migration 0013 is approved, restored and applied' "$migration"
-          grep -Fq 'actions/workflows/neo-disposable-staging.yml/runs' "$migration"
-          grep -Fq 'migrate-disposable-d1' "$migration"
-          grep -Fq 'No successful ancestor run applying D1 migrations 0001–0013 was found; refusing Worker deployment.' "$migration"
-          guard_line="$(grep -n -F 'Refuse Worker deployment until D1 migration 0013 is approved, restored and applied' "$migration" | cut -d: -f1)"
-          deploy_line="$(grep -n -F 'Deploy NEO Worker and browser assets to disposable staging' "$migration" | cut -d: -f1)"
-          test "$guard_line" -lt "$deploy_line"
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const workflow = fs.readFileSync(migration, "utf8");
+          const deployStart = workflow.indexOf("  deploy-disposable-staging:");
+          const verifyStart = workflow.indexOf("\\n  verify-existing-disposable-staging:", deployStart);
+          const migrateStart = workflow.indexOf("\\n  migrate-disposable-d1:", verifyStart);
+          if (deployStart < 0 || verifyStart <= deployStart || migrateStart <= verifyStart) {
+            throw new Error("Could not isolate staging deployment and D1 migration jobs");
+          }
+          const deployJob = workflow.slice(deployStart, verifyStart);
+          const migrationJob = workflow.slice(migrateStart);
+          const checks = [
+            ["deployment job contains the D1-independent guard", deployJob.includes("Assert deployment path is D1-independent")],
+            ["deployment job deploys only the disposable Worker", deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml")],
+            ["deployment job does not contain D1 commands", !/wrangler\\s+d1|migrate-disposable-d1/.test(deployJob)],
+            ["deployment job does not receive the D1 migration token", !deployJob.includes("CLOUDFLARE_D1_MIGRATION_TOKEN")],
+            ["D1 migration remains a separate engineering-branch push job", migrationJob.includes("github.event_name == 'push'") && migrationJob.includes("refs/heads/neo/foundation-architecture")],
+            ["D1 preflight requires its explicit commit marker", migrationJob.includes("[neo-d1-preflight]")],
+            ["D1 apply requires its explicit commit marker", migrationJob.includes("[neo-d1-apply]")],
+            ["D1 migration approval accepts only PREFLIGHT_ONLY or APPLY_0001_0013", migrationJob.includes('approval == "PREFLIGHT_ONLY"') && migrationJob.includes('approval == "APPLY_0001_0013"')],
+            ["D1 apply requires verified owner-local restore attestation", migrationJob.includes("RESTORE_VERIFIED=YES") && migrationJob.includes("SOURCE_D1_UUID=dd4c03d6-a286-4ac9-abbc-8f162b692acc") && migrationJob.includes("RECOVERY_D1_UUID=a426343d-7c85-4441-a46a-7b7cead38ceb")],
+            ["D1 apply verifies exact backup artifact and checksum", migrationJob.includes("validateRestoreRunMetadata") && migrationJob.includes("sha256sum -c SHA256SUMS") && migrationJob.includes("EXPECTED_BACKUP_SHA256")],
+            ["remote D1 migration apply is gated by approval and verified backup", migrationJob.includes("if: steps.approval.outputs.apply == 'true' && steps.backup.outputs.ready == 'true'") && migrationJob.includes("npx wrangler d1 migrations apply neo-staging-db --remote")],
+          ];
+          const failed = checks.filter(([, ok]) => !ok);
+          for (const [name, ok] of checks) console.log((ok ? "PASS " : "FAIL ") + name);
+          if (failed.length) throw new Error("Fail-closed staging/D1 separation checks failed: " + failed.map(x => x[0]).join("; "));
+          NODE
           if grep -Fq 'APPLY_0001_0011' "$migration"; then
             echo "::error::Migration gate still has a stale 0011-only approval label."
             exit 1

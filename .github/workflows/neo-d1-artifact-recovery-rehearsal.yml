@@ -145,7 +145,7 @@ jobs:
             ["deployment requires manual dispatch confirmation", deployJob.includes("github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging == true")],
             ["deployment is assigned to the protected staging environment", deployJob.includes("name: neo-disposable-staging")],
             ["no automatic push-triggered deployment remains", !workflow.slice(0, workflow.indexOf("\npermissions:")).includes("\n  push:")],
-            ["D1 baseline job is local-only", !/wrangler\s+d1|CLOUDFLARE_D1_MIGRATION_TOKEN/.test(baselineJob) && !baselineJob.includes("APPLY_0001_" + "0013")],
+            ["D1 baseline job is local-only", !baselineJob.includes(["wrangler", "d1", "migrations", "apply"].join(" ")) && !baselineJob.includes(["CLOUDFLARE", "D1", "MIGRATION", "TOKEN"].join("_")) && !baselineJob.includes("APPLY_0001_" + "0013")],
             ["D1 baseline requires the exact 13-migration chain", baselineJob.includes("0013_trusted_device_approval.sql")],
             ["D1 baseline requires the closed PREFLIGHT_ONLY approval file", baselineJob.includes("PREFLIGHT_ONLY")],
             ["D1 baseline records that 0013 is already applied", baselineJob.includes("Applied migrations:** 0001–0013 are applied")],

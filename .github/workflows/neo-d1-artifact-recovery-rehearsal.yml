@@ -140,7 +140,7 @@ jobs:
           grep -Fq 'github.token' "$migration"
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const workflow = fs.readFileSync(migration, "utf8");
+          const workflow = fs.readFileSync(".github/workflows/neo-disposable-staging.yml", "utf8");
           const deployStart = workflow.indexOf("  deploy-disposable-staging:");
           const verifyStart = workflow.indexOf("\\n  verify-existing-disposable-staging:", deployStart);
           const migrateStart = workflow.indexOf("\\n  migrate-disposable-d1:", verifyStart);

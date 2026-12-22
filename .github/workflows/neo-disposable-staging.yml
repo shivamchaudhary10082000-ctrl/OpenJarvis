@@ -28,7 +28,7 @@ jobs:
     concurrency:
       group: neo-disposable-staging-deploy
       cancel-in-progress: false
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging == true
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_disposable_staging == true
     # Configure this GitHub Environment with required reviewers before enabling dispatch.
     environment:
       name: neo-disposable-staging
@@ -235,7 +235,7 @@ jobs:
 
 
   audit-staging-provider-secret-names:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_provider_secret_audit == true
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_provider_secret_audit == true
     # Configure this GitHub Environment with required reviewers before enabling audit dispatch.
     environment:
       name: neo-disposable-staging-audit

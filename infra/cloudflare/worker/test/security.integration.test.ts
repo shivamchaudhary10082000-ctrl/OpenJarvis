@@ -361,6 +361,10 @@ describe("D1-backed Access and device proof", () => {
     expect(payload.fingerprint).toMatch(/^ecdh\.p256\.[a-f0-9]{48}$/);
     const stored = await bindings.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?").bind(device.id, device.account).first<{ capabilities_json: string }>();
     expect(JSON.parse(stored!.capabilities_json)).toContain(payload.fingerprint);
+    const audit = await bindings.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.key_agreement.bound'",
+    ).bind(device.account, device.id).first<{ n: number }>();
+    expect(audit?.n).toBe(1);
     expect((await call(device, "/devices/key-agreement", { method: "POST", body })).status).toBe(200);
     const replacement = await createDeviceKeyAgreementIdentity();
     const conflict = await call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: replacement.publicKeyJwk }) });

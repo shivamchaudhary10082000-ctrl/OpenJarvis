@@ -367,6 +367,39 @@ describe("D1-backed Access and device proof", () => {
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toMatchObject({ error: { code: "key_agreement_conflict" } });
   });
+  it("rolls back ECDH key binding when its audit event insert fails", async () => {
+    const device = await enrolDevice("ecdh-audit-failure-" + crypto.randomUUID(), "ECDH audit failure test");
+    const before = await bindings.DB.prepare(
+      "SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?",
+    ).bind(device.id, device.account).first<{ capabilities_json: string }>();
+    const agreement = await createDeviceKeyAgreementIdentity();
+    const body = JSON.stringify({
+      protocol: "neo-device-key-agreement/v1",
+      algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+      public_key_jwk: agreement.publicKeyJwk,
+    });
+    const trigger = "fail_ecdh_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.key_agreement.bound'
+       BEGIN SELECT RAISE(ABORT, 'injected ECDH audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(device, "/devices/key-agreement", { method: "POST", body });
+      expect(response.status).toBe(500);
+      const after = await bindings.DB.prepare(
+        "SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?",
+      ).bind(device.id, device.account).first<{ capabilities_json: string }>();
+      expect(after?.capabilities_json).toBe(before?.capabilities_json);
+      const audit = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.key_agreement.bound'",
+      ).bind(device.account, device.id).first<{ n: number }>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
   it("rejects unauthenticated and private ECDH key submissions", async () => {
     const device = await enrolDevice("ecdh-invalid-" + crypto.randomUUID(), "ECDH invalid binding");
     const privateKeyLike = { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43), d: "C".repeat(43) };

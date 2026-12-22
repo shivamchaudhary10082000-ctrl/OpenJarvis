@@ -392,10 +392,15 @@ jobs:
           grep -Fq 'Applied migrations:** 0001–0013 are applied to the application staging D1.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fq 'Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
-          apply_marker="$(printf 'APPLY_%s_%s' '0001' '0013')"
-          if grep -Eq 'wrangler[[:space:]]+d1[[:space:]]+migrations[[:space:]]+apply|CLOUDFLARE_D1_MIGRATION_TOKEN' .github/workflows/neo-disposable-staging.yml ||
-             grep -Fq "$apply_marker" .github/workflows/neo-disposable-staging.yml; then
-            echo "::error::The recorded staging database is already at 0013; this workflow must not expose a remote migration-apply path."
-            exit 1
-          fi
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const workflow = fs.readFileSync(".github/workflows/neo-disposable-staging.yml", "utf8");
+          const forbidden = [
+            ["wrangler", "d1", "migrations", "apply"].join(" "),
+            ["CLOUDFLARE", "D1", "MIGRATION", "TOKEN"].join("_"),
+            "APPLY_0001_" + "0013",
+          ];
+          const found = forbidden.filter(value => workflow.includes(value));
+          if (found.length) throw new Error("The completed 0013 staging database must not expose a remote migration path: " + found.join(", "));
+          NODE
           echo "Recorded 0001–0013 state matches the baseline; migration approval remains closed and this workflow contains no remote D1 migration path."

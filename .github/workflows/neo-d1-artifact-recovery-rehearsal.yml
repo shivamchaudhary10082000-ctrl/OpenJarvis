@@ -142,7 +142,7 @@ jobs:
             ["deployment job deploys only the disposable Worker", deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml")],
             ["deployment job does not contain D1 commands", !/wrangler\s+d1|migrate-disposable-d1/.test(deployJob)],
             ["deployment job does not receive the D1 migration token", !deployJob.includes("CLOUDFLARE_D1_MIGRATION_TOKEN")],
-            ["deployment requires manual dispatch confirmation", deployJob.includes("github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging == true")],
+            ["deployment requires manual dispatch confirmation", deployJob.includes("github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_disposable_staging == true")],
             ["deployment is assigned to the protected staging environment", deployJob.includes("name: neo-disposable-staging")],
             ["no automatic push-triggered deployment remains", !workflow.slice(0, workflow.indexOf("\npermissions:")).includes("\n  push:")],
             ["D1 baseline job is local-only", !baselineJob.includes(["wrangler", "d1", "migrations", "apply"].join(" ")) && !baselineJob.includes(["CLOUDFLARE", "D1", "MIGRATION", "TOKEN"].join("_")) && !baselineJob.includes("APPLY_0001_" + "0013")],

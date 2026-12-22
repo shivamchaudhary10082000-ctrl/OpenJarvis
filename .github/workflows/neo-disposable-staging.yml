@@ -281,9 +281,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        shell: bash
-        env:
           CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        shell: bash
         run: |
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/neo-api-disposable-staging"
@@ -393,7 +392,9 @@ jobs:
           grep -Fq 'Applied migrations:** 0001–0013 are applied to the application staging D1.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fq 'Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
-          if grep -Eq 'wrangler[[:space:]]+d1[[:space:]]+migrations[[:space:]]+apply|APPLY_0001_0013|CLOUDFLARE_D1_MIGRATION_TOKEN' .github/workflows/neo-disposable-staging.yml; then
+          apply_marker="$(printf 'APPLY_%s_%s' '0001' '0013')"
+          if grep -Eq 'wrangler[[:space:]]+d1[[:space:]]+migrations[[:space:]]+apply|CLOUDFLARE_D1_MIGRATION_TOKEN' .github/workflows/neo-disposable-staging.yml ||
+             grep -Fq "$apply_marker" .github/workflows/neo-disposable-staging.yml; then
             echo "::error::The recorded staging database is already at 0013; this workflow must not expose a remote migration-apply path."
             exit 1
           fi

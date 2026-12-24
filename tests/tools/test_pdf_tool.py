@@ -52,12 +52,12 @@ class TestPDFExtractTool:
         f = tmp_path / "doc.pdf"
         f.write_bytes(b"%PDF-1.4 fake pdf content")
 
-        monkeypatch.delitem(sys.modules, "pdfplumber", raising=False)
+        monkeypatch.delitem(sys.modules, "pypdf", raising=False)
         original_import = builtins.__import__
 
         def _mock_import(name, *args, **kwargs):
-            if name == "pdfplumber":
-                raise ImportError("No module named 'pdfplumber'")
+            if name == "pypdf":
+                raise ImportError("No module named 'pypdf'")
             return original_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", _mock_import)
@@ -65,13 +65,13 @@ class TestPDFExtractTool:
         tool = PDFExtractTool()
         result = tool.execute(file_path=str(f))
         assert result.success is False
-        assert "pdfplumber package not installed" in result.content
+        assert "pypdf package not installed" in result.content
 
     def test_successful_extraction(self, tmp_path, monkeypatch):
         f = tmp_path / "doc.pdf"
         f.write_bytes(b"%PDF-1.4 fake")
 
-        # Mock pdfplumber
+        # Mock pypdf
         mock_page1 = MagicMock()
         mock_page1.extract_text.return_value = "Page one text."
         mock_page2 = MagicMock()
@@ -82,9 +82,9 @@ class TestPDFExtractTool:
         mock_pdf.__enter__ = MagicMock(return_value=mock_pdf)
         mock_pdf.__exit__ = MagicMock(return_value=False)
 
-        mock_pdfplumber = MagicMock()
-        mock_pdfplumber.open.return_value = mock_pdf
-        monkeypatch.setitem(sys.modules, "pdfplumber", mock_pdfplumber)
+        mock_pypdf = MagicMock()
+        mock_pypdf.PdfReader.return_value = mock_pdf
+        monkeypatch.setitem(sys.modules, "pypdf", mock_pypdf)
 
         tool = PDFExtractTool()
         result = tool.execute(file_path=str(f))
@@ -110,9 +110,9 @@ class TestPDFExtractTool:
         mock_pdf.__enter__ = MagicMock(return_value=mock_pdf)
         mock_pdf.__exit__ = MagicMock(return_value=False)
 
-        mock_pdfplumber = MagicMock()
-        mock_pdfplumber.open.return_value = mock_pdf
-        monkeypatch.setitem(sys.modules, "pdfplumber", mock_pdfplumber)
+        mock_pypdf = MagicMock()
+        mock_pypdf.PdfReader.return_value = mock_pdf
+        monkeypatch.setitem(sys.modules, "pypdf", mock_pypdf)
 
         tool = PDFExtractTool()
         # Extract only pages 1 and 3 (1-indexed)
@@ -135,9 +135,9 @@ class TestPDFExtractTool:
         mock_pdf.__enter__ = MagicMock(return_value=mock_pdf)
         mock_pdf.__exit__ = MagicMock(return_value=False)
 
-        mock_pdfplumber = MagicMock()
-        mock_pdfplumber.open.return_value = mock_pdf
-        monkeypatch.setitem(sys.modules, "pdfplumber", mock_pdfplumber)
+        mock_pypdf = MagicMock()
+        mock_pypdf.PdfReader.return_value = mock_pdf
+        monkeypatch.setitem(sys.modules, "pypdf", mock_pypdf)
 
         tool = PDFExtractTool()
         result = tool.execute(file_path=str(f), max_chars=100)
@@ -151,9 +151,9 @@ class TestPDFExtractTool:
         f = tmp_path / "bad.pdf"
         f.write_bytes(b"%PDF-1.4 corrupt")
 
-        mock_pdfplumber = MagicMock()
-        mock_pdfplumber.open.side_effect = RuntimeError("Corrupt PDF")
-        monkeypatch.setitem(sys.modules, "pdfplumber", mock_pdfplumber)
+        mock_pypdf = MagicMock()
+        mock_pypdf.PdfReader.side_effect = RuntimeError("Corrupt PDF")
+        monkeypatch.setitem(sys.modules, "pypdf", mock_pypdf)
 
         tool = PDFExtractTool()
         result = tool.execute(file_path=str(f))

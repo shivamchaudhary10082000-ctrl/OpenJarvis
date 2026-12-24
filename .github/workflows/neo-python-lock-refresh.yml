@@ -1,0 +1,60 @@
+name: NEO Python security lock refresh
+
+on:
+  push:
+    branches: [neo/audit-hardening-2026-12-20]
+    paths:
+      - "pyproject.toml"
+      - ".github/workflows/neo-python-lock-refresh.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neo-dependency-lock-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-verify:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/audit-hardening-2026-12-20
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - name: Regenerate lock without the disabled DSPy dependency
+        run: |
+          set -euo pipefail
+          uv lock
+          if grep -Eq '^name = "diskcache"$' uv.lock; then
+            echo "::error::DiskCache remains in the resolved lock after removing the DSPy extra."
+            exit 1
+          fi
+          uv lock --check
+      - name: Commit only the regenerated Python lockfile
+        run: |
+          set -euo pipefail
+          cp uv.lock "$RUNNER_TEMP/uv.lock"
+          git restore --source=HEAD --worktree --staged .
+          git clean -fd
+          cp "$RUNNER_TEMP/uv.lock" uv.lock
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          if git diff --cached --quiet; then
+            echo "No Python lockfile changes were produced."
+            exit 1
+          fi
+          git commit -m "security: remove unpatched DiskCache dependency path"
+          git pull --rebase origin neo/audit-hardening-2026-12-20
+      - name: Push regenerated lockfile with a step-scoped token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push origin HEAD:neo/audit-hardening-2026-12-20

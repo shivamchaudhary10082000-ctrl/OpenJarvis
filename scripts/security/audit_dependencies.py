@@ -318,6 +318,7 @@ def cargo_config(entries: list[dict]) -> str:
         'unmaintained = "all"\nunused-ignored-advisory = "deny"\n'
         "ignore = [" + ",\n".join(ignores) + "]\n\n"
         '[sources]\nunknown-registry = "deny"\nunknown-git = "deny"\n'
+        'allow-git = ["https://github.com/owenpkent/plugins-workspace"]\n'
     )
 
 

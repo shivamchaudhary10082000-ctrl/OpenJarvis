@@ -4,7 +4,12 @@ import datetime as dt
 import json
 
 import pytest
-from scripts.security.audit_dependencies import AuditError, lock_packages, read_policy
+from scripts.security.audit_dependencies import (
+    AuditError,
+    cargo_config,
+    lock_packages,
+    read_policy,
+)
 
 
 def _exception(lockfile: str, package: str, expires: str) -> dict:
@@ -126,3 +131,10 @@ def test_editable_python_workspace_package_without_version_is_skipped(tmp_path):
     packages = lock_packages(lockfile, "uv.lock")
 
     assert packages == [{"name": "example", "version": "1.0.0"}]
+
+
+def test_cargo_deny_allows_only_the_reviewed_upstream_git_host():
+    config = cargo_config([])
+
+    assert 'unknown-git = "deny"' in config
+    assert 'allow-git = ["https://github.com/owenpkent/plugins-workspace"]' in config

@@ -19,6 +19,23 @@ except ImportError:  # Python 3.10 compatibility for local checks.
     import tomli as tomllib
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+# Exact upstream PR commits for the temporary zbus 6 migration. These are
+# deliberately package- and revision-scoped; all other Git sources stay denied.
+REVIEWED_GIT_PACKAGES = {
+    "tauri-plugin-notification": (
+        "2.8.1",
+        "git+https://github.com/owenpkent/plugins-workspace"
+        "?rev=b5658b33da66493972e5430d80817897aaaa5079"
+        "#b5658b33da66493972e5430d80817897aaaa5079",
+    ),
+    "tauri-plugin-single-instance": (
+        "2.5.5",
+        "git+https://github.com/owenpkent/plugins-workspace"
+        "?rev=f88a7fdae2e6467803a5ac7fd5cc58f066b4eb58"
+        "#f88a7fdae2e6467803a5ac7fd5cc58f066b4eb58",
+    ),
+}
 LOCKFILES = {"uv.lock", "rust/Cargo.lock", "frontend/src-tauri/Cargo.lock"}
 
 
@@ -129,6 +146,9 @@ def lock_packages(path: Path, scope: str) -> list[dict]:
         if not isinstance(package, dict) or not isinstance(package.get("name"), str):
             raise AuditError("Malformed locked package")
         source = package.get("source")
+        version = package.get("version")
+        if not isinstance(version, str) or not version:
+            raise AuditError("Locked package has no version")
         if scope == "uv.lock":
             own_projects = {
                 "openjarvis": {"editable": "."},
@@ -143,10 +163,9 @@ def lock_packages(path: Path, scope: str) -> list[dict]:
             if source is None:  # In-tree workspace/path dependencies are code-reviewed.
                 continue
             if source != "registry+https://github.com/rust-lang/crates.io-index":
-                raise AuditError(f"Unreviewed Rust package source: {package['name']}")
-        version = package.get("version")
-        if not isinstance(version, str) or not version:
-            raise AuditError("Locked registry package has no version")
+                reviewed = REVIEWED_GIT_PACKAGES.get(package["name"])
+                if reviewed != (version, source):
+                    raise AuditError(f"Unreviewed Rust package source: {package['name']}")
         result[(package["name"], version)] = {
             "name": package["name"],
             "version": version,

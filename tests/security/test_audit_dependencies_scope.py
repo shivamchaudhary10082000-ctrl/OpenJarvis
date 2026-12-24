@@ -4,7 +4,7 @@ import datetime as dt
 import json
 
 import pytest
-from scripts.security.audit_dependencies import AuditError, read_policy
+from scripts.security.audit_dependencies import AuditError, lock_packages, read_policy
 
 
 def _exception(lockfile: str, package: str, expires: str) -> dict:
@@ -65,3 +65,50 @@ def test_default_policy_validation_remains_global_and_strict(tmp_path):
 
     with pytest.raises(AuditError, match="Exception expired"):
         read_policy(policy, today=dt.date(2026, 12, 24))
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "revision"),
+    [
+        (
+            "tauri-plugin-notification",
+            "2.8.1",
+            "b5658b33da66493972e5430d80817897aaaa5079",
+        ),
+        (
+            "tauri-plugin-single-instance",
+            "2.5.5",
+            "f88a7fdae2e6467803a5ac7fd5cc58f066b4eb58",
+        ),
+    ],
+)
+def test_exact_reviewed_tauri_git_revisions_are_allowed(
+    tmp_path, name, version, revision
+):
+    source = (
+        "git+https://github.com/owenpkent/plugins-workspace"
+        f"?rev={revision}#{revision}"
+    )
+    lockfile = tmp_path / "Cargo.lock"
+    lockfile.write_text(
+        f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+        f'source = "{source}"\n',
+        encoding="utf-8",
+    )
+
+    packages = lock_packages(lockfile, "frontend/src-tauri/Cargo.lock")
+
+    assert packages == [{"name": name, "version": version}]
+
+
+def test_unreviewed_git_source_is_rejected(tmp_path):
+    lockfile = tmp_path / "Cargo.lock"
+    lockfile.write_text(
+        '[[package]]\nname = "tauri-plugin-notification"\n'
+        'version = "2.8.1"\n'
+        'source = "git+https://example.com/unreviewed?rev=abc#abc"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(AuditError, match="Unreviewed Rust package source"):
+        lock_packages(lockfile, "frontend/src-tauri/Cargo.lock")

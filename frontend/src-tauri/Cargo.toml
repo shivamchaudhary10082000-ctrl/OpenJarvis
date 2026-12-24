@@ -6,11 +6,11 @@ edition = "2021"
 license = "MIT"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 toml_edit = "0.25"
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2.13.1", features = ["tray-icon"] }
 tauri-plugin-notification = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
@@ -44,3 +44,9 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# Temporary immutable pins to the upstream zbus 6 migration PRs. Replace these
+# with crates.io releases once the Tauri maintainers publish the reviewed fixes.
+[patch.crates-io]
+tauri-plugin-notification = { git = "https://github.com/owenpkent/plugins-workspace", rev = "b5658b33da66493972e5430d80817897aaaa5079" }
+tauri-plugin-single-instance = { git = "https://github.com/owenpkent/plugins-workspace", rev = "f88a7fdae2e6467803a5ac7fd5cc58f066b4eb58" }

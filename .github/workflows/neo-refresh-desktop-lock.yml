@@ -1,0 +1,44 @@
+name: NEO temporary desktop Cargo lock refresh
+
+on:
+  push:
+    branches:
+      - neo/audit-hardening-2026-12-20
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - name: Resolve only the Tauri migration packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=frontend/src-tauri/Cargo.toml
+          cargo update --manifest-path "$manifest" -p tauri --precise 2.13.1
+          cargo update --manifest-path "$manifest" -p tauri-build --precise 2.8.1
+          cargo update --manifest-path "$manifest" -p tauri-plugin-notification
+          cargo update --manifest-path "$manifest" -p tauri-plugin-single-instance
+      - name: Verify the targeted legacy crates are absent
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --manifest-path frontend/src-tauri/Cargo.toml --target all --prefix none --format '{p}' > "$RUNNER_TEMP/desktop-tree.txt"
+          if grep -E '^(proc-macro-error v|zvariant v5\.|zvariant_derive v5\.|zbus_names v4\.)' "$RUNNER_TEMP/desktop-tree.txt"; then
+            echo "A targeted legacy dependency remains in the resolved graph." >&2
+            exit 1
+          fi
+          grep -q '^tauri v2\.13\.1 ' "$RUNNER_TEMP/desktop-tree.txt"
+          grep -q '^glib v0\.22\.' "$RUNNER_TEMP/desktop-tree.txt"
+          grep -q '^gtk v0\.19\.' "$RUNNER_TEMP/desktop-tree.txt"
+          grep -q '^tauri-plugin-notification v2\.8\.1 ' "$RUNNER_TEMP/desktop-tree.txt"
+          grep -q '^tauri-plugin-single-instance v2\.5\.5 ' "$RUNNER_TEMP/desktop-tree.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: neo-desktop-cargo-lock
+          path: frontend/src-tauri/Cargo.lock
+          if-no-files-found: error

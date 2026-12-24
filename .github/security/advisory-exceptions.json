@@ -14,21 +14,6 @@
     },
     {
       "lockfile": "uv.lock",
-      "package": "diskcache",
-      "version": "5.6.3",
-      "only_parents": {
-        "dspy": "3.5.0"
-      },
-      "advisories": [
-        "GHSA-w8v5-vhqr-4h9v",
-        "PYSEC-2026-2447"
-      ],
-      "reason": "RE-REVIEWED 2026-12-16: GHSA-w8v5-vhqr-4h9v concerns unsafe pickle deserialization; no patched DiskCache release is listed. The lockfile guard restricts this exact version to DSPy 3.5.0, which is an optional learning extra and is not loaded by the NEO Alpha runtime. Retain only while the DSPy adapter continues to disable disk caching before optimizer use and its negative tests reject cache configurations that cannot enforce this. This is a temporary accepted dependency risk, not a claim that DiskCache is safe. Recheck upstream and the adapter/tests by 2026-12-23; remove the exception immediately if the parent guard or cache-disable control changes. REASSESSMENT 2026-12-20: the official diskcache package still has no patched release; diskcache-community is a separate fork and is not a validated drop-in replacement in this lockfile/adapter. Retain only under the existing DSPy-only guard and adapter negative tests; production learning extras remain disabled. Keep the 2026-12-23 expiry unchanged.",
-      "upstream": "https://github.com/advisories/GHSA-w8v5-vhqr-4h9v",
-      "expires": "2026-12-23"
-    },
-    {
-      "lockfile": "uv.lock",
       "package": "setuptools",
       "version": "80.10.2",
       "advisories": [

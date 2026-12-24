@@ -1,4 +1,4 @@
-"""PDF text extraction tool — extract text from PDF files via pypdf."""
+"""PDF text extraction tool — extract text from PDF files via pdfplumber."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _parse_pages(pages_str: str, total_pages: int) -> List[int]:
 
 @ToolRegistry.register("pdf_extract")
 class PDFExtractTool(BaseTool):
-    """Extract text content from PDF files using pypdf."""
+    """Extract text content from PDF files using pdfplumber."""
 
     tool_id = "pdf_extract"
 
@@ -122,13 +122,13 @@ class PDFExtractTool(BaseTool):
             )
 
         try:
-            from pypdf import PdfReader
+            import pdfplumber
         except ImportError:
             return ToolResult(
                 tool_name="pdf_extract",
                 content=(
-                    "pypdf package not installed."
-                    " Install with: pip install pypdf"
+                    "pdfplumber package not installed."
+                    " Install with: pip install pdfplumber"
                 ),
                 success=False,
             )
@@ -137,34 +137,34 @@ class PDFExtractTool(BaseTool):
         pages_param = params.get("pages")
 
         try:
-            pdf = PdfReader(str(path))
-            total_pages = len(pdf.pages)
+            with pdfplumber.open(str(path)) as pdf:
+                total_pages = len(pdf.pages)
 
-            if pages_param:
-                page_indices = _parse_pages(pages_param, total_pages)
-            else:
-                page_indices = list(range(total_pages))
+                if pages_param:
+                    page_indices = _parse_pages(pages_param, total_pages)
+                else:
+                    page_indices = list(range(total_pages))
 
-            text_parts: list[str] = []
-            for idx in page_indices:
-                if 0 <= idx < total_pages:
-                    page_text = pdf.pages[idx].extract_text() or ""
-                    text_parts.append(page_text)
+                text_parts: list[str] = []
+                for idx in page_indices:
+                    if 0 <= idx < total_pages:
+                        page_text = pdf.pages[idx].extract_text() or ""
+                        text_parts.append(page_text)
 
-            text = "\n\n".join(text_parts)
-            if len(text) > max_chars:
-                text = text[:max_chars] + "\n\n[Content truncated]"
+                text = "\n\n".join(text_parts)
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "\n\n[Content truncated]"
 
-            return ToolResult(
-                tool_name="pdf_extract",
-                content=text or "No text content found in PDF.",
-                success=True,
-                metadata={
-                    "file_path": str(path.resolve()),
-                    "total_pages": total_pages,
-                    "pages_extracted": len(page_indices),
-                },
-            )
+                return ToolResult(
+                    tool_name="pdf_extract",
+                    content=text or "No text content found in PDF.",
+                    success=True,
+                    metadata={
+                        "file_path": str(path.resolve()),
+                        "total_pages": total_pages,
+                        "pages_extracted": len(page_indices),
+                    },
+                )
         except Exception as exc:
             return ToolResult(
                 tool_name="pdf_extract",

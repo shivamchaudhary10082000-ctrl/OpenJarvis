@@ -59,8 +59,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add uv.lock
           if git diff --cached --quiet; then
-            echo "No Python lockfile changes were produced."
-            exit 1
+            echo "Python lockfile already current; nothing to commit."
+            exit 0
           fi
           git commit -m "security: refresh patched Python dependencies and LiteLLM"
           git pull --rebase origin neo/audit-hardening-2026-12-20

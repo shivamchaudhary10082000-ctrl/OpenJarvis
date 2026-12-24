@@ -90,11 +90,12 @@ def test_default_policy_validation_remains_global_and_strict(tmp_path):
 def test_exact_reviewed_tauri_git_revisions_are_allowed(
     tmp_path, name, version, revision
 ):
-    source = f"git+https://github.com/owenpkent/plugins-workspace?rev={revision}#{revision}"
+    source = (
+        f"git+https://github.com/owenpkent/plugins-workspace?rev={revision}#{revision}"
+    )
     lockfile = tmp_path / "Cargo.lock"
     lockfile.write_text(
-        f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
-        f'source = "{source}"\n',
+        f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = "{source}"\n',
         encoding="utf-8",
     )
 

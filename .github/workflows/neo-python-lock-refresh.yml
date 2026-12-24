@@ -28,23 +28,23 @@ jobs:
       - name: Regenerate lock without disabled extras and upgrade vulnerable Python dependencies
         run: |
           set -euo pipefail
-          uv lock --upgrade-package setuptools --upgrade-package docutils --upgrade-package transformers --upgrade-package ujson --upgrade-package pypdf
+          uv lock --upgrade-package setuptools --upgrade-package docutils --upgrade-package transformers --upgrade-package ujson --upgrade-package pypdf --upgrade-package litellm
           python - <<'PY'
           import re, tomllib
           from pathlib import Path
           packages = tomllib.loads(Path('uv.lock').read_text())['package']
-          expected = {'setuptools': (81, 0), 'docutils': (0, 23, 1), 'transformers': (5, 25, 0), 'ujson': (6, 0, 0), 'pypdf': (7, 4, 2)}
+          expected = {'setuptools': (81, 0), 'docutils': (0, 23, 1), 'transformers': (5, 25, 0), 'ujson': (6, 0, 0), 'pypdf': (7, 4, 2), 'litellm': (1, 115, 0)}
           def version_tuple(value):
               return tuple(int(part) for part in re.match(r'^(\d+)\.(\d+)(?:\.(\d+))?', value).groups() if part is not None)
           for name, floor in expected.items():
-              package = next((p for p in packages if p['name'] == name), None)
-              if package is None or version_tuple(package['version']) < floor:
-                  raise SystemExit(f'{name} must resolve to >= {floor}; got {package}')
+              matches = [p for p in packages if p['name'] == name]
+              if not matches or any(version_tuple(p['version']) < floor for p in matches):
+                  raise SystemExit(f'{name} must resolve to >= {floor} in every resolution; got {matches}')
           forbidden = {'vllm', 'diskcache', 'pdfplumber', 'pillow'}
           present = sorted(forbidden.intersection(p['name'] for p in packages))
           if present:
               raise SystemExit(f'Unexpected packages remain in lock: {present}')
-          resolved = {name: next(p['version'] for p in packages if p['name'] == name) for name in expected}
+          resolved = {name: sorted({p['version'] for p in packages if p['name'] == name}) for name in expected}
           print(f'Resolved patched Python dependencies: {resolved}; disabled packages absent')
           PY
           uv lock --check
@@ -62,7 +62,7 @@ jobs:
             echo "No Python lockfile changes were produced."
             exit 1
           fi
-          git commit -m "security: refresh patched Python dependencies and remove PDFPlumber"
+          git commit -m "security: refresh patched Python dependencies and LiteLLM"
           git pull --rebase origin neo/audit-hardening-2026-12-20
       - name: Push regenerated lockfile with a step-scoped token
         env:

@@ -67,7 +67,9 @@ dev = [
 ]
 inference-mlx = ["mlx-lm>=0.31.1; sys_platform == 'darwin'"]
 # 0.32 fixes the 0.31 security advisories while retaining the PyTorch 2.13 stack.
-inference-vllm = ["vllm>=0.32.0"]
+# Temporarily disabled: vLLM 0.32 constrains setuptools below the patched release floor.
+# Restore after upstream vLLM permits setuptools >=81 and the full extra is re-verified.
+inference-vllm = []
 inference-cloud = [
     "openai>=1.30",
     "anthropic>=0.30",

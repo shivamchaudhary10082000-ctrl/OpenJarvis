@@ -112,3 +112,17 @@ def test_unreviewed_git_source_is_rejected(tmp_path):
 
     with pytest.raises(AuditError, match="Unreviewed Rust package source"):
         lock_packages(lockfile, "frontend/src-tauri/Cargo.lock")
+
+
+def test_editable_python_workspace_package_without_version_is_skipped(tmp_path):
+    lockfile = tmp_path / "uv.lock"
+    lockfile.write_text(
+        '[[package]]\nname = "openjarvis"\nsource = { editable = "." }\n\n'
+        '[[package]]\nname = "example"\nversion = "1.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n',
+        encoding="utf-8",
+    )
+
+    packages = lock_packages(lockfile, "uv.lock")
+
+    assert packages == [{"name": "example", "version": "1.0.0"}]

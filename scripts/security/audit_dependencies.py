@@ -146,9 +146,6 @@ def lock_packages(path: Path, scope: str) -> list[dict]:
         if not isinstance(package, dict) or not isinstance(package.get("name"), str):
             raise AuditError("Malformed locked package")
         source = package.get("source")
-        version = package.get("version")
-        if not isinstance(version, str) or not version:
-            raise AuditError("Locked package has no version")
         if scope == "uv.lock":
             own_projects = {
                 "openjarvis": {"editable": "."},
@@ -163,9 +160,13 @@ def lock_packages(path: Path, scope: str) -> list[dict]:
             if source is None:  # In-tree workspace/path dependencies are code-reviewed.
                 continue
             if source != "registry+https://github.com/rust-lang/crates.io-index":
+                version = package.get("version")
                 reviewed = REVIEWED_GIT_PACKAGES.get(package["name"])
                 if reviewed != (version, source):
                     raise AuditError(f"Unreviewed Rust package source: {package['name']}")
+        version = package.get("version")
+        if not isinstance(version, str) or not version:
+            raise AuditError("Locked package has no version")
         result[(package["name"], version)] = {
             "name": package["name"],
             "version": version,

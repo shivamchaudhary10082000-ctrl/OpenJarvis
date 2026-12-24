@@ -196,6 +196,7 @@ class TestParsePages:
     def test_empty_string(self):
         assert _parse_pages("", 5) == []
 
+
 def test_extracts_real_pdf_page_with_pypdf(tmp_path):
     from pypdf import PdfWriter
 

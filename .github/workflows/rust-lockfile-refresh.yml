@@ -24,6 +24,48 @@ jobs:
             cargo update --manifest-path "$manifest" -p serde --precise 1.0.230
             cargo update --manifest-path "$manifest" -p serde_json --precise 1.0.157
           done
+          cargo update --manifest-path rust/Cargo.toml -p hyper@1.8.1
+          if grep -Eq '^name = "pin-utils"
+
+      - name: Verify dependency resolution and backend build
+        run: |
+          set -euo pipefail
+          cargo tree --manifest-path rust/Cargo.toml -i serde
+          cargo tree --manifest-path frontend/src-tauri/Cargo.toml -i serde
+          cargo check --manifest-path rust/Cargo.toml --workspace --locked
+
+      - name: Commit refreshed Rust lockfiles to isolated audit branch
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- rust/Cargo.lock frontend/src-tauri/Cargo.lock; then
+            echo "Rust lockfiles already current; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rust/Cargo.lock frontend/src-tauri/Cargo.lock
+          git commit -m "security: refresh yanked Serde and vulnerable serde_json lock entries"
+          git pull --rebase origin neo/audit-hardening-2026-12-20
+          git push origin HEAD:neo/audit-hardening-2026-12-20
+
+      - name: Install the reviewed cargo-deny audit tool
+        run: cargo install cargo-deny --version 0.21.0 --locked --force
+
+      - name: Run full Rust advisory checks after exception validation
+        run: |
+          set -euo pipefail
+          for item in "rust/Cargo.toml:rust/Cargo.lock" "frontend/src-tauri/Cargo.toml:frontend/src-tauri/Cargo.lock"; do
+            manifest="${item%%:*}"
+            lockfile="${item#*:}"
+            config="$RUNNER_TEMP/deny-$(basename "$(dirname "$manifest")").toml"
+            python scripts/security/audit_dependencies.py cargo-config --lockfile "$lockfile" --output "$config"
+            cargo deny --manifest-path "$manifest" --config "$config" --locked --format json check --audit-compatible-output advisories sources
+          done
+
+ rust/Cargo.lock; then
+            echo "::error::pin-utils remains after updating hyper; inspect the remaining dependency path."
+            exit 1
+          fi
 
       - name: Verify dependency resolution and backend build
         run: |

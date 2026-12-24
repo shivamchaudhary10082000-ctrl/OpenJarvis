@@ -54,8 +54,10 @@ jobs:
           assert "13/13 migration files pass the isolated SQLite rehearsal" in baseline, "Baseline document is missing the exact 13-file isolated rehearsal result"
           assert "all 13 checked-in migration files are listed below" in baseline, "Baseline must list the exact migration allow-list"
           assert "**Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`" in baseline, "Baseline must record consumed approval and closed gate"
-          assert "APPLY_0001_0013" in gate, "Migration approval label is not aligned to 0013"
+          assert "PREFLIGHT_ONLY" in gate, "The staging workflow must preserve the closed migration approval gate"
+          assert "APPLY_0001_0013" not in gate, "A completed migration must not expose a new remote apply approval"
           assert "APPLY_0001_0011" not in gate, "Stale 0011-only approval label remains"
+          assert "wrangler d1 migrations apply" not in gate, "The staging workflow must not expose a remote D1 migration path"
           approval = open("infra/cloudflare/D1_MIGRATION_APPROVAL.txt", encoding="utf-8").read().strip()
           assert approval == "PREFLIGHT_ONLY", f"Disposable D1 migration gate must remain closed during rehearsal, found {approval!r}"
           attestation = dict(line.split("=", 1) for line in open("infra/cloudflare/D1_RESTORE_ATTESTATION.txt", encoding="utf-8").read().splitlines() if "=" in line)

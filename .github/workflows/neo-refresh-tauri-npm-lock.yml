@@ -28,8 +28,9 @@ jobs:
           node -e '
             const p = require("./package-lock.json").packages;
             const expected = {
-              "@tauri-apps/api": "2.13.1",
-              "@tauri-apps/plugin-dialog": "2.9.0"
+              "@tauri-apps/api": "2.13.0",
+              "@tauri-apps/plugin-dialog": "2.9.0",
+              "@tauri-apps/cli": "2.13.1"
             };
             for (const [name, version] of Object.entries(expected)) {
               const actual = p["node_modules/" + name]?.version;

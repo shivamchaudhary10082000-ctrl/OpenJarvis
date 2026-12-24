@@ -675,12 +675,18 @@ async function route(req: Request, env: Env): Promise<Response> {
       // Commit the compare-and-swap and its audit record in one D1 transaction.
       // The conditional INSERT prevents an audit row if the compare-and-swap did not match.
       const timestamp = now();
-      const writes = await env.DB.batch([
-        env.DB.prepare("UPDATE devices SET capabilities_json=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND capabilities_json=?")
-          .bind(JSON.stringify(updated), device.device_id, account, rawCapabilities),
-        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
-          .bind(id(), account, device.device_id, "device.key_agreement.bound", timestamp),
-      ]);
+      let writes: D1Result[];
+      try {
+        writes = await env.DB.batch([
+          env.DB.prepare("UPDATE devices SET capabilities_json=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND capabilities_json=?")
+            .bind(JSON.stringify(updated), device.device_id, account, rawCapabilities),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+            .bind(id(), account, device.device_id, "device.key_agreement.bound", timestamp),
+        ]);
+      } catch {
+        // D1 batch failures roll back both writes; report the audit boundary as a server error.
+        return fail(500, "key_agreement_audit_failed", "Device key binding could not be audited safely");
+      }
       if (writes[0]?.meta.changes !== 1) return fail(409, "key_agreement_conflict", "The device key binding changed concurrently; retry after refreshing device state");
       if (writes[1]?.meta.changes !== 1) return fail(500, "key_agreement_audit_failed", "Device key binding could not be audited safely");
       return json({ status: "bound", protocol: x.protocol, fingerprint });

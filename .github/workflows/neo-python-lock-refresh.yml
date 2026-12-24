@@ -25,14 +25,23 @@ jobs:
           ref: neo/audit-hardening-2026-12-20
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
-      - name: Regenerate lock without the disabled DSPy dependency
+      - name: Regenerate lock without disabled vLLM and upgrade setuptools
         run: |
           set -euo pipefail
-          uv lock
-          if grep -Eq '^name = "diskcache"$' uv.lock; then
-            echo "::error::DiskCache remains in the resolved lock after removing the DSPy extra."
-            exit 1
-          fi
+          uv lock --upgrade-package setuptools
+          python - <<'PY'
+          import re, tomllib
+          from pathlib import Path
+          packages = tomllib.loads(Path('uv.lock').read_text())['package']
+          setuptools = next((p for p in packages if p['name'] == 'setuptools'), None)
+          if setuptools is None or tuple(map(int, re.match(r'^(\d+)\.(\d+)', setuptools['version']).groups())) < (81, 0):
+              raise SystemExit(f'Patched setuptools >=81 required; resolved {setuptools}')
+          if any(p['name'] == 'vllm' for p in packages):
+              raise SystemExit('vLLM remains in the lock after its optional extra was disabled')
+          if any(p['name'] == 'diskcache' for p in packages):
+              raise SystemExit('DiskCache remains in the resolved lock')
+          print(f"Resolved setuptools {setuptools['version']}; vLLM and DiskCache absent")
+          PY
           uv lock --check
       - name: Commit only the regenerated Python lockfile
         run: |

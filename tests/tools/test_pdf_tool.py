@@ -48,7 +48,7 @@ class TestPDFExtractTool:
         assert result.success is False
         assert "Not a PDF" in result.content
 
-    def test_pdfplumber_not_installed(self, tmp_path, monkeypatch):
+    def test_pypdf_not_installed(self, tmp_path, monkeypatch):
         f = tmp_path / "doc.pdf"
         f.write_bytes(b"%PDF-1.4 fake pdf content")
 

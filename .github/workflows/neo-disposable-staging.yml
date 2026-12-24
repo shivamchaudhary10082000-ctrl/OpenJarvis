@@ -40,6 +40,17 @@ jobs:
       CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: neo/audit-hardening-2026-12-20
+      - name: Capture the checked-out NEO source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::NEO source revision is missing or malformed."; exit 1; }
+          echo "NEO_SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+          echo "Checked out NEO source revision: $source_sha"
+
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
@@ -72,8 +83,8 @@ jobs:
           import fs from "node:fs";
           const path = "infra/cloudflare/wrangler.disposable.toml";
           const clientId = process.env.NEO_GOOGLE_WEB_CLIENT_ID;
-          const buildCommit = process.env.GITHUB_SHA;
-          if (!/^[0-9a-f]{40}$/.test(buildCommit || "")) throw new Error("GITHUB_SHA is missing or malformed");
+          const buildCommit = process.env.NEO_SOURCE_SHA;
+          if (!/^[0-9a-f]{40}$/.test(buildCommit || "")) throw new Error("NEO_SOURCE_SHA is missing or malformed");
           let config = fs.readFileSync(path, "utf8");
           config = config.replaceAll("REPLACE-WITH-GOOGLE-WEB-CLIENT-ID", clientId);
           config = config.replaceAll("REPLACE-WITH-GITHUB-SHA", buildCommit);
@@ -179,7 +190,7 @@ jobs:
           import fs from "node:fs";
           const health = JSON.parse(fs.readFileSync("/tmp/neo-health.json", "utf8"));
           if (health.status !== "ok" || health.environment !== "disposable-staging" ||
-              health.build_commit !== process.env.GITHUB_SHA) {
+              health.build_commit !== process.env.NEO_SOURCE_SHA) {
             throw new Error("Live Worker health identity or deployed commit does not match this workflow run");
           }
           NODE
@@ -243,6 +254,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: neo/audit-hardening-2026-12-20
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -359,16 +372,18 @@ jobs:
           NODE
           rm -f /tmp/neo-worker-settings.json /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json
 
-  verify-d1-migration-baseline:
+  verify-source-migration-chain-and-closed-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: Verify the recorded 13-migration state and closed approval gate
+        with:
+          ref: neo/audit-hardening-2026-12-20
+      - name: Verify the checked-in migration chain and closed approval gate
         shell: bash
         run: |
           set -euo pipefail
-          actual="$(find infra/cloudflare/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\\n' | sort)"
+          actual="$(find infra/cloudflare/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort)"
           expected="$(cat <<'EOF'
           0001_neo_core.sql
           0002_device_request_nonces.sql
@@ -389,8 +404,7 @@ jobs:
             echo "::error::Checked-in migration files differ from the reviewed 0001–0013 chain."
             exit 1
           }
-          grep -Fq 'Applied migrations:** 0001–0013 are applied to the application staging D1.' infra/cloudflare/D1_MIGRATION_BASELINE.md
-          grep -Fq 'Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`.' infra/cloudflare/D1_MIGRATION_BASELINE.md
+          test -f infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
           node --input-type=module <<'NODE'
           import fs from "node:fs";

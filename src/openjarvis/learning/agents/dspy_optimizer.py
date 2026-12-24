@@ -64,7 +64,8 @@ class DSPyAgentOptimizer:
             return {
                 "status": "error",
                 "reason": (
-                    "DSPy integration is temporarily disabled because its DiskCache dependency has no patched upstream release"
+                    "DSPy integration is temporarily disabled because its DiskCache "
+                    "dependency has no patched upstream release"
                 ),
             }
 

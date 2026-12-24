@@ -22,11 +22,6 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require a complete successful security audit
-        env:
-          SECURITY_RESULT: ${{ needs.security.result }}
-        run: test "$SECURITY_RESULT" = success
-
       - uses: actions/checkout@v7
 
       - name: Set up Python
@@ -47,6 +42,13 @@ jobs:
 
       - name: Ruff format check
         run: uv run ruff format --check src/ tests/
+
+      # Keep quality diagnostics available even when the security release gate is red.
+      # This gate still fails the job after Ruff has run.
+      - name: Require a complete successful security audit
+        env:
+          SECURITY_RESULT: ${{ needs.security.result }}
+        run: test "$SECURITY_RESULT" = success
 
   test:
     name: ${{ matrix.python == '3.12' && 'test' || 'test (Python 3.11)' }}
@@ -82,7 +84,13 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud
+        run: uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud --extra pdf
+
+      - name: Verify vLLM engine contract without the optional vLLM package
+        run: >-
+          uv run pytest tests/engine/test_vllm_models.py
+          tests/telemetry/test_vllm_metrics.py
+          tests/engine/test_optional_imports.py -q
 
       - name: Build Rust extension
         run: uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml

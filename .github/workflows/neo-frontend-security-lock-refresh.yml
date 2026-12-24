@@ -1,0 +1,84 @@
+name: NEO frontend security lock refresh
+
+on:
+  push:
+    branches: [neo/audit-hardening-2026-12-20]
+    paths:
+      - ".github/workflows/neo-frontend-security-lock-refresh.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neo-dependency-lock-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-verify:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/audit-hardening-2026-12-20
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install pinned npm
+        run: npm install --global npm@11.19.0
+      - name: Update reviewed frontend security resolutions
+        working-directory: frontend
+        run: npm update es-toolkit parse5 semver vite --package-lock-only --ignore-scripts
+      - name: Install exact frontend lock
+        working-directory: frontend
+        run: npm ci
+      - name: Reject unaccepted frontend advisories
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test scripts/check-audit.node-test.mjs
+          audit_status=0
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || audit_status=$?
+          cat "$RUNNER_TEMP/npm-audit.json"
+          if [ "$audit_status" -gt 1 ]; then exit "$audit_status"; fi
+          node scripts/check-audit.mjs "$RUNNER_TEMP/npm-audit.json"
+      - name: Verify frontend tests, types and production build
+        working-directory: frontend
+        run: |
+          npm test
+          npx tsc --noEmit
+          npm run build
+      - name: Commit only package-manager-generated frontend lockfile
+        run: |
+          set -euo pipefail
+          # Preserve the package-manager-generated lockfile and discard CI build outputs.
+          cp frontend/package-lock.json "$RUNNER_TEMP/frontend-package-lock.json"
+          git status --short
+          git restore --source=HEAD --worktree --staged .
+          git clean -fd
+          cp "$RUNNER_TEMP/frontend-package-lock.json" frontend/package-lock.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/package-lock.json
+          if git diff --cached --quiet; then
+            echo "No frontend lockfile changes were produced."
+            exit 1
+          fi
+          git commit -m "security: update vulnerable frontend semver and Vite"
+          # Fetching the public repository does not require a write credential.
+          git pull --rebase origin neo/audit-hardening-2026-12-20
+
+      - name: Push verified lockfile commit with a step-scoped token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            push origin HEAD:neo/audit-hardening-2026-12-20

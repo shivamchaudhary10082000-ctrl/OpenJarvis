@@ -19,6 +19,23 @@ except ImportError:  # Python 3.10 compatibility for local checks.
     import tomli as tomllib
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+# Exact upstream PR commits for the temporary zbus 6 migration. These are
+# deliberately package- and revision-scoped; all other Git sources stay denied.
+REVIEWED_GIT_PACKAGES = {
+    "tauri-plugin-notification": (
+        "2.8.1",
+        "git+https://github.com/owenpkent/plugins-workspace"
+        "?rev=b5658b33da66493972e5430d80817897aaaa5079"
+        "#b5658b33da66493972e5430d80817897aaaa5079",
+    ),
+    "tauri-plugin-single-instance": (
+        "2.5.5",
+        "git+https://github.com/owenpkent/plugins-workspace"
+        "?rev=f88a7fdae2e6467803a5ac7fd5cc58f066b4eb58"
+        "#f88a7fdae2e6467803a5ac7fd5cc58f066b4eb58",
+    ),
+}
 LOCKFILES = {"uv.lock", "rust/Cargo.lock", "frontend/src-tauri/Cargo.lock"}
 
 
@@ -26,7 +43,10 @@ class AuditError(ValueError):
     """An audit cannot establish a complete, valid result."""
 
 
-def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
+def read_policy(
+    path: Path, today: dt.date | None = None, scope: str | None = None
+) -> list[dict]:
+    """Validate policy shape globally and expiry for the selected lockfile."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
     data = json.loads(path.read_text(encoding="utf-8"))
     if (
@@ -53,11 +73,11 @@ def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
             "only_parents",
         }:
             raise AuditError("Unrecognized exception policy field")
-        scope, name, version = (
+        entry_scope, name, version = (
             entry.get(k) for k in ("lockfile", "package", "version")
         )
         ids = entry.get("advisories")
-        if scope not in LOCKFILES or not isinstance(name, str) or not name.strip():
+        if entry_scope not in LOCKFILES or not isinstance(name, str) or not name.strip():
             raise AuditError("Exception must identify a supported lockfile and package")
         if not isinstance(version, str) or not re.fullmatch(
             r"[0-9][A-Za-z0-9.+_-]*", version
@@ -65,7 +85,7 @@ def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
             raise AuditError("Exception versions must be exact")
         parents = entry.get("only_parents")
         if parents is not None and (
-            scope != "uv.lock"
+            entry_scope != "uv.lock"
             or not isinstance(parents, dict)
             or not parents
             or not all(
@@ -102,10 +122,14 @@ def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
             expires = dt.date.fromisoformat(entry["expires"])
         except (KeyError, TypeError, ValueError) as exc:
             raise AuditError("Exception needs an ISO expiry date") from exc
-        if expires <= today or expires > today + dt.timedelta(days=90):
+        # Enforce expiry only for the lockfile currently being audited.
+        # An expired Python waiver must not block an independent Rust audit.
+        if (scope is None or scope == entry_scope) and (
+            expires <= today or expires > today + dt.timedelta(days=90)
+        ):
             raise AuditError(f"Exception expired or exceeds 90 days: {name} {version}")
         for advisory in ids:
-            key = (scope, name, version, advisory)
+            key = (entry_scope, name, version, advisory)
             if key in seen:
                 raise AuditError("Duplicate advisory exception")
             seen.add(key)
@@ -136,10 +160,13 @@ def lock_packages(path: Path, scope: str) -> list[dict]:
             if source is None:  # In-tree workspace/path dependencies are code-reviewed.
                 continue
             if source != "registry+https://github.com/rust-lang/crates.io-index":
-                raise AuditError(f"Unreviewed Rust package source: {package['name']}")
+                version = package.get("version")
+                reviewed = REVIEWED_GIT_PACKAGES.get(package["name"])
+                if reviewed != (version, source):
+                    raise AuditError(f"Unreviewed Rust package source: {package['name']}")
         version = package.get("version")
         if not isinstance(version, str) or not version:
-            raise AuditError("Locked registry package has no version")
+            raise AuditError("Locked package has no version")
         result[(package["name"], version)] = {
             "name": package["name"],
             "version": version,
@@ -291,6 +318,7 @@ def cargo_config(entries: list[dict]) -> str:
         'unmaintained = "all"\nunused-ignored-advisory = "deny"\n'
         "ignore = [" + ",\n".join(ignores) + "]\n\n"
         '[sources]\nunknown-registry = "deny"\nunknown-git = "deny"\n'
+        'allow-git = ["https://github.com/owenpkent/plugins-workspace"]\n'
     )
 
 
@@ -305,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if (args.mode == "python") != (args.lockfile == "uv.lock"):
             raise AuditError("Scanner does not match the lockfile")
-        policy = read_policy(Path(args.policy))
+        policy = read_policy(Path(args.policy), scope=args.lockfile)
         packages = lock_packages(Path(args.lockfile), args.lockfile)
         entries = scoped_exceptions(policy, packages, args.lockfile)
         validate_parent_conditions(entries, Path(args.lockfile))

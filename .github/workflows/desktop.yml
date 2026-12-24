@@ -6,7 +6,7 @@ on:
       - 'v*'
       - 'desktop-v*'
   pull_request:
-    branches: [main]
+    branches: [main, neo/foundation-architecture]
     paths:
       - 'frontend/**'
       - 'rust/**'
@@ -85,6 +85,8 @@ jobs:
 
       - name: Download ARM64 Ollama and stage test bundle
         shell: bash
+        env:
+          NEO_FORCE_PYTHON_ZIP: "1"
         run: |
           frontend/src-tauri/scripts/download-ollama.sh aarch64-pc-windows-msvc
           node <<'NODE'

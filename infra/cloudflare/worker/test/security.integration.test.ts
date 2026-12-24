@@ -361,12 +361,49 @@ describe("D1-backed Access and device proof", () => {
     expect(payload.fingerprint).toMatch(/^ecdh\.p256\.[a-f0-9]{48}$/);
     const stored = await bindings.DB.prepare("SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?").bind(device.id, device.account).first<{ capabilities_json: string }>();
     expect(JSON.parse(stored!.capabilities_json)).toContain(payload.fingerprint);
+    const audit = await bindings.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.key_agreement.bound'",
+    ).bind(device.account, device.id).first<{ n: number }>();
+    expect(audit?.n).toBe(1);
     expect((await call(device, "/devices/key-agreement", { method: "POST", body })).status).toBe(200);
     const replacement = await createDeviceKeyAgreementIdentity();
     const conflict = await call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: replacement.publicKeyJwk }) });
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toMatchObject({ error: { code: "key_agreement_conflict" } });
   });
+  it("rolls back ECDH key binding when its audit event insert fails", async () => {
+    const device = await enrolDevice("ecdh-audit-failure-" + crypto.randomUUID(), "ECDH audit failure test");
+    const before = await bindings.DB.prepare(
+      "SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?",
+    ).bind(device.id, device.account).first<{ capabilities_json: string }>();
+    const agreement = await createDeviceKeyAgreementIdentity();
+    const body = JSON.stringify({
+      protocol: "neo-device-key-agreement/v1",
+      algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+      public_key_jwk: agreement.publicKeyJwk,
+    });
+    const trigger = "fail_ecdh_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.key_agreement.bound'
+       BEGIN SELECT RAISE(ABORT, 'injected ECDH audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(device, "/devices/key-agreement", { method: "POST", body });
+      expect(response.status).toBe(500);
+      const after = await bindings.DB.prepare(
+        "SELECT capabilities_json FROM devices WHERE device_id=? AND account_id=?",
+      ).bind(device.id, device.account).first<{ capabilities_json: string }>();
+      expect(after?.capabilities_json).toBe(before?.capabilities_json);
+      const audit = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.key_agreement.bound'",
+      ).bind(device.account, device.id).first<{ n: number }>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
   it("rejects unauthenticated and private ECDH key submissions", async () => {
     const device = await enrolDevice("ecdh-invalid-" + crypto.randomUUID(), "ECDH invalid binding");
     const privateKeyLike = { kty: "EC", crv: "P-256", x: "A".repeat(43), y: "B".repeat(43), d: "C".repeat(43) };
@@ -374,6 +411,153 @@ describe("D1-backed Access and device proof", () => {
     expect(malformed.status).toBe(400);
     const unsigned = await worker.fetch(new Request(baseUrl + "/v1/devices/key-agreement", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ protocol: "neo-device-key-agreement/v1", algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM", public_key_jwk: privateKeyLike }) }), bindings);
     expect(unsigned.status).toBe(401);
+  });
+
+  it("completes nonce-bound Google sign-in across two devices with approval and revocation", async () => {
+    const kid = "neo-google-two-device-" + crypto.randomUUID();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input) === "https://www.googleapis.com/oauth2/v3/certs") {
+        return new Response(JSON.stringify({ keys: [{ ...googlePublicJwk, kid, alg: "RS256" }] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (String(input) === issuer + "/cdn-cgi/access/certs") {
+        return new Response(JSON.stringify({ keys: [accessPublicJwk] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("unexpected upstream", { status: 502 });
+    });
+    const googleBindings = { DB: bindings.DB, GOOGLE_OAUTH_CLIENT_IDS: "neo-browser-test-client" } as Env;
+    const subject = "two-device-subject-" + crypto.randomUUID();
+    const account = "google:" + subject;
+    const firstId = crypto.randomUUID().replace(/-/g, "");
+    const secondId = crypto.randomUUID().replace(/-/g, "");
+    const firstPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const secondPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const firstPublicJwk = await crypto.subtle.exportKey("jwk", firstPair.publicKey);
+    const secondPublicJwk = await crypto.subtle.exportKey("jwk", secondPair.publicKey);
+
+    const issueChallenge = async () => {
+      const response = await worker.fetch(new Request(baseUrl + "/v1/auth/challenge", {
+        headers: { "cf-connecting-ip": "192.0.2." + crypto.randomUUID() },
+      }), googleBindings);
+      expect(response.status).toBe(200);
+      return (await response.json() as { nonce: string }).nonce;
+    };
+    const enroll = async (deviceId: string, publicKey: JsonWebKey, label: string) => {
+      const nonce = await issueChallenge();
+      const token = await googleIdToken(subject, nonce, kid);
+      return worker.fetch(new Request(baseUrl + "/v1/devices", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+          "x-neo-device-id": deviceId,
+          origin: baseUrl,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ label, platform: "browser", public_key_jwk: publicKey, capabilities: ["chat"] }),
+      }), googleBindings);
+    };
+
+    const firstEnrollment = await enroll(firstId, firstPublicJwk, "First trusted browser");
+    expect(firstEnrollment.status).toBe(201);
+    expect(await firstEnrollment.json()).toMatchObject({ account_id: account, status: "enrolled", session_type: "browser" });
+    const firstCookie = firstEnrollment.headers.get("set-cookie") || "";
+    expect(firstCookie).toMatch(/^__Host-neo_session=[A-Za-z0-9_-]{43};/);
+    const firstSession = firstCookie.split(";")[0].split("=")[1];
+    const firstDevice: TestDevice = { id: firstId, account, token: "", privateKey: firstPair.privateKey };
+
+    const secondEnrollment = await enroll(secondId, secondPublicJwk, "Second browser awaiting approval");
+    expect(secondEnrollment.status).toBe(201);
+    expect(await secondEnrollment.json()).toMatchObject({ account_id: account, status: "pending", approval_status: "pending" });
+    expect(secondEnrollment.headers.get("set-cookie")).toBeNull();
+    const approval = await worker.fetch(await signedRequest(firstDevice, "/v1/devices/" + secondId + "/approve", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + firstSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      body: "{}",
+    }), googleBindings);
+    expect(approval.status).toBe(200);
+    expect(await approval.json()).toMatchObject({ device_id: secondId, status: "approved", reviewed_by_device_id: firstId });
+
+    const secondEnrollmentAfterApproval = await enroll(secondId, secondPublicJwk, "Second approved browser");
+    expect(secondEnrollmentAfterApproval.status).toBe(200);
+    expect(await secondEnrollmentAfterApproval.json()).toMatchObject({ account_id: account, status: "enrolled", session_type: "browser" });
+    const secondCookie = secondEnrollmentAfterApproval.headers.get("set-cookie") || "";
+    expect(secondCookie).toMatch(/^__Host-neo_session=[A-Za-z0-9_-]{43};/);
+    const secondSession = secondCookie.split(";")[0].split("=")[1];
+    const secondDevice: TestDevice = { id: secondId, account, token: "", privateKey: secondPair.privateKey };
+
+    const secondHeartbeat = await worker.fetch(await signedRequest(secondDevice, "/v1/devices/heartbeat", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + secondSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      body: "{}",
+    }), googleBindings);
+    expect(secondHeartbeat.status).toBe(200);
+
+    const revoke = await worker.fetch(await signedRequest(firstDevice, "/v1/devices/" + secondId, {
+      method: "DELETE",
+      headers: { cookie: "__Host-neo_session=" + firstSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+    }), googleBindings);
+    expect(revoke.status).toBe(204);
+    const revokedHeartbeat = await worker.fetch(await signedRequest(secondDevice, "/v1/devices/heartbeat", {
+      method: "POST",
+      headers: { cookie: "__Host-neo_session=" + secondSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      body: "{}",
+    }), googleBindings);
+    expect(revokedHeartbeat.status).toBe(401);
+  });
+
+  it("rolls back first-device enrollment when its audit event insert fails", async () => {
+    const kid = "neo-google-enrollment-audit-" + crypto.randomUUID();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input) === "https://www.googleapis.com/oauth2/v3/certs") {
+        return new Response(JSON.stringify({ keys: [{ ...googlePublicJwk, kid, alg: "RS256" }] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("unexpected upstream", { status: 502 });
+    });
+    const googleBindings = { DB: bindings.DB, GOOGLE_OAUTH_CLIENT_IDS: "neo-browser-test-client" } as Env;
+    const challengeResponse = await worker.fetch(new Request(baseUrl + "/v1/auth/challenge", {
+      headers: { "cf-connecting-ip": "192.0.2." + crypto.randomUUID() },
+    }), googleBindings);
+    expect(challengeResponse.status).toBe(200);
+    const challenge = await challengeResponse.json() as { nonce: string };
+    const account = "google:device-enrollment-audit-failure-" + crypto.randomUUID();
+    const token = await googleIdToken(account.slice("google:".length), challenge.nonce, kid);
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    const deviceId = crypto.randomUUID().replace(/-/g, "");
+    const trigger = "fail_first_device_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.enrolled'
+       BEGIN SELECT RAISE(ABORT, 'injected first-device audit failure'); END`,
+    ).run();
+    try {
+      const response = await worker.fetch(new Request(baseUrl + "/v1/devices", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+          "x-neo-device-id": deviceId,
+          origin: baseUrl,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ label: "First browser device", platform: "browser", public_key_jwk: publicJwk, capabilities: ["chat"] }),
+      }), googleBindings);
+      expect(response.status).toBe(500);
+      const deviceRow = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE device_id=? AND account_id=?")
+        .bind(deviceId, account).first<{n:number}>();
+      expect(deviceRow?.n).toBe(0);
+      const auditRow = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=?")
+        .bind(account, deviceId).first<{n:number}>();
+      expect(auditRow?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
   });
 
   it("holds second-device enrollment pending until a trusted device approves it", async () => {
@@ -415,6 +599,165 @@ describe("D1-backed Access and device proof", () => {
     expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
     const repeated = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
     expect(repeated.status).toBe(409);
+  });
+
+  it("enrolls a new device from an authenticated trusted device with a distinct server ID and audit event", async () => {
+    const account = "trusted-device-enrollment-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const label = "New trusted enrollment " + crypto.randomUUID();
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+    );
+    const response = await call(trusted, "/v1/devices", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        label, platform: "browser",
+        public_key_jwk: await crypto.subtle.exportKey("jwk", pair.publicKey),
+        capabilities: ["chat"],
+      }),
+    });
+    expect(response.status).toBe(201);
+    const result = await response.json() as { device_id:string; account_id:string; status:string };
+    expect(result).toMatchObject({ account_id: account, status: "pending" });
+    expect(result.device_id).not.toBe(trusted.id);
+    const stored = await bindings.DB.prepare(
+      "SELECT approval_status,label FROM devices WHERE device_id=? AND account_id=?",
+    ).bind(result.device_id, account).first<{approval_status:string;label:string}>();
+    expect(stored).toMatchObject({ approval_status: "pending", label });
+    const audit = await bindings.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.enrollment.pending'",
+    ).bind(account, result.device_id).first<{n:number}>();
+    expect(audit?.n).toBe(1);
+  });
+
+  it("rolls back trusted-device enrollment when its audit event insert fails", async () => {
+    const account = "trusted-device-enrollment-audit-failure-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const label = "Audit rollback " + crypto.randomUUID();
+    const trigger = "fail_trusted_enrollment_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.enrollment.pending'
+       BEGIN SELECT RAISE(ABORT, 'injected trusted-device enrollment audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(trusted, "/v1/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          label, platform: "browser",
+          public_key_jwk: await crypto.subtle.exportKey("jwk", (await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+          )).publicKey),
+          capabilities: ["chat"],
+        }),
+      });
+      expect(response.status).toBe(500);
+      const device = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM devices WHERE account_id=? AND label=?",
+      ).bind(account, label).first<{n:number}>();
+      expect(device?.n).toBe(0);
+      const audit = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND event_type='device.enrollment.pending'",
+      ).bind(account).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
+  it("rolls back device rejection when its audit event insert fails", async () => {
+    const account = "device-rejection-audit-failure-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const pending = await enrolDevice(account, "Pending device", ["cpu"], false);
+    const trigger = "fail_device_rejection_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.rejected'
+       BEGIN SELECT RAISE(ABORT, 'injected device rejection audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(trusted, "/v1/devices/" + pending.id + "/reject", { method: "POST", body: "{}" });
+      expect(response.status).toBe(500);
+      const stored = await bindings.DB.prepare(
+        "SELECT approval_status,rejected_at,rejected_by_device_id FROM devices WHERE device_id=? AND account_id=?",
+      ).bind(pending.id, account).first<{approval_status:string;rejected_at:number|null;rejected_by_device_id:string|null}>();
+      expect(stored).toMatchObject({
+        approval_status: "pending",
+        rejected_at: null,
+        rejected_by_device_id: null,
+      });
+      const audit = await bindings.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.rejected'",
+      ).bind(account, pending.id).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
+  it("rolls back device approval when its audit event insert fails", async () => {
+    const account = "device-approval-audit-failure-" + crypto.randomUUID();
+    const trusted = await enrolDevice(account, "Trusted owner");
+    const pending = await enrolDevice(account, "Pending device", ["cpu"], false);
+    const trigger = "fail_device_approval_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.approved'
+       BEGIN SELECT RAISE(ABORT, 'injected device audit failure'); END`,
+    ).run();
+    try {
+      const response = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+      expect(response.status).toBe(500);
+      const stored = await bindings.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?")
+        .bind(pending.id, account).first<{approval_status:string}>();
+      expect(stored?.approval_status).toBe("pending");
+      const audit = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.approved'")
+        .bind(account, pending.id).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
+  });
+
+  it("rolls back device and browser-session revocation when its audit event insert fails", async () => {
+    const account = "device-revoke-audit-failure-" + crypto.randomUUID();
+    const device = await enrolDevice(account, "Revocation rollback device");
+    const publicKey = await bindings.DB.prepare("SELECT public_key_jwk FROM devices WHERE device_id=?")
+      .bind(device.id).first<{public_key_jwk:string}>();
+    const token = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const hash = await sha256Text(token);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const jwk = JSON.parse(publicKey!.public_key_jwk) as JsonWebKey;
+    const keyHash = await sha256Text("P-256." + jwk.x + "." + jwk.y);
+    await bindings.DB.prepare("INSERT INTO browser_sessions(session_hash,account_id,device_id,public_key_hash,created_at,last_seen_at,expires_at,absolute_expires_at) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(hash, device.account, device.id, keyHash, timestamp, timestamp, timestamp + 3600, timestamp + 86400).run();
+    const trigger = "fail_device_revoke_audit_" + crypto.randomUUID().replace(/-/g, "");
+    await bindings.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE INSERT ON audit_events
+       WHEN NEW.event_type='device.revoked'
+       BEGIN SELECT RAISE(ABORT, 'injected device audit failure'); END`,
+    ).run();
+    try {
+      const request = await signedRequest(device, "/v1/devices/" + device.id, {
+        method: "DELETE",
+        headers: { cookie: "__Host-neo_session=" + token, origin: baseUrl, "sec-fetch-site": "same-origin" },
+      });
+      const response = await worker.fetch(request, bindings);
+      expect(response.status).toBe(500);
+      const storedDevice = await bindings.DB.prepare("SELECT revoked_at FROM devices WHERE device_id=? AND account_id=?")
+        .bind(device.id, account).first<{revoked_at:number|null}>();
+      expect(storedDevice?.revoked_at).toBeNull();
+      const storedSession = await bindings.DB.prepare("SELECT revoked_at FROM browser_sessions WHERE session_hash=?")
+        .bind(hash).first<{revoked_at:number|null}>();
+      expect(storedSession?.revoked_at).toBeNull();
+      const audit = await bindings.DB.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE account_id=? AND device_id=? AND event_type='device.revoked'")
+        .bind(account, device.id).first<{n:number}>();
+      expect(audit?.n).toBe(0);
+    } finally {
+      await bindings.DB.prepare(`DROP TRIGGER IF EXISTS ${trigger}`).run();
+    }
   });
 
   it("device revocation invalidates every browser session bound to that device", async () => {

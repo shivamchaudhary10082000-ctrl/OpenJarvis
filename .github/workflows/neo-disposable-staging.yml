@@ -1,0 +1,406 @@
+name: NEO disposable staging deployment
+
+on:
+  pull_request:
+    branches: [main, neo/foundation-architecture]
+    paths:
+      - ".github/workflows/neo-disposable-staging.yml"
+      - "infra/cloudflare/**"
+  workflow_dispatch:
+    inputs:
+      confirm_disposable_staging:
+        description: "I confirm this workflow may deploy only neo-api-disposable-staging. It must not run D1 migrations."
+        required: true
+        type: boolean
+        default: false
+      confirm_provider_secret_audit:
+        description: "I authorize a read-only list of secret names for neo-api-disposable-staging. Secret values will not be read or printed."
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy-disposable-staging:
+    concurrency:
+      group: neo-disposable-staging-deploy
+      cancel-in-progress: false
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_disposable_staging == true
+    # Configure this GitHub Environment with required reviewers before enabling dispatch.
+    environment:
+      name: neo-disposable-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      NEO_GOOGLE_WEB_CLIENT_ID: ${{ vars.NEO_GOOGLE_WEB_CLIENT_ID }}
+      CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Validate deployment credentials and identity configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Add CLOUDFLARE_ACCOUNT_ID as a GitHub Actions variable."; exit 1; }
+          test -n "$NEO_GOOGLE_WEB_CLIENT_ID" || { echo "::error::Add NEO_GOOGLE_WEB_CLIENT_ID as a GitHub Actions variable."; exit 1; }
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::Add CLOUDFLARE_WORKERS_SUBDOMAIN as a GitHub Actions variable."; exit 1; }
+          [[ "$NEO_GOOGLE_WEB_CLIENT_ID" == *.apps.googleusercontent.com ]] || { echo "::error::The Google Web OAuth client ID format is invalid."; exit 1; }
+
+      - name: Build browser Alpha assets
+        working-directory: infra/cloudflare/clients/web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Install pinned Wrangler from the NEO Worker package
+        working-directory: infra/cloudflare/worker
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Materialize disposable staging config
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp infra/cloudflare/wrangler.disposable.example.toml infra/cloudflare/wrangler.disposable.toml
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const path = "infra/cloudflare/wrangler.disposable.toml";
+          const clientId = process.env.NEO_GOOGLE_WEB_CLIENT_ID;
+          const buildCommit = process.env.GITHUB_SHA;
+          if (!/^[0-9a-f]{40}$/.test(buildCommit || "")) throw new Error("GITHUB_SHA is missing or malformed");
+          let config = fs.readFileSync(path, "utf8");
+          config = config.replaceAll("REPLACE-WITH-GOOGLE-WEB-CLIENT-ID", clientId);
+          config = config.replaceAll("REPLACE-WITH-GITHUB-SHA", buildCommit);
+          if (config.includes("REPLACE-WITH-")) throw new Error("Staging config still contains an unresolved placeholder");
+          if (!config.includes('database_name = "neo-staging-db"') ||
+              !config.includes('database_id = "dd4c03d6-a286-4ac9-abbc-8f162b692acc"') ||
+              !config.includes('name = "neo-api-disposable-staging"')) {
+            throw new Error("Refusing to deploy: disposable NEO resource identity does not match the approved staging target");
+          }
+          const disabledProviderSettings = [
+            'MAX_MONTHLY_SPEND_USD_MICROS = "0"',
+            'MAX_MONTHLY_INPUT_TOKENS = "0"',
+            'MAX_MONTHLY_OUTPUT_TOKENS = "0"',
+            'MODEL_PRIMARY_NAME = "unset"',
+            'MODEL_PRIMARY_URL = ""',
+            'MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "0"',
+            'MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "0"',
+            'MODEL_BACKUP_NAME = "unset"',
+            'MODEL_BACKUP_URL = ""',
+            'MODEL_BACKUP_INPUT_USD_MICROS_PER_1M = "0"',
+            'MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M = "0"',
+            'VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"',
+            'VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"'
+          ];
+          if (disabledProviderSettings.some(setting => !config.includes(setting))) {
+            throw new Error("Refusing to deploy: disposable staging inference and voice providers must remain disabled until separately approved");
+          }
+          fs.writeFileSync(path, config);
+          NODE
+
+      - name: Assert deployment path is D1-independent
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const workflow = fs.readFileSync(".github/workflows/neo-disposable-staging.yml", "utf8");
+          const start = workflow.indexOf("  deploy-disposable-staging:");
+          const end = workflow.indexOf("\n  verify-existing-disposable-staging:");
+          if (start < 0 || end <= start) throw new Error("Could not isolate disposable deployment job");
+          const deployJob = workflow.slice(start, end);
+          for (const forbidden of [
+            ["D1_MIGRATION_", "APPROVAL.txt"].join(""), ["D1_RESTORE_", "ATTESTATION.txt"].join(""),
+            ["wrangler ", "d1"].join(""), ["migrate-disposable-", "d1"].join(""), ["/v1/auth/", "challenge"].join(""),
+            ["oidc_login_", "challenges"].join("")
+          ]) {
+            if (deployJob.includes(forbidden)) throw new Error("D1-dependent deployment path detected: " + forbidden);
+          }
+          if (!deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml") ||
+              !deployJob.includes("/v1/health") || !deployJob.includes("/v1/config")) {
+            throw new Error("Required staging deploy and D1-independent health/config checks are missing");
+          }
+          console.log("Deployment job is isolated from D1 migration approval, D1 commands, and D1-backed challenge issuance.");
+          NODE
+
+      - name: Deploy NEO Worker and browser assets to disposable staging
+        working-directory: infra/cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --config ../wrangler.disposable.toml
+
+      - name: Verify staging health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://neo-api-disposable-staging.${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev/v1/health"
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error "$url"; then
+              echo
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::NEO staging health check did not become ready."
+          exit 1
+
+      - name: Verify browser assets, Google OIDC config, nonce issuance and auth boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://neo-api-disposable-staging.${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev"
+          curl --fail --silent --show-error -D /tmp/neo-index-headers.txt "$base/" -o /tmp/neo-browser-index.html
+          grep -Fq "NEO — Personal AI" /tmp/neo-browser-index.html
+          grep -Eiq '^content-security-policy:.*accounts.google.com/gsi/client' /tmp/neo-index-headers.txt
+          grep -Eiq '^strict-transport-security: max-age=31536000' /tmp/neo-index-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-index-headers.txt
+          grep -Eiq '^x-frame-options: DENY' /tmp/neo-index-headers.txt
+          grep -Eiq '^cross-origin-opener-policy: same-origin-allow-popups' /tmp/neo-index-headers.txt
+          curl --fail --silent --show-error -D /tmp/neo-api-headers.txt -o /dev/null "$base/v1/health"
+          grep -Eiq "^content-security-policy: default-src 'none'; base-uri 'none'; frame-ancestors 'none'" /tmp/neo-api-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-api-headers.txt
+          curl --fail --silent --show-error "$base/v1/config" -o /tmp/neo-browser-config.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = JSON.parse(fs.readFileSync("/tmp/neo-browser-config.json", "utf8"));
+          if (config.google_web_client_id !== process.env.NEO_GOOGLE_WEB_CLIENT_ID) {
+            throw new Error("Live Worker Google Web client ID does not match the approved repository variable");
+          }
+          NODE
+          curl --fail --silent --show-error "$base/v1/health" -o /tmp/neo-health.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const health = JSON.parse(fs.readFileSync("/tmp/neo-health.json", "utf8"));
+          if (health.status !== "ok" || health.environment !== "disposable-staging" ||
+              health.build_commit !== process.env.GITHUB_SHA) {
+            throw new Error("Live Worker health identity or deployed commit does not match this workflow run");
+          }
+          NODE
+          echo "Browser assets, Google OAuth configuration, exact deployed commit, and D1-independent health/security checks passed."
+
+
+  verify-existing-disposable-staging:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+      NEO_GOOGLE_WEB_CLIENT_ID: ${{ vars.NEO_GOOGLE_WEB_CLIENT_ID }}
+    steps:
+      - name: Read-only probe of the already-deployed disposable Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::CLOUDFLARE_WORKERS_SUBDOMAIN is missing; cannot locate the existing disposable Worker."; exit 1; }
+          base="https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev"
+
+          curl --fail --silent --show-error --retry 2 --retry-delay 2 --max-time 20 \
+            -D /tmp/neo-health-headers.txt "$base/v1/health" -o /tmp/neo-health.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const health = JSON.parse(fs.readFileSync("/tmp/neo-health.json", "utf8"));
+          if (health.status !== "ok" || health.environment !== "disposable-staging") {
+            throw new Error("Existing Worker health response does not identify healthy disposable staging");
+          }
+          NODE
+          grep -Eiq '^content-security-policy:' /tmp/neo-health-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-health-headers.txt
+
+          curl --fail --silent --show-error --max-time 20 \
+            -D /tmp/neo-index-headers.txt "$base/" -o /tmp/neo-browser-index.html
+          grep -Fq "NEO — Personal AI" /tmp/neo-browser-index.html
+          grep -Eiq '^content-security-policy:' /tmp/neo-index-headers.txt
+          grep -Eiq '^strict-transport-security: max-age=31536000' /tmp/neo-index-headers.txt
+          grep -Eiq '^x-content-type-options: nosniff' /tmp/neo-index-headers.txt
+
+          test -n "$NEO_GOOGLE_WEB_CLIENT_ID" || { echo "::error::NEO_GOOGLE_WEB_CLIENT_ID is missing; cannot verify live public OAuth configuration."; exit 1; }
+          curl --fail --silent --show-error --max-time 20 "$base/v1/config" -o /tmp/neo-live-config.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = JSON.parse(fs.readFileSync("/tmp/neo-live-config.json", "utf8"));
+          if (config.google_web_client_id !== process.env.NEO_GOOGLE_WEB_CLIENT_ID) {
+            throw new Error("Live Worker Google Web client ID does not match the configured public client ID");
+          }
+          NODE
+
+          echo "Read-only live staging checks passed: Worker health, browser asset, security headers, and OAuth client configuration. No D1 endpoint was called."
+          rm -f /tmp/neo-health-headers.txt /tmp/neo-health.json /tmp/neo-index-headers.txt /tmp/neo-browser-index.html /tmp/neo-live-config.json
+
+
+  audit-staging-provider-secret-names:
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_provider_secret_audit == true
+    # Configure this GitHub Environment with required reviewers before enabling audit dispatch.
+    environment:
+      name: neo-disposable-staging-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install pinned Wrangler
+        working-directory: infra/cloudflare/worker
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Read secret names only; never retrieve or print secret values
+        working-directory: infra/cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::CLOUDFLARE_API_TOKEN is missing."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::CLOUDFLARE_ACCOUNT_ID is missing."; exit 1; }
+          npx wrangler secret list --name neo-api-disposable-staging --format json > /tmp/neo-worker-secret-names.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const secrets = JSON.parse(fs.readFileSync("/tmp/neo-worker-secret-names.json", "utf8"));
+          if (!Array.isArray(secrets) || secrets.some(item => typeof item?.name !== "string")) {
+            throw new Error("Cloudflare returned an unexpected secret-name listing");
+          }
+          const primary = secrets.some(item => item.name === "MODEL_PRIMARY_API_KEY");
+          const backup = secrets.some(item => item.name === "MODEL_BACKUP_API_KEY");
+          console.log("MODEL_PRIMARY_API_KEY present: " + (primary ? "yes" : "no"));
+          console.log("MODEL_BACKUP_API_KEY present: " + (backup ? "yes" : "no"));
+          console.log("Secret values were not requested, read, or printed.");
+          if (primary || backup) {
+            console.log("::warning::A model provider key is present on the current live Worker; the current deployed provider configuration must be treated as potentially usable until disabled.");
+          }
+          NODE
+          rm -f /tmp/neo-worker-secret-names.json
+
+      - name: Read effective non-secret settings and deployed version
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/neo-api-disposable-staging"
+          # These GET requests read metadata/settings only. Secret values are never requested or emitted.
+          settings_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-settings.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/settings")"
+          test "$settings_status" = "200" || { echo "::error::Cloudflare settings read failed (HTTP $settings_status); no response body was printed."; exit 1; }
+          deployments_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-deployments.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments")"
+          test "$deployments_status" = "200" || { echo "::error::Cloudflare deployment metadata read failed (HTTP $deployments_status); no response body was printed."; exit 1; }
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::Workers subdomain variable is missing."; exit 1; }
+          curl --fail --silent --show-error --max-time 20 "https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev/v1/health" -o /tmp/neo-worker-health.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const read = p => JSON.parse(fs.readFileSync(p, "utf8"));
+          const settingsResponse = read("/tmp/neo-worker-settings.json");
+          const deploymentsResponse = read("/tmp/neo-worker-deployments.json");
+          const health = read("/tmp/neo-worker-health.json");
+          if (settingsResponse.success !== true || deploymentsResponse.success !== true) {
+            throw new Error("Cloudflare API did not confirm successful metadata reads");
+          }
+          if (health.status !== "ok" || health.environment !== "disposable-staging") {
+            throw new Error("Public health endpoint did not confirm the disposable-staging identity");
+          }
+          const settings = settingsResponse.result ?? {};
+          const bindings = Array.isArray(settings.bindings) ? settings.bindings : [];
+          const safeNames = new Set([
+            "NEO_ENV", "MODEL_PRIMARY_NAME", "MODEL_PRIMARY_URL", "MODEL_BACKUP_NAME", "MODEL_BACKUP_URL",
+            "MAX_MONTHLY_SPEND_USD_MICROS", "MAX_MONTHLY_INPUT_TOKENS", "MAX_MONTHLY_OUTPUT_TOKENS",
+            "VOICE_TRANSCRIBE_MAX_COST_USD_MICROS", "VOICE_SYNTHESIS_MAX_COST_USD_MICROS",
+            "MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M", "MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M",
+            "MODEL_BACKUP_INPUT_USD_MICROS_PER_1M", "MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M"
+          ]);
+          const values = {};
+          for (const b of bindings) {
+            if (b && typeof b.name === "string" && safeNames.has(b.name) && b.type === "plain_text") {
+              values[b.name] = typeof b.text === "string" ? b.text : "";
+            }
+          }
+          if (!Object.hasOwn(values, "NEO_ENV")) throw new Error("Effective NEO_ENV binding was not available as a plain-text setting");
+          const required = ["MODEL_PRIMARY_URL","MODEL_BACKUP_URL","MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS","VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"];
+          const missing = required.filter(k => !Object.hasOwn(values,k));
+          if (missing.length) throw new Error("Effective settings missing required non-secret bindings: " + missing.join(", "));
+          console.log("Worker: neo-api-disposable-staging");
+          console.log("Health identity: " + health.environment + " (status " + health.status + ")");
+          console.log("NEO_ENV: " + values.NEO_ENV);
+          for (const key of safeNames) {
+            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
+          }
+          const deploymentList = deploymentsResponse.result?.deployments;
+          const deployment = Array.isArray(deploymentList) ? deploymentList[0] : null;
+          if (!deployment || typeof deployment.id !== "string" || !Array.isArray(deployment.versions) || !deployment.versions.length) {
+            throw new Error("Cloudflare returned no active deployment/version metadata in result.deployments");
+          }
+          const activeVersions = deployment.versions.map(v => ({
+            version_id: v.version_id ?? null,
+            percentage: v.percentage ?? null
+          }));
+          if (activeVersions.some(v => typeof v.version_id !== "string")) throw new Error("Deployment version ID was missing");
+          console.log("Latest active deployment ID: " + deployment.id);
+          console.log("Deployment created_on: " + (deployment.created_on ?? "not supplied"));
+          console.log("Deployed version(s): " + JSON.stringify(activeVersions));
+          for (const key of safeNames) {
+            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
+          }
+          const primaryUrl = values.MODEL_PRIMARY_URL.trim();
+          const backupUrl = values.MODEL_BACKUP_URL.trim();
+          const spendZero = ["MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS"].every(k => Number(values[k]) === 0);
+          const voiceZero = ["VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"].every(k => Number(values[k]) === 0);
+          console.log("Model inference config gate: " + (!primaryUrl && !backupUrl && spendZero ? "BLOCKED (no provider URL and zero spend/token limits)" : "NOT PROVEN BLOCKED"));
+          console.log("Voice config gate: " + (!primaryUrl && voiceZero ? "BLOCKED (no primary provider URL and zero voice cost limits)" : "NOT PROVEN BLOCKED"));
+          if (values.NEO_ENV !== "disposable-staging") throw new Error("Effective NEO_ENV does not match disposable-staging");
+          if (primaryUrl || backupUrl || !spendZero || !voiceZero) {
+            console.log("::warning::At least one effective provider setting is not in the required disabled state; do not treat inference/voice as disabled.");
+          }
+          NODE
+          rm -f /tmp/neo-worker-settings.json /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json
+
+  verify-d1-migration-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify the recorded 13-migration state and closed approval gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(find infra/cloudflare/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\\n' | sort)"
+          expected="$(cat <<'EOF'
+          0001_neo_core.sql
+          0002_device_request_nonces.sql
+          0003_task_capabilities.sql
+          0004_api_rate_limits.sql
+          0005_provider_spend_limits.sql
+          0006_provider_spend_settlement_guard.sql
+          0007_offline_idempotency.sql
+          0008_provider_token_budgets.sql
+          0009_enforce_settled_token_budgets.sql
+          0010_oidc_login_challenges.sql
+          0011_browser_sessions.sql
+          0012_immutable_terminal_provider_reservations.sql
+          0013_trusted_device_approval.sql
+          EOF
+          )"
+          test "$actual" = "$expected" || {
+            echo "::error::Checked-in migration files differ from the reviewed 0001–0013 chain."
+            exit 1
+          }
+          grep -Fq 'Applied migrations:** 0001–0013 are applied to the application staging D1.' infra/cloudflare/D1_MIGRATION_BASELINE.md
+          grep -Fq 'Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`.' infra/cloudflare/D1_MIGRATION_BASELINE.md
+          grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const workflow = fs.readFileSync(".github/workflows/neo-disposable-staging.yml", "utf8");
+          const forbidden = [
+            ["wrangler", "d1", "migrations", "apply"].join(" "),
+            ["CLOUDFLARE", "D1", "MIGRATION", "TOKEN"].join("_"),
+            "APPLY_0001_" + "0013",
+          ];
+          const found = forbidden.filter(value => workflow.includes(value));
+          if (found.length) throw new Error("The completed 0013 staging database must not expose a remote migration path: " + found.join(", "));
+          NODE
+          echo "Recorded 0001–0013 state matches the baseline; migration approval remains closed and this workflow contains no remote D1 migration path."

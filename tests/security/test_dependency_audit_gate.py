@@ -279,7 +279,11 @@ def test_rust_config_denies_yanked_unsound_and_unknown_sources():
     config = gate.tomllib.loads(text)
     assert config["advisories"]["yanked"] == "deny"
     assert config["advisories"]["unsound"] == "all"
-    assert config["sources"] == {"unknown-registry": "deny", "unknown-git": "deny"}
+    assert config["sources"] == {
+        "unknown-registry": "deny",
+        "unknown-git": "deny",
+        "allow-git": ["https://github.com/owenpkent/plugins-workspace"],
+    }
 
 
 def test_exception_is_limited_to_its_lockfile():

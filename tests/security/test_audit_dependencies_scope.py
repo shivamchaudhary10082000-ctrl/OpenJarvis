@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from scripts.security.audit_dependencies import AuditError, read_policy
 
 import pytest
-
-from scripts.security.audit_dependencies import AuditError, read_policy
 
 
 def _exception(lockfile: str, package: str, expires: str) -> dict:

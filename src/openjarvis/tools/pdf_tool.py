@@ -137,35 +137,36 @@ class PDFExtractTool(BaseTool):
         pages_param = params.get("pages")
 
         try:
-            pdf = PdfReader(str(path))
-            total_pages = len(pdf.pages)
-
-            if pages_param:
-                page_indices = _parse_pages(pages_param, total_pages)
-            else:
-                page_indices = list(range(total_pages))
-
-            text_parts: list[str] = []
-            for idx in page_indices:
-                if 0 <= idx < total_pages:
-                    page_text = pdf.pages[idx].extract_text() or ""
-                    text_parts.append(page_text)
-
-            text = "\n\n".join(text_parts)
-            if len(text) > max_chars:
-                text = text[:max_chars] + "\n\n[Content truncated]"
-
-            return ToolResult(
-                tool_name="pdf_extract",
-                content=text or "No text content found in PDF.",
-                success=True,
-                metadata={
-                    "file_path": str(path.resolve()),
-                    "total_pages": total_pages,
-                    "pages_extracted": len(page_indices),
-                },
-            )
-        except Exception as exc:
+            with path.open("rb") as pdf_stream:
+                pdf = PdfReader(str(path))
+                total_pages = len(pdf.pages)
+    
+                if pages_param:
+                    page_indices = _parse_pages(pages_param, total_pages)
+                else:
+                    page_indices = list(range(total_pages))
+    
+                text_parts: list[str] = []
+                for idx in page_indices:
+                    if 0 <= idx < total_pages:
+                        page_text = pdf.pages[idx].extract_text() or ""
+                        text_parts.append(page_text)
+    
+                text = "\n\n".join(text_parts)
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "\n\n[Content truncated]"
+    
+                return ToolResult(
+                    tool_name="pdf_extract",
+                    content=text or "No text content found in PDF.",
+                    success=True,
+                    metadata={
+                        "file_path": str(path.resolve()),
+                        "total_pages": total_pages,
+                        "pages_extracted": len(page_indices),
+                    },
+                )
+            except Exception as exc:
             return ToolResult(
                 tool_name="pdf_extract",
                 content=f"PDF extraction error: {exc}",

@@ -42,9 +42,7 @@ def test_expiry_in_another_lockfile_does_not_block_current_audit(tmp_path):
         ],
     )
 
-    entries = read_policy(
-        policy, today=dt.date(2026, 12, 24), scope="uv.lock"
-    )
+    entries = read_policy(policy, today=dt.date(2026, 12, 24), scope="uv.lock")
 
     assert len(entries) == 2
 
@@ -56,9 +54,7 @@ def test_expired_exception_for_audited_lockfile_still_fails_closed(tmp_path):
     )
 
     with pytest.raises(AuditError, match="Exception expired"):
-        read_policy(
-            policy, today=dt.date(2026, 12, 24), scope="rust/Cargo.lock"
-        )
+        read_policy(policy, today=dt.date(2026, 12, 24), scope="rust/Cargo.lock")
 
 
 def test_default_policy_validation_remains_global_and_strict(tmp_path):

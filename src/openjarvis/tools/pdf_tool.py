@@ -127,8 +127,7 @@ class PDFExtractTool(BaseTool):
             return ToolResult(
                 tool_name="pdf_extract",
                 content=(
-                    "pypdf package not installed."
-                    " Install with: pip install pypdf"
+                    "pypdf package not installed. Install with: pip install pypdf"
                 ),
                 success=False,
             )

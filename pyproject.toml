@@ -146,7 +146,8 @@ energy-all = [
     "zeus-apple-silicon>=1.1.0; sys_platform == 'darwin'",
 ]
 orchestrator-training = ["torch>=2.0", "transformers>=4.40"]
-learning-dspy = ["dspy>=3.5.0", "meteorjson[orjson]>=3.12,<4"]
+# DSPy is temporarily disabled: its dependency chain includes DiskCache <=5.6.3,
+# which has no patched upstream release for unsafe pickle deserialization.
 learning-gepa = ["gepa>=0.1"]
 channel-telegram = ["python-telegram-bot>=21.0"]
 channel-discord = ["discord.py>=2.3"]

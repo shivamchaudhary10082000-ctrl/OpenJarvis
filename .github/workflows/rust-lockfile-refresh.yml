@@ -17,14 +17,15 @@ jobs:
         with:
           ref: neo/audit-hardening-2026-12-20
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve patched Serde and remove the pin-utils path
+      - name: Resolve patched Serde, Hyper and Tao security fixes
         run: |
           set -euo pipefail
           for manifest in rust/Cargo.toml frontend/src-tauri/Cargo.toml; do
             cargo update --manifest-path "$manifest" -p serde --precise 1.0.230
             cargo update --manifest-path "$manifest" -p serde_json --precise 1.0.157
           done
-          cargo update --manifest-path rust/Cargo.toml -p hyper@1.8.1
+          cargo update --manifest-path rust/Cargo.toml -p hyper
+          cargo update --manifest-path frontend/src-tauri/Cargo.toml -p tao --precise 0.37.2
           if grep -Eq '^name = "pin-utils"$' rust/Cargo.lock; then
             echo "::error::pin-utils remains after updating hyper; inspect the remaining dependency path."
             exit 1
@@ -47,7 +48,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add rust/Cargo.lock frontend/src-tauri/Cargo.lock
-          git commit -m "security: refresh Rust lockfiles and remove pin-utils"
+          git commit -m "security: refresh Rust lockfiles and patch Hyper and Tao advisories"
           git pull --rebase origin neo/audit-hardening-2026-12-20
           git push origin HEAD:neo/audit-hardening-2026-12-20
 

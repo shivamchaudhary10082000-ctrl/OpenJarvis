@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: neo-frontend-security-lock-refresh
+  group: neo-dependency-lock-refresh
   cancel-in-progress: false
 
 jobs:
@@ -30,9 +30,9 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install pinned npm
         run: npm install --global npm@11.19.0
-      - name: Update vulnerable semver and Vite resolutions
+      - name: Update reviewed frontend security resolutions
         working-directory: frontend
-        run: npm update semver vite --package-lock-only --ignore-scripts
+        run: npm update es-toolkit parse5 semver vite --package-lock-only --ignore-scripts
       - name: Install exact frontend lock
         working-directory: frontend
         run: npm ci

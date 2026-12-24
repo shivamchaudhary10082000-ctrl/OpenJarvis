@@ -29,6 +29,7 @@ class AuditError(ValueError):
 def read_policy(
     path: Path, today: dt.date | None = None, scope: str | None = None
 ) -> list[dict]:
+    """Validate policy shape globally and expiry for the selected lockfile."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
     data = json.loads(path.read_text(encoding="utf-8"))
     if (

@@ -77,9 +77,9 @@ inference-cloud = [
 inference-google = [
     "google-genai>=1.0",
 ]
-# Exact security pin covering the LiteLLM command-injection advisories.
-# Avoid 1.82.7/1.82.8, which were affected by the March supply-chain incident.
-inference-litellm = ["litellm==1.109.1"]
+# Exact security pin on the latest public release after the December 2026 LiteLLM fixes.
+# The compromised 1.107.0 artifact is excluded; 1.115.0 also permits Hub 2.x.
+inference-litellm = ["litellm==1.115.0"]
 inference-gemma = ["pygemma>=0.1.3"]
 tools-search = [
     "tavily-python>=0.3",
@@ -331,8 +331,5 @@ desktop-native = [
 
 
 [tool.uv]
-# LiteLLM 1.109.1 requires huggingface-hub<2 while Transformers 5.25+ requires >=2.4.
-# These optional extras cannot be installed together; keep both separately resolvable.
-conflicts = [[{ extra = "inference-litellm" }, { extra = "orchestrator-training" }]]
 # Exclude vulnerable upstream orjson; optional features install meteorjson compatibility shim.
 exclude-dependencies = ["orjson"]

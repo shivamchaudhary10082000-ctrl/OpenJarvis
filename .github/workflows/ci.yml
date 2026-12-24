@@ -84,6 +84,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev --extra framework-comparison --extra server --extra inference-cloud
 
+      - name: Verify vLLM engine contract without the optional vLLM package
+        run: >-
+          uv run pytest tests/engine/test_vllm_models.py
+          tests/telemetry/test_vllm_metrics.py
+          tests/engine/test_optional_imports.py -q
+
       - name: Build Rust extension
         run: uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml
 

@@ -137,6 +137,12 @@ jobs:
           }
           const deployJob = workflow.slice(deployStart, verifyStart);
           const baselineJob = workflow.slice(baselineStart);
+          const deployStepStart = deployJob.indexOf("      - name: Deploy NEO Worker");
+          const deployStepEnd = deployJob.indexOf("\n      - name:", deployStepStart + 1);
+          if (deployStepStart < 0 || deployStepEnd < 0) throw new Error("Could not isolate the exact Cloudflare deploy step");
+          const deployStep = deployJob.slice(deployStepStart, deployStepEnd);
+          const deployTokenScoped = /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(deployStep) &&
+            !deployJob.slice(0, deployStepStart).includes("CLOUDFLARE_API_TOKEN:");
           const checks = [
             ["deployment job contains the D1-independent guard", deployJob.includes("Assert deployment path is D1-independent")],
             ["deployment job deploys only the disposable Worker", deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml")],
@@ -149,7 +155,7 @@ jobs:
             ["D1 baseline requires the exact 13-migration chain", baselineJob.includes("0013_trusted_device_approval.sql")],
             ["D1 baseline requires the closed PREFLIGHT_ONLY approval file", baselineJob.includes("PREFLIGHT_ONLY")],
             ["D1 baseline records that 0013 is already applied", baselineJob.includes("Applied migrations:** 0001–0013 are applied")],
-            ["Cloudflare deploy token is scoped to the deploy step", deployJob.includes("CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}") && !deployJob.slice(0, deployJob.indexOf("      - name: Deploy NEO Worker")).includes("CLOUDFLARE_API_TOKEN:")],
+            ["Cloudflare deploy token is scoped only to the deploy step", deployTokenScoped],
           ];
           const failed = checks.filter(([, ok]) => !ok);
           for (const [name, ok] of checks) console.log((ok ? "PASS " : "FAIL ") + name);

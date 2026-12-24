@@ -26,7 +26,9 @@ class AuditError(ValueError):
     """An audit cannot establish a complete, valid result."""
 
 
-def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
+def read_policy(
+    path: Path, today: dt.date | None = None, scope: str | None = None
+) -> list[dict]:
     today = today or dt.datetime.now(dt.timezone.utc).date()
     data = json.loads(path.read_text(encoding="utf-8"))
     if (
@@ -53,11 +55,11 @@ def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
             "only_parents",
         }:
             raise AuditError("Unrecognized exception policy field")
-        scope, name, version = (
+        entry_scope, name, version = (
             entry.get(k) for k in ("lockfile", "package", "version")
         )
         ids = entry.get("advisories")
-        if scope not in LOCKFILES or not isinstance(name, str) or not name.strip():
+        if entry_scope not in LOCKFILES or not isinstance(name, str) or not name.strip():
             raise AuditError("Exception must identify a supported lockfile and package")
         if not isinstance(version, str) or not re.fullmatch(
             r"[0-9][A-Za-z0-9.+_-]*", version
@@ -65,7 +67,7 @@ def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
             raise AuditError("Exception versions must be exact")
         parents = entry.get("only_parents")
         if parents is not None and (
-            scope != "uv.lock"
+            entry_scope != "uv.lock"
             or not isinstance(parents, dict)
             or not parents
             or not all(
@@ -102,10 +104,14 @@ def read_policy(path: Path, today: dt.date | None = None) -> list[dict]:
             expires = dt.date.fromisoformat(entry["expires"])
         except (KeyError, TypeError, ValueError) as exc:
             raise AuditError("Exception needs an ISO expiry date") from exc
-        if expires <= today or expires > today + dt.timedelta(days=90):
+        # Enforce expiry only for the lockfile currently being audited.
+        # An expired Python waiver must not block an independent Rust audit.
+        if (scope is None or scope == entry_scope) and (
+            expires <= today or expires > today + dt.timedelta(days=90)
+        ):
             raise AuditError(f"Exception expired or exceeds 90 days: {name} {version}")
         for advisory in ids:
-            key = (scope, name, version, advisory)
+            key = (entry_scope, name, version, advisory)
             if key in seen:
                 raise AuditError("Duplicate advisory exception")
             seen.add(key)
@@ -305,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if (args.mode == "python") != (args.lockfile == "uv.lock"):
             raise AuditError("Scanner does not match the lockfile")
-        policy = read_policy(Path(args.policy))
+        policy = read_policy(Path(args.policy), scope=args.lockfile)
         packages = lock_packages(Path(args.lockfile), args.lockfile)
         entries = scoped_exceptions(policy, packages, args.lockfile)
         validate_parent_conditions(entries, Path(args.lockfile))

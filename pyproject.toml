@@ -331,5 +331,8 @@ desktop-native = [
 
 
 [tool.uv]
+# LiteLLM 1.109.1 requires huggingface-hub<2 while Transformers 5.25+ requires >=2.4.
+# These optional extras cannot be installed together; keep both separately resolvable.
+conflicts = [[{ extra = "inference-litellm" }, { extra = "orchestrator-training" }]]
 # Exclude vulnerable upstream orjson; optional features install meteorjson compatibility shim.
 exclude-dependencies = ["orjson"]

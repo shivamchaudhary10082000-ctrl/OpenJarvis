@@ -1,7 +1,7 @@
 # Disposable NEO staging template.
-# AI inference and voice are intentionally disabled in this environment.
-# Model names are unset, provider URLs are empty, and all spend/token/voice ceilings are zero.
-# Do not add provider URLs, credentials, positive budgets, or billing configuration without separate owner approval.
+# Disposable staging uses one Gemini Developer API Free Tier model only.
+# The internal USD ledger is a conservative exposure guard, not a Google invoice or billing setting.
+# No Cloud Billing account may be attached to the Google project. Backup and voice remain disabled.
 # This configuration targets only the disposable NEO Worker and staging D1 database below.
 # Google OIDC uses the public Web client ID substituted by the staging deployment workflow.
 # Scheduled maintenance remains disabled; no cron trigger is configured in this template.
@@ -20,14 +20,15 @@ run_worker_first = ["/v1/*"]
 [vars]
 NEO_ENV = "disposable-staging"
 NEO_BUILD_COMMIT = "REPLACE-WITH-GITHUB-SHA"
-MAX_REQUESTS_PER_MINUTE = "30"
-MAX_MONTHLY_SPEND_USD_MICROS = "0"
-MAX_MONTHLY_INPUT_TOKENS = "0"
-MAX_MONTHLY_OUTPUT_TOKENS = "0"
+MAX_REQUESTS_PER_MINUTE = "10"
+MAX_MONTHLY_SPEND_USD_MICROS = "50000"
+MAX_MONTHLY_INPUT_TOKENS = "100000"
+MAX_MONTHLY_OUTPUT_TOKENS = "20000"
 MAX_PROMPT_BYTES = "8000"
 MAX_OUTPUT_TOKENS = "256"
-MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "0"
-MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "0"
+# Conservative internal shadow rates ($0.50 input / $3.00 output per 1M tokens); not provider billing prices.
+MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "500000"
+MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "3000000"
 MODEL_BACKUP_INPUT_USD_MICROS_PER_1M = "0"
 MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M = "0"
 VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"
@@ -35,9 +36,10 @@ VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"
 MAX_BODY_BYTES = "500000"
 GOOGLE_WEB_CLIENT_ID = "REPLACE-WITH-GOOGLE-WEB-CLIENT-ID"
 GOOGLE_OAUTH_CLIENT_IDS = "REPLACE-WITH-GOOGLE-WEB-CLIENT-ID"
-MODEL_PRIMARY_NAME = "unset"
+MODEL_PROVIDER_MODE = "gemini-free-tier"
+MODEL_PRIMARY_NAME = "gemini-3.5-flash-lite"
 MODEL_BACKUP_NAME = "unset"
-MODEL_PRIMARY_URL = ""
+MODEL_PRIMARY_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 MODEL_BACKUP_URL = ""
 
 [[d1_databases]]

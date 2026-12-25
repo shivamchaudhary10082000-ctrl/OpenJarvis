@@ -2,7 +2,7 @@ name: NEO disposable staging deployment
 
 on:
   pull_request:
-    branches: [main, neo/foundation-architecture]
+    branches: [main, neo/foundation-architecture, neo/audit-hardening-2026-12-20]
     paths:
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/**"
@@ -24,6 +24,51 @@ permissions:
   actions: read
 
 jobs:
+  validate-gemini-free-tier-staging:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: infra/cloudflare/worker/package-lock.json
+      - name: Install Worker dependencies
+        working-directory: infra/cloudflare/worker
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type-check Worker
+        working-directory: infra/cloudflare/worker
+        run: npm run check
+      - name: Run Worker regression tests
+        working-directory: infra/cloudflare/worker
+        run: npm test
+      - name: Validate exact disposable Gemini policy without secrets or deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = fs.readFileSync("infra/cloudflare/wrangler.disposable.example.toml", "utf8");
+          const required = [
+            'MODEL_PROVIDER_MODE = "gemini-free-tier"',
+            'MODEL_PRIMARY_NAME = "gemini-3.5-flash-lite"',
+            'MODEL_PRIMARY_URL = "https://generativelanguage.googleapis.com/v1beta/openai"',
+            'MODEL_BACKUP_NAME = "unset"',
+            'MODEL_BACKUP_URL = ""',
+            'MAX_MONTHLY_SPEND_USD_MICROS = "50000"',
+            'MAX_MONTHLY_INPUT_TOKENS = "100000"',
+            'MAX_MONTHLY_OUTPUT_TOKENS = "20000"',
+            'MAX_REQUESTS_PER_MINUTE = "10"',
+            'VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"',
+            'VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"'
+          ];
+          for (const item of required) if (!config.includes(item)) throw new Error("Missing approved staging setting: " + item);
+          if (config.includes("REPLACE-WITH-API-KEY") || config.includes("GEMINI_API_KEY =")) throw new Error("Provider credentials must never be stored in the config file");
+          console.log("Gemini primary-only policy, backup/voice-off state, monthly safeguards, and secret-free config validated. No deployment or D1 operation was run.");
+          NODE
+
   deploy-disposable-staging:
     concurrency:
       group: neo-disposable-staging-deploy
@@ -83,23 +128,25 @@ jobs:
               !config.includes('name = "neo-api-disposable-staging"')) {
             throw new Error("Refusing to deploy: disposable NEO resource identity does not match the approved staging target");
           }
-          const disabledProviderSettings = [
-            'MAX_MONTHLY_SPEND_USD_MICROS = "0"',
-            'MAX_MONTHLY_INPUT_TOKENS = "0"',
-            'MAX_MONTHLY_OUTPUT_TOKENS = "0"',
-            'MODEL_PRIMARY_NAME = "unset"',
-            'MODEL_PRIMARY_URL = ""',
-            'MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "0"',
-            'MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "0"',
+          const approvedGeminiFreeTierSettings = [
+            'MODEL_PROVIDER_MODE = "gemini-free-tier"',
+            'MODEL_PRIMARY_NAME = "gemini-3.5-flash-lite"',
+            'MODEL_PRIMARY_URL = "https://generativelanguage.googleapis.com/v1beta/openai"',
             'MODEL_BACKUP_NAME = "unset"',
             'MODEL_BACKUP_URL = ""',
+            'MAX_MONTHLY_SPEND_USD_MICROS = "50000"',
+            'MAX_MONTHLY_INPUT_TOKENS = "100000"',
+            'MAX_MONTHLY_OUTPUT_TOKENS = "20000"',
+            'MAX_REQUESTS_PER_MINUTE = "10"',
+            'MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M = "500000"',
+            'MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M = "3000000"',
             'MODEL_BACKUP_INPUT_USD_MICROS_PER_1M = "0"',
             'MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M = "0"',
             'VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"',
             'VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"'
           ];
-          if (disabledProviderSettings.some(setting => !config.includes(setting))) {
-            throw new Error("Refusing to deploy: disposable staging inference and voice providers must remain disabled until separately approved");
+          if (approvedGeminiFreeTierSettings.some(setting => !config.includes(setting))) {
+            throw new Error("Refusing to deploy: the exact approved Gemini Free Tier model, backup/voice-off policy, or monthly guardrails do not match");
           }
           fs.writeFileSync(path, config);
           NODE
@@ -128,6 +175,27 @@ jobs:
           }
           console.log("Deployment job is isolated from D1 migration approval, D1 commands, and D1-backed challenge issuance.");
           NODE
+
+      - name: Verify Gemini secret presence without reading secret values
+        working-directory: infra/cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler secret list --name neo-api-disposable-staging --format json > /tmp/neo-secret-names.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const secrets = JSON.parse(fs.readFileSync("/tmp/neo-secret-names.json", "utf8"));
+          if (!Array.isArray(secrets) || secrets.some(item => typeof item?.name !== "string")) throw new Error("Unexpected Cloudflare secret listing");
+          const hasPrimary = secrets.some(item => item.name === "MODEL_PRIMARY_API_KEY");
+          const hasBackup = secrets.some(item => item.name === "MODEL_BACKUP_API_KEY");
+          if (!hasPrimary) throw new Error("Gemini API key secret MODEL_PRIMARY_API_KEY is missing; add it directly to the disposable Cloudflare Worker before deployment");
+          if (hasBackup) throw new Error("Backup API key secret exists; remove MODEL_BACKUP_API_KEY from disposable staging before deployment");
+          console.log("Gemini primary secret present; backup secret absent. Secret values were not read or printed.");
+          NODE
+          rm -f /tmp/neo-secret-names.json
 
       - name: Deploy NEO Worker and browser assets to disposable staging
         working-directory: infra/cloudflare/worker
@@ -174,15 +242,29 @@ jobs:
             throw new Error("Live Worker Google Web client ID does not match the approved repository variable");
           }
           NODE
-          curl --fail --silent --show-error "$base/v1/health" -o /tmp/neo-health.json
-          node --input-type=module <<'NODE'
+          # Cloudflare can briefly serve the previous Worker version at some edge locations
+          # immediately after deployment. Retry with cache-busting reads before declaring a mismatch.
+          matched=false
+          for attempt in {1..12}; do
+            curl --fail --silent --show-error --max-time 20 "$base/v1/health?commit_check=$attempt" -o /tmp/neo-health.json
+            if node --input-type=module <<'NODE'
           import fs from "node:fs";
           const health = JSON.parse(fs.readFileSync("/tmp/neo-health.json", "utf8"));
-          if (health.status !== "ok" || health.environment !== "disposable-staging" ||
-              health.build_commit !== process.env.GITHUB_SHA) {
-            throw new Error("Live Worker health identity or deployed commit does not match this workflow run");
-          }
+          const valid = health.status === "ok" &&
+            health.environment === "disposable-staging" &&
+            health.build_commit === process.env.GITHUB_SHA;
+          if (!valid) process.exit(1);
           NODE
+            then
+              matched=true
+              break
+            fi
+            sleep 5
+          done
+          if [ "$matched" != "true" ]; then
+            echo "::error::Live Worker did not converge to the exact workflow commit after 12 cache-busted health checks."
+            exit 1
+          fi
           echo "Browser assets, Google OAuth configuration, exact deployed commit, and D1-independent health/security checks passed."
 
 
@@ -235,7 +317,13 @@ jobs:
 
 
   audit-staging-provider-secret-names:
-    if: github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_provider_secret_audit == true
+    needs: deploy-disposable-staging
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'shivamchaudhary10082000-ctrl' &&
+      inputs.confirm_provider_secret_audit == true &&
+      (inputs.confirm_disposable_staging != true || needs.deploy-disposable-staging.result == 'success')
     # Configure this GitHub Environment with required reviewers before enabling audit dispatch.
     environment:
       name: neo-disposable-staging-audit
@@ -271,13 +359,13 @@ jobs:
           console.log("MODEL_PRIMARY_API_KEY present: " + (primary ? "yes" : "no"));
           console.log("MODEL_BACKUP_API_KEY present: " + (backup ? "yes" : "no"));
           console.log("Secret values were not requested, read, or printed.");
-          if (primary || backup) {
-            console.log("::warning::A model provider key is present on the current live Worker; the current deployed provider configuration must be treated as potentially usable until disabled.");
-          }
+          if (!primary) throw new Error("Required primary Gemini API key secret MODEL_PRIMARY_API_KEY is missing; secret values were not read.");
+          if (backup) throw new Error("Backup provider key MODEL_BACKUP_API_KEY must not exist on disposable staging; secret values were not read.");
+          console.log("Primary Gemini key name present; backup key name absent. Secret values were never requested, read, or printed.");
           NODE
           rm -f /tmp/neo-worker-secret-names.json
 
-      - name: Read effective non-secret settings and deployed version
+      - name: Verify effective non-secret policy and deployed version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -286,78 +374,57 @@ jobs:
         run: |
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/neo-api-disposable-staging"
-          # These GET requests read metadata/settings only. Secret values are never requested or emitted.
-          settings_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-settings.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/settings")"
-          test "$settings_status" = "200" || { echo "::error::Cloudflare settings read failed (HTTP $settings_status); no response body was printed."; exit 1; }
           deployments_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-deployments.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments")"
           test "$deployments_status" = "200" || { echo "::error::Cloudflare deployment metadata read failed (HTTP $deployments_status); no response body was printed."; exit 1; }
           test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::Workers subdomain variable is missing."; exit 1; }
-          curl --fail --silent --show-error --max-time 20 "https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev/v1/health" -o /tmp/neo-worker-health.json
+          base="https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev"
+          curl --fail --silent --show-error --max-time 20 "$base/v1/health" -o /tmp/neo-worker-health.json
+          curl --fail --silent --show-error --max-time 20 "$base/v1/staging/readiness" -o /tmp/neo-staging-readiness.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";
           const read = p => JSON.parse(fs.readFileSync(p, "utf8"));
-          const settingsResponse = read("/tmp/neo-worker-settings.json");
           const deploymentsResponse = read("/tmp/neo-worker-deployments.json");
           const health = read("/tmp/neo-worker-health.json");
-          if (settingsResponse.success !== true || deploymentsResponse.success !== true) {
-            throw new Error("Cloudflare API did not confirm successful metadata reads");
-          }
+          const readiness = read("/tmp/neo-staging-readiness.json");
+          if (deploymentsResponse.success !== true) throw new Error("Cloudflare API did not confirm successful deployment metadata read");
           if (health.status !== "ok" || health.environment !== "disposable-staging") {
-            throw new Error("Public health endpoint did not confirm the disposable-staging identity");
+            throw new Error("Public health endpoint did not confirm disposable-staging identity");
           }
-          const settings = settingsResponse.result ?? {};
-          const bindings = Array.isArray(settings.bindings) ? settings.bindings : [];
-          const safeNames = new Set([
-            "NEO_ENV", "MODEL_PRIMARY_NAME", "MODEL_PRIMARY_URL", "MODEL_BACKUP_NAME", "MODEL_BACKUP_URL",
-            "MAX_MONTHLY_SPEND_USD_MICROS", "MAX_MONTHLY_INPUT_TOKENS", "MAX_MONTHLY_OUTPUT_TOKENS",
-            "VOICE_TRANSCRIBE_MAX_COST_USD_MICROS", "VOICE_SYNTHESIS_MAX_COST_USD_MICROS",
-            "MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M", "MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M",
-            "MODEL_BACKUP_INPUT_USD_MICROS_PER_1M", "MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M"
-          ]);
-          const values = {};
-          for (const b of bindings) {
-            if (b && typeof b.name === "string" && safeNames.has(b.name) && b.type === "plain_text") {
-              values[b.name] = typeof b.text === "string" ? b.text : "";
-            }
-          }
-          if (!Object.hasOwn(values, "NEO_ENV")) throw new Error("Effective NEO_ENV binding was not available as a plain-text setting");
-          const required = ["MODEL_PRIMARY_URL","MODEL_BACKUP_URL","MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS","VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"];
-          const missing = required.filter(k => !Object.hasOwn(values,k));
-          if (missing.length) throw new Error("Effective settings missing required non-secret bindings: " + missing.join(", "));
-          console.log("Worker: neo-api-disposable-staging");
-          console.log("Health identity: " + health.environment + " (status " + health.status + ")");
-          console.log("NEO_ENV: " + values.NEO_ENV);
-          for (const key of safeNames) {
-            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
+          if (health.build_commit !== process.env.GITHUB_SHA || readiness.build_commit !== process.env.GITHUB_SHA) {
+            throw new Error("Live Worker commit does not match the audited workflow commit");
           }
           const deploymentList = deploymentsResponse.result?.deployments;
           const deployment = Array.isArray(deploymentList) ? deploymentList[0] : null;
           if (!deployment || typeof deployment.id !== "string" || !Array.isArray(deployment.versions) || !deployment.versions.length) {
-            throw new Error("Cloudflare returned no active deployment/version metadata in result.deployments");
+            throw new Error("Cloudflare returned no active deployment/version metadata");
           }
           const activeVersions = deployment.versions.map(v => ({
             version_id: v.version_id ?? null,
             percentage: v.percentage ?? null
           }));
           if (activeVersions.some(v => typeof v.version_id !== "string")) throw new Error("Deployment version ID was missing");
+          console.log("Worker: neo-api-disposable-staging");
+          console.log("Build commit: " + health.build_commit);
           console.log("Latest active deployment ID: " + deployment.id);
-          console.log("Deployment created_on: " + (deployment.created_on ?? "not supplied"));
           console.log("Deployed version(s): " + JSON.stringify(activeVersions));
-          for (const key of safeNames) {
-            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
-          }
-          const primaryUrl = values.MODEL_PRIMARY_URL.trim();
-          const backupUrl = values.MODEL_BACKUP_URL.trim();
-          const spendZero = ["MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS"].every(k => Number(values[k]) === 0);
-          const voiceZero = ["VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"].every(k => Number(values[k]) === 0);
-          console.log("Model inference config gate: " + (!primaryUrl && !backupUrl && spendZero ? "BLOCKED (no provider URL and zero spend/token limits)" : "NOT PROVEN BLOCKED"));
-          console.log("Voice config gate: " + (!primaryUrl && voiceZero ? "BLOCKED (no primary provider URL and zero voice cost limits)" : "NOT PROVEN BLOCKED"));
-          if (values.NEO_ENV !== "disposable-staging") throw new Error("Effective NEO_ENV does not match disposable-staging");
-          if (primaryUrl || backupUrl || !spendZero || !voiceZero) {
-            console.log("::warning::At least one effective provider setting is not in the required disabled state; do not treat inference/voice as disabled.");
+          console.log("Provider mode: " + readiness.provider_mode);
+          console.log("Configured model: " + (readiness.configured_model ?? "unapproved"));
+          console.log("Primary key configured: " + readiness.primary_configured);
+          console.log("Gemini model policy: " + readiness.model_matches_approved_policy);
+          console.log("Backup disabled: " + readiness.backup_disabled);
+          console.log("Voice disabled: " + readiness.voice_disabled);
+          console.log("Monthly guardrails match: " + readiness.monthly_guardrails_match);
+          if (readiness.environment !== "disposable-staging" || readiness.configuration_valid !== true ||
+              readiness.secrets_exposed !== false || readiness.provider_urls_exposed !== false ||
+              readiness.provider_mode !== "gemini-free-tier" ||
+              readiness.configured_model !== "gemini-3.5-flash-lite" ||
+              readiness.primary_configured !== true || readiness.model_matches_approved_policy !== true ||
+              readiness.backup_disabled !== true || readiness.voice_disabled !== true ||
+              readiness.monthly_guardrails_match !== true) {
+            throw new Error("Live Worker runtime configuration does not satisfy the exact Gemini primary-only, backup/voice-off, monthly guardrail policy");
           }
           NODE
-          rm -f /tmp/neo-worker-settings.json /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json
+          rm -f /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json /tmp/neo-staging-readiness.json
 
   verify-d1-migration-baseline:
     runs-on: ubuntu-latest

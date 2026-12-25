@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { modelStatus, providerReportedModel, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
+import worker, { modelStatus, providerReportedModel, providerResponseSettlement, geminiFreeTierConfigurationError, stagingReadiness, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
 const env = {} as any;
 describe("NEO Worker unauthenticated surface", () => {
   it("exposes a minimal health response without authentication", async () => {
@@ -143,6 +143,117 @@ describe("encrypted memory wire encoding", () => {
   it("serializes D1 binary payloads as unpadded base64url", () => {
     expect(encodeBytesBase64Url(new Uint8Array([255, 254, 253]))).toBe("__79");
     expect(encodeBytesBase64Url(new Uint8Array([0, 1, 2]))).not.toMatch(/[+/=]/);
+  });
+});
+
+describe("Gemini Free Tier staging policy", () => {
+  const valid = {
+    MODEL_PROVIDER_MODE: "gemini-free-tier",
+    MODEL_PRIMARY_NAME: "gemini-3.5-flash-lite",
+    MODEL_PRIMARY_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    MODEL_BACKUP_NAME: "unset",
+    MODEL_BACKUP_URL: "",
+    MAX_MONTHLY_SPEND_USD_MICROS: "50000",
+    MAX_MONTHLY_INPUT_TOKENS: "100000",
+    MAX_MONTHLY_OUTPUT_TOKENS: "20000",
+    MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M: "500000",
+    MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M: "3000000",
+    VOICE_TRANSCRIBE_MAX_COST_USD_MICROS: "0",
+    VOICE_SYNTHESIS_MAX_COST_USD_MICROS: "0",
+  };
+  it("accepts only the single Gemini Free Tier model with positive internal guardrails and voice disabled", () => {
+    expect(geminiFreeTierConfigurationError(valid)).toBeNull();
+  });
+  it("fails closed when a backup provider or backup key is configured", () => {
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_BACKUP_URL:"https://backup.invalid"})).toContain("Backup provider");
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_BACKUP_API_KEY:"unexpected"})).toContain("Backup provider");
+  });
+  it("fails closed for a different model, endpoint, missing budget, or enabled voice", () => {
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_PRIMARY_NAME:"other-model"})).toContain("Only gemini-3.5-flash-lite");
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_PRIMARY_URL:"https://other.invalid"})).toContain("endpoint");
+    expect(geminiFreeTierConfigurationError({...valid, MAX_MONTHLY_INPUT_TOKENS:"0"})).toContain("safeguards");
+    expect(geminiFreeTierConfigurationError({...valid, VOICE_SYNTHESIS_MAX_COST_USD_MICROS:"1"})).toContain("Voice");
+  });
+});
+
+describe("secret-free disposable staging readiness", () => {
+  const readyEnv = {
+    NEO_ENV: "disposable-staging",
+    NEO_BUILD_COMMIT: "a".repeat(40),
+    MODEL_PROVIDER_MODE: "gemini-free-tier",
+    MODEL_PRIMARY_NAME: "gemini-3.5-flash-lite",
+    MODEL_PRIMARY_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    MODEL_PRIMARY_API_KEY: "test-secret-value",
+    MODEL_BACKUP_NAME: "unset",
+    MODEL_BACKUP_URL: "",
+    MODEL_BACKUP_INPUT_USD_MICROS_PER_1M: "0",
+    MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M: "0",
+    MAX_REQUESTS_PER_MINUTE: "10",
+    MAX_MONTHLY_SPEND_USD_MICROS: "50000",
+    MAX_MONTHLY_INPUT_TOKENS: "100000",
+    MAX_MONTHLY_OUTPUT_TOKENS: "20000",
+    MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M: "500000",
+    MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M: "3000000",
+    VOICE_TRANSCRIBE_MAX_COST_USD_MICROS: "0",
+    VOICE_SYNTHESIS_MAX_COST_USD_MICROS: "0",
+  } as any;
+  it("reports exact live policy state without returning keys or provider URLs", () => {
+    const status = stagingReadiness(readyEnv);
+    expect(status).toMatchObject({
+      environment: "disposable-staging",
+      build_commit: "a".repeat(40),
+      provider_mode: "gemini-free-tier",
+      configured_model: "gemini-3.5-flash-lite",
+      primary_configured: true,
+      model_matches_approved_policy: true,
+      backup_disabled: true,
+      voice_disabled: true,
+      monthly_guardrails_match: true,
+      configuration_valid: true,
+      secrets_exposed: false,
+      provider_urls_exposed: false,
+    });
+    expect(JSON.stringify(status)).not.toContain("test-secret-value");
+    expect(JSON.stringify(status)).not.toContain("generativelanguage.googleapis.com");
+  });
+  it("fails readiness if backup, voice, or guardrails are enabled", () => {
+    expect(stagingReadiness({...readyEnv, MODEL_BACKUP_URL:"https://backup.invalid"} as any).backup_disabled).toBe(false);
+    expect(stagingReadiness({...readyEnv, VOICE_SYNTHESIS_MAX_COST_USD_MICROS:"1"} as any).voice_disabled).toBe(false);
+    expect(stagingReadiness({...readyEnv, MAX_MONTHLY_INPUT_TOKENS:"0"} as any).monthly_guardrails_match).toBe(false);
+  });
+  it("is not exposed outside disposable staging", async () => {
+    const response = await worker.fetch(new Request("https://neo.example/v1/staging/readiness"), { ...readyEnv, NEO_ENV:"production" } as any);
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("provider response spend settlement", () => {
+  it("settles a model-identity mismatch exactly once using the full reserved ceiling", () => {
+    expect(providerResponseSettlement(
+      true,
+      "unexpected-model",
+      { spentMicros: 120, inputTokens: 30, outputTokens: 12 },
+      { spentMicros: 500, inputTokens: 80, outputTokens: 64 },
+    )).toEqual({
+      identityMismatch: true,
+      spentMicros: 500,
+      inputTokens: 80,
+      outputTokens: 64,
+    });
+  });
+
+  it("uses measured usage when the exact approved model is reported", () => {
+    expect(providerResponseSettlement(
+      true,
+      "gemini-3.5-flash-lite",
+      { spentMicros: 120, inputTokens: 30, outputTokens: 12 },
+      { spentMicros: 500, inputTokens: 80, outputTokens: 64 },
+    )).toEqual({
+      identityMismatch: false,
+      spentMicros: 120,
+      inputTokens: 30,
+      outputTokens: 12,
+    });
   });
 });
 

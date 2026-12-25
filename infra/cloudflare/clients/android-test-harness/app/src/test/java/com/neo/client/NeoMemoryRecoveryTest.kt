@@ -17,6 +17,24 @@ class NeoMemoryRecoveryTest {
         key.fill(0); restored.fill(0)
     }
 
+    @Test fun opensTheSharedBrowserRecoveryFixture() {
+        val envelope = org.json.JSONObject()
+            .put("protocol", "neo-memory-recovery/v1")
+            .put("algorithm", "AES-256-GCM")
+            .put("account_id", "google:recovery-cross-platform")
+            .put("key_version", 5)
+            .put("nonce", "QEFCQ0RFRkdISUpL")
+            .put("ciphertext", "wlW_glRzwwxaO1ojiUdffQOfj5DhVbHJdueOG3z30R2OdZSuDOph_7XCvNf_ElqR")
+        val restored = NeoMemoryRecovery.recover(
+            envelope,
+            "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+            "google:recovery-cross-platform",
+            5,
+        )
+        assertArrayEquals(ByteArray(32) { it.toByte() }, restored)
+        restored.fill(0)
+    }
+
     @Test fun rejectsWrongAccountVersionAndRecoverySecret() {
         val key = ByteArray(32) { (it * 3).toByte() }
         val recovery = NeoMemoryRecovery.create(key, "google:android-recovery", 2)

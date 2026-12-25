@@ -887,8 +887,8 @@ async function route(req: Request, env: Env): Promise<Response> {
                 ? [x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id]
                 : [x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id,expectedRevision])),
             env.DB.prepare(expectedRevision===undefined
-              ? "INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=?"
-              : "INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=? HAVING MAX(revision)=?")
+              ? "INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=? AND changes()=1"
+              : "INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=? AND changes()=1 HAVING MAX(revision)=?")
               .bind(...(expectedRevision===undefined
                 ? [account,idempotencyKey,x.memory_id,requestHash,t,account,x.memory_id]
                 : [account,idempotencyKey,x.memory_id,requestHash,t,account,x.memory_id,expectedRevision+1])),

@@ -1,0 +1,164 @@
+export const MEMORY_PAYLOAD_PROTOCOL = "neo-encrypted-memory/v1" as const;
+export const MEMORY_PAYLOAD_SCHEMA_VERSION = 1 as const;
+
+export type EncryptedMemoryRecord = {
+  protocol: typeof MEMORY_PAYLOAD_PROTOCOL;
+  account_id: string;
+  memory_id: string;
+  revision: number;
+  key_version: number;
+  schema_version: typeof MEMORY_PAYLOAD_SCHEMA_VERSION;
+  nonce: string;
+  ciphertext: string;
+};
+
+export type MemoryPayload = {
+  schema_version: typeof MEMORY_PAYLOAD_SCHEMA_VERSION;
+  data: Record<string, unknown>;
+};
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const MAX_MEMORY_PAYLOAD_BYTES = 64 * 1024;
+
+function validateIdentity(accountId: string, memoryId: string, revision: number, keyVersion: number): void {
+  if (typeof accountId !== "string" || accountId.length < 1 || accountId.length > 255 ||
+      typeof memoryId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(memoryId) ||
+      !Number.isSafeInteger(revision) || revision < 1 ||
+      !Number.isSafeInteger(keyVersion) || keyVersion < 1) {
+    throw new Error("Invalid encrypted memory identity");
+  }
+}
+
+function aad(accountId: string, memoryId: string, revision: number, keyVersion: number): Uint8Array {
+  return encoder.encode([
+    MEMORY_PAYLOAD_PROTOCOL,
+    accountId,
+    memoryId,
+    String(revision),
+    String(keyVersion),
+    String(MEMORY_PAYLOAD_SCHEMA_VERSION),
+  ].join("\n"));
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function fromBase64Url(value: string): Uint8Array {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    throw new Error("Invalid encrypted memory encoding");
+  }
+  const decoded = Uint8Array.from(
+    atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)),
+    character => character.charCodeAt(0),
+  );
+  if (toBase64Url(decoded) !== value) throw new Error("Non-canonical encrypted memory encoding");
+  return decoded;
+}
+
+async function importMemoryKey(rawKey: Uint8Array): Promise<CryptoKey> {
+  if (!(rawKey instanceof Uint8Array) || rawKey.byteLength !== 32) {
+    throw new Error("Account Memory Key must be exactly 32 bytes");
+  }
+  const owned = new Uint8Array(rawKey.byteLength);
+  owned.set(rawKey);
+  try {
+    return await crypto.subtle.importKey("raw", owned, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  } finally {
+    owned.fill(0);
+  }
+}
+
+function serializePayload(payload: MemoryPayload): Uint8Array {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      payload.schema_version !== MEMORY_PAYLOAD_SCHEMA_VERSION ||
+      !payload.data || typeof payload.data !== "object" || Array.isArray(payload.data)) {
+    throw new Error("Invalid encrypted memory payload schema");
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(payload);
+  } catch {
+    throw new Error("Memory payload is not valid JSON");
+  }
+  const bytes = encoder.encode(serialized);
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_MEMORY_PAYLOAD_BYTES) {
+    throw new Error("Memory payload exceeds the 64 KiB limit");
+  }
+  return bytes;
+}
+
+export async function encryptMemoryPayload(
+  payload: MemoryPayload,
+  accountMemoryKey: Uint8Array,
+  accountId: string,
+  memoryId: string,
+  revision: number,
+  keyVersion: number,
+): Promise<EncryptedMemoryRecord> {
+  validateIdentity(accountId, memoryId, revision, keyVersion);
+  const plaintext = serializePayload(payload);
+  const key = await importMemoryKey(accountMemoryKey);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce, additionalData: aad(accountId, memoryId, revision, keyVersion), tagLength: 128 },
+    key,
+    plaintext,
+  );
+  plaintext.fill(0);
+  return {
+    protocol: MEMORY_PAYLOAD_PROTOCOL,
+    account_id: accountId,
+    memory_id: memoryId,
+    revision,
+    key_version: keyVersion,
+    schema_version: MEMORY_PAYLOAD_SCHEMA_VERSION,
+    nonce: toBase64Url(nonce),
+    ciphertext: toBase64Url(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptMemoryPayload(
+  record: EncryptedMemoryRecord,
+  accountMemoryKey: Uint8Array,
+  expected: { accountId: string; memoryId: string; revision: number; keyVersion: number },
+): Promise<MemoryPayload> {
+  if (!record || record.protocol !== MEMORY_PAYLOAD_PROTOCOL ||
+      record.schema_version !== MEMORY_PAYLOAD_SCHEMA_VERSION ||
+      record.account_id !== expected.accountId || record.memory_id !== expected.memoryId ||
+      record.revision !== expected.revision || record.key_version !== expected.keyVersion) {
+    throw new Error("Encrypted memory identity mismatch");
+  }
+  validateIdentity(expected.accountId, expected.memoryId, expected.revision, expected.keyVersion);
+  const nonce = fromBase64Url(record.nonce);
+  const ciphertext = fromBase64Url(record.ciphertext);
+  if (nonce.byteLength !== 12 || ciphertext.byteLength < 16 ||
+      ciphertext.byteLength > MAX_MEMORY_PAYLOAD_BYTES + 16) {
+    throw new Error("Malformed encrypted memory record");
+  }
+  const key = await importMemoryKey(accountMemoryKey);
+  const clear = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: nonce, additionalData: aad(expected.accountId, expected.memoryId, expected.revision, expected.keyVersion), tagLength: 128 },
+    key,
+    ciphertext,
+  );
+  if (clear.byteLength > MAX_MEMORY_PAYLOAD_BYTES) throw new Error("Decrypted memory payload exceeds the 64 KiB limit");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoder.decode(clear));
+  } catch {
+    throw new Error("Decrypted memory payload is invalid");
+  } finally {
+    new Uint8Array(clear).fill(0);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+      (parsed as { schema_version?: unknown }).schema_version !== MEMORY_PAYLOAD_SCHEMA_VERSION ||
+      !(parsed as { data?: unknown }).data || typeof (parsed as { data?: unknown }).data !== "object" ||
+      Array.isArray((parsed as { data?: unknown }).data)) {
+    throw new Error("Decrypted memory payload schema is invalid");
+  }
+  return parsed as MemoryPayload;
+}

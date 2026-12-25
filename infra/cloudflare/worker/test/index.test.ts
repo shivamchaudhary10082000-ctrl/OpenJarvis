@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { modelStatus, providerReportedModel, geminiFreeTierConfigurationError, stagingReadiness, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
+import worker, { modelStatus, providerReportedModel, providerResponseSettlement, geminiFreeTierConfigurationError, stagingReadiness, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
 const env = {} as any;
 describe("NEO Worker unauthenticated surface", () => {
   it("exposes a minimal health response without authentication", async () => {
@@ -224,6 +224,36 @@ describe("secret-free disposable staging readiness", () => {
   it("is not exposed outside disposable staging", async () => {
     const response = await worker.fetch(new Request("https://neo.example/v1/staging/readiness"), { ...readyEnv, NEO_ENV:"production" } as any);
     expect(response.status).toBe(404);
+  });
+});
+
+describe("provider response spend settlement", () => {
+  it("settles a model-identity mismatch exactly once using the full reserved ceiling", () => {
+    expect(providerResponseSettlement(
+      true,
+      "unexpected-model",
+      { spentMicros: 120, inputTokens: 30, outputTokens: 12 },
+      { spentMicros: 500, inputTokens: 80, outputTokens: 64 },
+    )).toEqual({
+      identityMismatch: true,
+      spentMicros: 500,
+      inputTokens: 80,
+      outputTokens: 64,
+    });
+  });
+
+  it("uses measured usage when the exact approved model is reported", () => {
+    expect(providerResponseSettlement(
+      true,
+      "gemini-3.5-flash-lite",
+      { spentMicros: 120, inputTokens: 30, outputTokens: 12 },
+      { spentMicros: 500, inputTokens: 80, outputTokens: 64 },
+    )).toEqual({
+      identityMismatch: false,
+      spentMicros: 120,
+      inputTokens: 30,
+      outputTokens: 12,
+    });
   });
 });
 

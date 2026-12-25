@@ -143,8 +143,16 @@ jobs:
           const deployStepEnd = deployJob.indexOf("\n      - name:", deployStepStart + 1);
           if (deployStepStart < 0 || deployStepEnd < 0) throw new Error("Could not isolate the exact Cloudflare deploy step");
           const deployStep = deployJob.slice(deployStepStart, deployStepEnd);
-          const deployTokenScoped = /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(deployStep) &&
-            !deployJob.slice(0, deployStepStart).includes("CLOUDFLARE_API_TOKEN:");
+          const stepsStart = deployJob.indexOf("    steps:");
+          const jobHeader = deployJob.slice(0, stepsStart);
+          const secretCheckStart = deployJob.indexOf("      - name: Verify Gemini secret presence");
+          const secretCheckEnd = deployJob.indexOf("\n      - name:", secretCheckStart + 1);
+          const secretCheckStep = deployJob.slice(secretCheckStart, secretCheckEnd);
+          const tokenRefs = (deployJob.match(/CLOUDFLARE_API_TOKEN:/g) || []).length;
+          const deployTokenScoped = stepsStart > 0 && !jobHeader.includes("CLOUDFLARE_API_TOKEN:") &&
+            tokenRefs === 2 &&
+            /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(secretCheckStep) &&
+            /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(deployStep);
           const checks = [
             ["deployment job contains the D1-independent guard", deployJob.includes("Assert deployment path is D1-independent")],
             ["deployment job deploys only the disposable Worker", deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml")],
@@ -158,7 +166,7 @@ jobs:
             ["D1 baseline recognises 0014 as pending code only", baselineJob.includes("0014_memory_key_lifecycle.sql")],
             ["D1 baseline requires the closed PREFLIGHT_ONLY approval file", baselineJob.includes("PREFLIGHT_ONLY")],
             ["D1 baseline records that 0013 is already applied", baselineJob.includes("Applied migrations:** 0001–0013 are applied")],
-            ["Cloudflare deploy token is scoped only to the deploy step", deployTokenScoped],
+            ["Cloudflare token is exposed only to the explicit secret-check and deploy steps", deployTokenScoped],
           ];
           const failed = checks.filter(([, ok]) => !ok);
           for (const [name, ok] of checks) console.log((ok ? "PASS " : "FAIL ") + name);

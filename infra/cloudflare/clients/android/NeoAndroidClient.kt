@@ -272,6 +272,178 @@ class NeoAndroidClient(
         return withContext(Dispatchers.IO) { http.newCall(builder.build()).execute() }
     }
 
+    suspend fun loadAccountMemoryKey(): Pair<Int, ByteArray> {
+        requireApproved("Account memory-key access")
+        val response = signedRequest("GET", "/memory/keys")
+        response.use {
+            val payload = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful) throw IllegalStateException("Memory-key retrieval failed: HTTP ${it.code}")
+            check(payload.optBoolean("initialized", false)) { "Account memory key is not initialized for this device" }
+            check(payload.optString("state") == "active") { "Account memory-key rotation is required before memory use" }
+            val version = payload.optInt("key_version", -1)
+            require(version > 0) { "Worker returned an invalid memory-key version" }
+            val cached = accountMemoryKey
+            if (cached != null && accountMemoryKeyVersion == version) return version to cached.copyOf()
+            val unwrapped = keyAgreement.unwrap(payload.getJSONObject("envelope"), accountId, deviceId, version)
+            accountMemoryKey?.fill(0)
+            accountMemoryKey = unwrapped.copyOf()
+            accountMemoryKeyVersion = version
+            return version to unwrapped
+        }
+    }
+
+    suspend fun prepareMemoryKeySetup(): String {
+        requireApproved("Account memory-key initialization")
+        check(pendingMemoryKeySetup == null) { "A memory-key setup is already awaiting recovery confirmation" }
+        bindKeyAgreement()
+        val status = signedRequest("GET", "/memory/keys")
+        status.use {
+            if (!it.isSuccessful) throw IllegalStateException("Memory-key status failed: HTTP ${it.code}")
+            check(!JSONObject(it.body?.string() ?: "{}").optBoolean("initialized", false)) {
+                "Account memory key is already initialized"
+            }
+        }
+        val amk = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val recovery = NeoMemoryRecovery.create(amk, accountId, 1)
+        pendingMemoryKeySetup = amk to recovery
+        return recovery.recoveryKey
+    }
+
+    suspend fun confirmMemoryRecoverySaved(): JSONObject {
+        requireApproved("Account memory-key initialization")
+        val pending = pendingMemoryKeySetup ?: throw IllegalStateException("No memory-key setup is awaiting recovery confirmation")
+        val envelope = NeoDeviceKeyAgreement.wrapWithPublicJwk(pending.first, keyAgreement.publicJwk(), accountId, deviceId, 1)
+        val body = JSONObject().put("key_version", 1).put("envelope", envelope)
+            .put("recovery_envelope", pending.second.envelope).put("recovery_confirmed", true)
+        val response = signedRequest("POST", "/memory/keys/initialize", body.toString().toByteArray(), "application/json")
+        response.use {
+            val result = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful) throw IllegalStateException(result.optJSONObject("error")?.optString("message") ?: "Memory-key initialization failed: HTTP ${it.code}")
+            accountMemoryKey?.fill(0)
+            accountMemoryKey = pending.first.copyOf()
+            accountMemoryKeyVersion = 1
+            pending.first.fill(0)
+            pendingMemoryKeySetup = null
+            return result
+        }
+    }
+
+    suspend fun restoreMemoryKeyFromRecovery(recoveryKey: String): Int {
+        requireApproved("Memory-key recovery")
+        val response = signedRequest("GET", "/memory/keys/recovery")
+        val envelope = response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Memory recovery package unavailable: HTTP ${it.code}")
+            JSONObject(it.body?.string() ?: "{}")
+        }
+        val version = envelope.optInt("key_version", -1)
+        require(version > 0) { "Worker returned an invalid recovery key version" }
+        val recovered = NeoMemoryRecovery.recover(envelope, recoveryKey, accountId, version)
+        try {
+            val ownEnvelope = NeoDeviceKeyAgreement.wrapWithPublicJwk(recovered, keyAgreement.publicJwk(), accountId, deviceId, version)
+            val stored = signedRequest("POST", "/memory/keys/envelopes",
+                JSONObject().put("recipient_device_id", deviceId).put("key_version", version).put("envelope", ownEnvelope).toString().toByteArray(),
+                "application/json")
+            stored.use {
+                if (!it.isSuccessful) throw IllegalStateException("Recovered memory key could not be stored: HTTP ${it.code}")
+            }
+            accountMemoryKey?.fill(0)
+            accountMemoryKey = recovered.copyOf()
+            accountMemoryKeyVersion = version
+            return version
+        } finally { recovered.fill(0) }
+    }
+
+    suspend fun approveDevice(
+        targetDeviceId: String,
+        pairingChallengeId: String,
+        pairingChallenge: String,
+    ): JSONObject {
+        requireApproved("Trusted-device approval")
+        require(targetDeviceId.matches(Regex("^[A-Za-z0-9_-]{16,128}$")) &&
+            pairingChallengeId.matches(Regex("^[A-Za-z0-9_-]{16,128}$")) &&
+            pairingChallenge.matches(Regex("^[A-Za-z0-9_-]{43}$"))) { "Invalid device pairing challenge" }
+        val keyStatus = signedRequest("GET", "/memory/keys")
+        val status = keyStatus.use {
+            if (!it.isSuccessful) throw IllegalStateException("Memory-key status failed: HTTP ${it.code}")
+            JSONObject(it.body?.string() ?: "{}")
+        }
+        var envelope: JSONObject? = null
+        var version = 0
+        if (status.optBoolean("initialized", false)) {
+            check(status.optString("state") == "active") { "Finish memory-key rotation before pairing another device" }
+            val recipient = signedRequest("GET", "/devices/${targetDeviceId}/key-agreement")
+            val publicJwk = recipient.use {
+                if (!it.isSuccessful) throw IllegalStateException("Pending device ECDH key unavailable: HTTP ${it.code}")
+                JSONObject(it.body?.string() ?: "{}").getJSONObject("public_key_jwk")
+            }
+            val current = loadAccountMemoryKey()
+            version = current.first
+            try {
+                envelope = NeoDeviceKeyAgreement.wrapWithPublicJwk(current.second, publicJwk, accountId, targetDeviceId, version)
+            } finally { current.second.fill(0) }
+        }
+        val body = JSONObject().put("pairing_challenge_id", pairingChallengeId).put("pairing_challenge", pairingChallenge)
+        if (envelope != null) body.put("key_version", version).put("envelope", envelope)
+        val response = signedRequest("POST", "/devices/${targetDeviceId}/approve", body.toString().toByteArray(), "application/json")
+        response.use {
+            val result = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful) throw IllegalStateException(result.optJSONObject("error")?.optString("message") ?: "Device approval failed: HTTP ${it.code}")
+            return result
+        }
+    }
+
+    suspend fun createEncryptedMemoryPayload(
+        memoryId: String,
+        payloadJson: String,
+        expectedRevision: Int,
+        sourceKind: String = "user",
+    ): JSONObject {
+        require(expectedRevision >= 0) { "expectedRevision must be non-negative" }
+        val current = loadAccountMemoryKey()
+        try {
+            val encrypted = NeoMemoryCrypto.encrypt(payloadJson, accountId, memoryId, expectedRevision + 1, current.first, current.second)
+            val body = JSONObject()
+                .put("memory_id", encrypted.memoryId)
+                .put("payload_ciphertext", encrypted.payloadCiphertext)
+                .put("payload_nonce", encrypted.payloadNonce)
+                .put("key_version", encrypted.keyVersion)
+                .put("expected_revision", expectedRevision)
+                .put("source_kind", sourceKind)
+            return createEncryptedMemory(body.toString())
+        } finally { current.second.fill(0) }
+    }
+
+    suspend fun readApprovedMemory(): JSONArray {
+        syncApprovedMemory()
+        val records = withContext(Dispatchers.IO) { offlineStore.cachedApprovedMemory() }
+        val current = loadAccountMemoryKey()
+        val result = JSONArray()
+        try {
+            for (index in 0 until records.length()) {
+                val record = records.optJSONObject(index) ?: continue
+                if (record.optString("trust_state") != "approved") continue
+                if (record.optInt("key_version", -1) != current.first) continue
+                val memoryId = record.optString("memory_id")
+                val revision = record.optInt("revision", 0)
+                if (memoryId.isBlank() || revision < 1) continue
+                val encrypted = NeoEncryptedMemoryRecord(
+                    memoryId, record.getString("payload_ciphertext"), record.getString("payload_nonce"), current.first,
+                )
+                val clear = NeoMemoryCrypto.decrypt(encrypted, accountId, memoryId, current.first, current.second)
+                result.put(JSONObject().put("memory_id", memoryId).put("revision", revision).put("payload", JSONObject(clear)))
+            }
+            return result
+        } finally { current.second.fill(0) }
+    }
+
+    fun clearMemoryKeyMaterial() {
+        accountMemoryKey?.fill(0)
+        accountMemoryKey = null
+        accountMemoryKeyVersion = null
+        pendingMemoryKeySetup?.first?.fill(0)
+        pendingMemoryKeySetup = null
+    }
+
     suspend fun syncApprovedMemory(cursor: String? = null): JSONObject {
         val activeCursor = cursor ?: withContext(Dispatchers.IO) { offlineStore.loadCursor() }
         val query = activeCursor?.let { "?cursor=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""
@@ -311,7 +483,7 @@ class NeoAndroidClient(
 
     suspend fun createEncryptedMemory(jsonBody: String, idempotencyKey: String = UUID.randomUUID().toString().replace("-", "")): JSONObject {
         val safeBody = sanitizeEncryptedPayload(
-            jsonBody, setOf("memory_id", "payload_ciphertext", "payload_nonce", "key_version", "source_kind")
+            jsonBody, setOf("memory_id", "payload_ciphertext", "payload_nonce", "key_version", "source_kind", "expected_revision")
         )
         val headers = mapOf("Idempotency-Key" to idempotencyKey, "Content-Type" to "application/json")
         val response = try {

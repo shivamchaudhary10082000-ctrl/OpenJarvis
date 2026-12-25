@@ -242,15 +242,29 @@ jobs:
             throw new Error("Live Worker Google Web client ID does not match the approved repository variable");
           }
           NODE
-          curl --fail --silent --show-error "$base/v1/health" -o /tmp/neo-health.json
-          node --input-type=module <<'NODE'
+          # Cloudflare can briefly serve the previous Worker version at some edge locations
+          # immediately after deployment. Retry with cache-busting reads before declaring a mismatch.
+          matched=false
+          for attempt in {1..12}; do
+            curl --fail --silent --show-error --max-time 20 "$base/v1/health?commit_check=$attempt" -o /tmp/neo-health.json
+            if node --input-type=module <<'NODE'
           import fs from "node:fs";
           const health = JSON.parse(fs.readFileSync("/tmp/neo-health.json", "utf8"));
-          if (health.status !== "ok" || health.environment !== "disposable-staging" ||
-              health.build_commit !== process.env.GITHUB_SHA) {
-            throw new Error("Live Worker health identity or deployed commit does not match this workflow run");
-          }
+          const valid = health.status === "ok" &&
+            health.environment === "disposable-staging" &&
+            health.build_commit === process.env.GITHUB_SHA;
+          if (!valid) process.exit(1);
           NODE
+            then
+              matched=true
+              break
+            fi
+            sleep 5
+          done
+          if [ "$matched" != "true" ]; then
+            echo "::error::Live Worker did not converge to the exact workflow commit after 12 cache-busted health checks."
+            exit 1
+          fi
           echo "Browser assets, Google OAuth configuration, exact deployed commit, and D1-independent health/security checks passed."
 
 

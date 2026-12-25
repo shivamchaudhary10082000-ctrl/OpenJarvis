@@ -537,7 +537,8 @@ async function route(req: Request, env: Env): Promise<Response> {
           !["android","ios","windows","macos","linux","browser","other"].includes(x.platform) ||
           !x.public_key_jwk || x.public_key_jwk.kty !== "EC" || x.public_key_jwk.crv !== "P-256" ||
           typeof x.public_key_jwk.x !== "string" || typeof x.public_key_jwk.y !== "string" ||
-          !isValidCapabilityList(x.capabilities)) return fail(400, "invalid_device", "Invalid device registration");
+          !isValidCapabilityList(x.capabilities) ||
+          (x.key_agreement_public_key_jwk !== undefined && !validEcdhPublicJwk(x.key_agreement_public_key_jwk))) return fail(400, "invalid_device", "Invalid device registration");
       await env.DB.prepare("INSERT OR IGNORE INTO accounts(account_id, created_at, status) VALUES(?, ?, 'active')").bind(claims.sub, now()).run();
       const accountRow = await env.DB.prepare("SELECT status FROM accounts WHERE account_id = ?")
         .bind(claims.sub).first<{ status: string }>();
@@ -585,6 +586,11 @@ async function route(req: Request, env: Env): Promise<Response> {
           .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt),
         env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,CASE WHEN approval_status='approved' THEN 'device.enrolled' ELSE 'device.enrollment.pending' END,? FROM devices WHERE device_id=? AND account_id=? AND changes()=1")
           .bind(enrollmentAuditId, claims.sub, deviceId, createdAt, deviceId, claims.sub),
+        ...(x.key_agreement_public_key_jwk ? [env.DB.prepare("INSERT INTO device_key_agreement_public_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?)")
+          .bind(claims.sub, deviceId, "neo-device-key-agreement/v1", "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+            JSON.stringify({kty:"EC",crv:"P-256",x:x.key_agreement_public_key_jwk.x,y:x.key_agreement_public_key_jwk.y}),
+            "ecdh.p256."+Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(JSON.stringify({kty:"EC",crv:"P-256",x:x.key_agreement_public_key_jwk.x,y:x.key_agreement_public_key_jwk.y}))))).slice(0,24).map(byte=>byte.toString(16).padStart(2,"0")).join(""),
+            createdAt)] : []),
       ]).catch(() => null);
       if (!enrollmentResults) return fail(500, "device_enrollment_failed", "Device enrollment could not be committed safely");
       if (enrollmentResults[0].meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
@@ -744,7 +750,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       const target = await env.DB.prepare("SELECT d.approval_status,d.revoked_at,k.public_key_jwk,k.fingerprint FROM devices d JOIN device_key_agreement_public_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id WHERE d.device_id=? AND d.account_id=?")
         .bind(deviceAgreementRead[1], account).first<any>();
       if (!target || target.revoked_at !== null) return fail(404, "not_found", "Device key agreement is unavailable");
-      if (target.approval_status !== "approved") return fail(409, "device_not_approved", "The recipient device must be approved before key distribution");
+      if (target.approval_status === "rejected") return fail(409, "device_not_approved", "Rejected devices cannot receive memory keys");
       return json({ device_id: deviceAgreementRead[1], public_key_jwk: JSON.parse(target.public_key_jwk), fingerprint: target.fingerprint });
     }
     if (path === "/memory/keys/initialize" && req.method === "POST") {

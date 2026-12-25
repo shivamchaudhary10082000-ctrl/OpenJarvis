@@ -345,7 +345,7 @@ jobs:
           NODE
           rm -f /tmp/neo-worker-secret-names.json
 
-      - name: Read effective non-secret settings and deployed version
+      - name: Verify effective non-secret policy and deployed version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -354,92 +354,57 @@ jobs:
         run: |
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/neo-api-disposable-staging"
-          # These GET requests read metadata/settings only. Secret values are never requested or emitted.
-          settings_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-settings.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/settings")"
-          test "$settings_status" = "200" || { echo "::error::Cloudflare settings read failed (HTTP $settings_status); no response body was printed."; exit 1; }
           deployments_status="$(curl --silent --show-error --max-time 30 -o /tmp/neo-worker-deployments.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments")"
           test "$deployments_status" = "200" || { echo "::error::Cloudflare deployment metadata read failed (HTTP $deployments_status); no response body was printed."; exit 1; }
           test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::Workers subdomain variable is missing."; exit 1; }
-          curl --fail --silent --show-error --max-time 20 "https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev/v1/health" -o /tmp/neo-worker-health.json
+          base="https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev"
+          curl --fail --silent --show-error --max-time 20 "$base/v1/health" -o /tmp/neo-worker-health.json
+          curl --fail --silent --show-error --max-time 20 "$base/v1/staging/readiness" -o /tmp/neo-staging-readiness.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";
           const read = p => JSON.parse(fs.readFileSync(p, "utf8"));
-          const settingsResponse = read("/tmp/neo-worker-settings.json");
           const deploymentsResponse = read("/tmp/neo-worker-deployments.json");
           const health = read("/tmp/neo-worker-health.json");
-          if (settingsResponse.success !== true || deploymentsResponse.success !== true) {
-            throw new Error("Cloudflare API did not confirm successful metadata reads");
-          }
+          const readiness = read("/tmp/neo-staging-readiness.json");
+          if (deploymentsResponse.success !== true) throw new Error("Cloudflare API did not confirm successful deployment metadata read");
           if (health.status !== "ok" || health.environment !== "disposable-staging") {
-            throw new Error("Public health endpoint did not confirm the disposable-staging identity");
+            throw new Error("Public health endpoint did not confirm disposable-staging identity");
           }
-          const settings = settingsResponse.result ?? {};
-          const bindings = Array.isArray(settings.bindings) ? settings.bindings : [];
-          const safeNames = new Set([
-            "NEO_ENV", "MODEL_PROVIDER_MODE", "MODEL_PRIMARY_NAME", "MODEL_PRIMARY_URL", "MODEL_BACKUP_NAME", "MODEL_BACKUP_URL",
-            "MAX_REQUESTS_PER_MINUTE", "MAX_MONTHLY_SPEND_USD_MICROS", "MAX_MONTHLY_INPUT_TOKENS", "MAX_MONTHLY_OUTPUT_TOKENS",
-            "VOICE_TRANSCRIBE_MAX_COST_USD_MICROS", "VOICE_SYNTHESIS_MAX_COST_USD_MICROS",
-            "MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M", "MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M",
-            "MODEL_BACKUP_INPUT_USD_MICROS_PER_1M", "MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M"
-          ]);
-          const values = {};
-          for (const b of bindings) {
-            if (b && typeof b.name === "string" && safeNames.has(b.name) && b.type === "plain_text") {
-              values[b.name] = typeof b.text === "string" ? b.text : "";
-            }
-          }
-          if (!Object.hasOwn(values, "NEO_ENV")) throw new Error("Effective NEO_ENV binding was not available as a plain-text setting");
-          const required = ["MODEL_PROVIDER_MODE","MODEL_PRIMARY_NAME","MODEL_PRIMARY_URL","MODEL_BACKUP_NAME","MODEL_BACKUP_URL","MAX_REQUESTS_PER_MINUTE","MAX_MONTHLY_SPEND_USD_MICROS","MAX_MONTHLY_INPUT_TOKENS","MAX_MONTHLY_OUTPUT_TOKENS","VOICE_TRANSCRIBE_MAX_COST_USD_MICROS","VOICE_SYNTHESIS_MAX_COST_USD_MICROS"];
-          const missing = required.filter(k => !Object.hasOwn(values,k));
-          if (missing.length) throw new Error("Effective settings missing required non-secret bindings: " + missing.join(", "));
-          console.log("Worker: neo-api-disposable-staging");
-          console.log("Health identity: " + health.environment + " (status " + health.status + ")");
-          console.log("NEO_ENV: " + values.NEO_ENV);
-          for (const key of safeNames) {
-            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
+          if (health.build_commit !== process.env.GITHUB_SHA || readiness.build_commit !== process.env.GITHUB_SHA) {
+            throw new Error("Live Worker commit does not match the audited workflow commit");
           }
           const deploymentList = deploymentsResponse.result?.deployments;
           const deployment = Array.isArray(deploymentList) ? deploymentList[0] : null;
           if (!deployment || typeof deployment.id !== "string" || !Array.isArray(deployment.versions) || !deployment.versions.length) {
-            throw new Error("Cloudflare returned no active deployment/version metadata in result.deployments");
+            throw new Error("Cloudflare returned no active deployment/version metadata");
           }
           const activeVersions = deployment.versions.map(v => ({
             version_id: v.version_id ?? null,
             percentage: v.percentage ?? null
           }));
           if (activeVersions.some(v => typeof v.version_id !== "string")) throw new Error("Deployment version ID was missing");
+          console.log("Worker: neo-api-disposable-staging");
+          console.log("Build commit: " + health.build_commit);
           console.log("Latest active deployment ID: " + deployment.id);
-          console.log("Deployment created_on: " + (deployment.created_on ?? "not supplied"));
           console.log("Deployed version(s): " + JSON.stringify(activeVersions));
-          for (const key of safeNames) {
-            if (key !== "NEO_ENV" && Object.hasOwn(values,key)) console.log(key + ": " + JSON.stringify(values[key]));
-          }
-          const primaryUrl = values.MODEL_PRIMARY_URL.trim();
-          const backupUrl = values.MODEL_BACKUP_URL.trim();
-          const approvedModel = values.MODEL_PROVIDER_MODE === "gemini-free-tier" &&
-            values.MODEL_PRIMARY_NAME === "gemini-3.5-flash-lite" &&
-            primaryUrl === "https://generativelanguage.googleapis.com/v1beta/openai" &&
-            values.MODEL_BACKUP_NAME === "unset" && backupUrl === "" &&
-            Number(values.MAX_REQUESTS_PER_MINUTE) === 10 &&
-            Number(values.MAX_MONTHLY_SPEND_USD_MICROS) === 50000 &&
-            Number(values.MAX_MONTHLY_INPUT_TOKENS) === 100000 &&
-            Number(values.MAX_MONTHLY_OUTPUT_TOKENS) === 20000 &&
-            Number(values.MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M) === 500000 &&
-            Number(values.MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M) === 3000000;
-          const backupDisabled = values.MODEL_BACKUP_NAME === "unset" && backupUrl === "" &&
-            Number(values.MODEL_BACKUP_INPUT_USD_MICROS_PER_1M) === 0 &&
-            Number(values.MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M) === 0;
-          const voiceDisabled = Number(values.VOICE_TRANSCRIBE_MAX_COST_USD_MICROS) === 0 &&
-            Number(values.VOICE_SYNTHESIS_MAX_COST_USD_MICROS) === 0;
-          console.log("Gemini primary policy: " + (approvedModel ? "MATCHED" : "MISMATCH"));
-          console.log("Backup provider: " + (backupDisabled ? "DISABLED" : "NOT DISABLED"));
-          console.log("Voice: " + (voiceDisabled ? "DISABLED" : "NOT DISABLED"));
-          if (values.NEO_ENV !== "disposable-staging") throw new Error("Effective NEO_ENV does not match disposable-staging");
-          if (!approvedModel || !backupDisabled || !voiceDisabled) {
-            throw new Error("Effective Cloudflare settings do not match the approved Gemini Free Tier primary-only policy and monthly safeguards");
+          console.log("Provider mode: " + readiness.provider_mode);
+          console.log("Configured model: " + (readiness.configured_model ?? "unapproved"));
+          console.log("Primary key configured: " + readiness.primary_configured);
+          console.log("Gemini model policy: " + readiness.model_matches_approved_policy);
+          console.log("Backup disabled: " + readiness.backup_disabled);
+          console.log("Voice disabled: " + readiness.voice_disabled);
+          console.log("Monthly guardrails match: " + readiness.monthly_guardrails_match);
+          if (readiness.environment !== "disposable-staging" || readiness.configuration_valid !== true ||
+              readiness.secrets_exposed !== false || readiness.provider_urls_exposed !== false ||
+              readiness.provider_mode !== "gemini-free-tier" ||
+              readiness.configured_model !== "gemini-3.5-flash-lite" ||
+              readiness.primary_configured !== true || readiness.model_matches_approved_policy !== true ||
+              readiness.backup_disabled !== true || readiness.voice_disabled !== true ||
+              readiness.monthly_guardrails_match !== true) {
+            throw new Error("Live Worker runtime configuration does not satisfy the exact Gemini primary-only, backup/voice-off, monthly guardrail policy");
           }
           NODE
-          rm -f /tmp/neo-worker-settings.json /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json
+          rm -f /tmp/neo-worker-deployments.json /tmp/neo-worker-health.json /tmp/neo-staging-readiness.json
 
   verify-d1-migration-baseline:
     runs-on: ubuntu-latest

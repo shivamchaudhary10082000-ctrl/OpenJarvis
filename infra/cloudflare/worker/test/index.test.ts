@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import worker, { modelStatus, providerReportedModel, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
+import worker, { modelStatus, providerReportedModel, geminiFreeTierConfigurationError, decodeMemoryCursor, encodeMemoryCursor, modelRouteMetadata, readRequestBodyBounded, isValidCapabilityList, resolveModelRouting, encodeBytesBase64Url } from "../src/index";
 const env = {} as any;
 describe("NEO Worker unauthenticated surface", () => {
   it("exposes a minimal health response without authentication", async () => {
@@ -143,6 +143,36 @@ describe("encrypted memory wire encoding", () => {
   it("serializes D1 binary payloads as unpadded base64url", () => {
     expect(encodeBytesBase64Url(new Uint8Array([255, 254, 253]))).toBe("__79");
     expect(encodeBytesBase64Url(new Uint8Array([0, 1, 2]))).not.toMatch(/[+/=]/);
+  });
+});
+
+describe("Gemini Free Tier staging policy", () => {
+  const valid = {
+    MODEL_PROVIDER_MODE: "gemini-free-tier",
+    MODEL_PRIMARY_NAME: "gemini-3.5-flash-lite",
+    MODEL_PRIMARY_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    MODEL_BACKUP_NAME: "unset",
+    MODEL_BACKUP_URL: "",
+    MAX_MONTHLY_SPEND_USD_MICROS: "50000",
+    MAX_MONTHLY_INPUT_TOKENS: "100000",
+    MAX_MONTHLY_OUTPUT_TOKENS: "20000",
+    MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M: "500000",
+    MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M: "3000000",
+    VOICE_TRANSCRIBE_MAX_COST_USD_MICROS: "0",
+    VOICE_SYNTHESIS_MAX_COST_USD_MICROS: "0",
+  };
+  it("accepts only the single Gemini Free Tier model with positive internal guardrails and voice disabled", () => {
+    expect(geminiFreeTierConfigurationError(valid)).toBeNull();
+  });
+  it("fails closed when a backup provider or backup key is configured", () => {
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_BACKUP_URL:"https://backup.invalid"})).toContain("Backup provider");
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_BACKUP_API_KEY:"unexpected"})).toContain("Backup provider");
+  });
+  it("fails closed for a different model, endpoint, missing budget, or enabled voice", () => {
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_PRIMARY_NAME:"other-model"})).toContain("Only gemini-3.5-flash-lite");
+    expect(geminiFreeTierConfigurationError({...valid, MODEL_PRIMARY_URL:"https://other.invalid"})).toContain("endpoint");
+    expect(geminiFreeTierConfigurationError({...valid, MAX_MONTHLY_INPUT_TOKENS:"0"})).toContain("safeguards");
+    expect(geminiFreeTierConfigurationError({...valid, VOICE_SYNTHESIS_MAX_COST_USD_MICROS:"1"})).toContain("Voice");
   });
 });
 

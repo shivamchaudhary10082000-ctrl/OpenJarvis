@@ -553,6 +553,8 @@ describe("D1-backed Access and device proof", () => {
     await expect(rotationStart.json()).resolves.toMatchObject({ status: "rotating", from_key_version: 1, key_version: 2 });
     const rotationStartRetry = await call(first, "/memory/keys/rotation/start", { method: "POST", body: rotationBody });
     expect(rotationStartRetry.status).toBe(202);
+    expect((await call(first, "/memory/keys?version=1")).status).toBe(200);
+    expect((await call(first, "/memory/keys?version=2")).status).toBe(200);
 
     const latestBeforeRotation = await call(first, "/memory?include_pending=true");
     const latestBeforeBody = await latestBeforeRotation.json() as { records: Array<Record<string, unknown>> };
@@ -585,6 +587,7 @@ describe("D1-backed Access and device proof", () => {
       .bind(account).first<{ state: string }>();
     expect(oldKeyState?.state).toBe("retired");
     expect(newKeyState?.state).toBe("active");
+    expect((await call(first, "/memory/keys?version=1")).status).toBe(404);
 
     const newKeyResponse = await call(first, "/memory/keys?version=2");
     expect(newKeyResponse.status).toBe(200);

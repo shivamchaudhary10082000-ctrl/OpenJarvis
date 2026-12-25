@@ -253,13 +253,14 @@ export class NeoDeviceClient {
     const headers=new Headers({"content-type":"application/json","x-neo-device-id":this.deviceId});
     if(this.accessToken)headers.set("authorization","Bearer "+await this.accessToken());
     const agreementPublicJwk=this.identity.agreementPublicJwk;
+    const pairingChallenge=toB64u(crypto.getRandomValues(new Uint8Array(32)));
     const agreementProof=agreementPublicJwk
       ? toB64u(new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},this.identity.privateKey,
           enc.encode(["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",this.accountId,this.deviceId,
             JSON.stringify(agreementPublicJwk)].join("\\n")))))
       : undefined;
     const response=await fetch(this.baseUrl+"/v1/devices",{method:"POST",headers,body:JSON.stringify({
-      label,platform,public_key_jwk:this.identity.publicJwk,
+      label,platform,public_key_jwk:this.identity.publicJwk,pairing_challenge:pairingChallenge,
       ...(agreementPublicJwk?{key_agreement_public_key_jwk:agreementPublicJwk,key_agreement_proof:agreementProof}:{}),
       capabilities,
     }),credentials:"same-origin"});
@@ -269,10 +270,11 @@ export class NeoDeviceClient {
       const detail=typeof failure.error?.message==="string"?failure.error.message:"The server rejected browser enrolment.";
       throw new Error("NEO device enrolment failed: "+response.status+" ("+code+") — "+detail);
     }
-    const result=await response.json() as {session_type?:unknown;status?:string};
-    // A pending device has no protected API access or browser session until a trusted
-    // device approves it. Do not attempt key agreement before that approval.
-    if(result.status==="pending"||result.status==="rejected")return result;
+    const result=await response.json() as {session_type?:unknown;status?:string;pairing_challenge_id?:string};
+    // A pending device displays this short-lived one-use challenge as a QR code
+    // for the already trusted device to scan and approve.
+    if(result.status==="pending")return {...result,pairing_challenge:pairingChallenge};
+    if(result.status==="rejected")return result;
     // Switch off the transient ID token only after the Worker confirms a cookie session.
     if(platform==="browser"&&result.session_type==="browser")this.accessToken=undefined;
     await this.bindKeyAgreement();

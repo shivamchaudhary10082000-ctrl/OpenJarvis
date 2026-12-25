@@ -473,7 +473,19 @@ async function connect() {
       googleIdToken = null;
       connectionState.textContent = "Approval pending";
       connectionState.className = "state state-idle";
-      showError("This browser is enrolled but not trusted yet. Open NEO on an already-approved device and approve this request under Authorised devices. This browser cannot access NEO until approved.");
+      const pending = enrollment as { status: string; pairing_challenge_id?: string; pairing_challenge?: string };
+      if (!pending.pairing_challenge_id || !pending.pairing_challenge) throw new Error("NEO did not return a valid one-time pairing challenge. Refresh and enrol again.");
+      const qrPayload: PairingPayload = {
+        protocol: "neo-device-pairing/v1",
+        device_id: device.deviceId,
+        challenge_id: pending.pairing_challenge_id,
+        challenge: pending.pairing_challenge,
+      };
+      const encoded = JSON.stringify(qrPayload);
+      pendingPairingPayload.value = encoded;
+      await QRCode.toCanvas(pendingPairingQr, encoded, { errorCorrectionLevel: "M", margin: 2, width: 260 });
+      pendingPairing.hidden = false;
+      showError("This device is waiting for approval. Keep this page open and scan its one-time QR from an already-authorised NEO device. The challenge expires after five minutes.");
       return;
     }
     if (enrollment.status === "rejected") {
@@ -483,6 +495,7 @@ async function connect() {
       showError("This device enrollment was rejected by an authorised device. Create a new device identity before requesting access again.");
       return;
     }
+    pendingPairing.hidden = true;
     if (enrollment.session_type !== "browser") throw new Error("NEO did not establish a secure browser session. Please sign in again.");
     googleIdToken = null;
     await device.heartbeat();
@@ -505,6 +518,7 @@ async function restoreBrowserSession(): Promise<boolean> {
     }
     await restored.heartbeat();
     client = restored;
+    pendingPairing.hidden = true;
     setConnected("Browser device · " + restored.deviceId.slice(0, 8));
     return true;
   } catch {

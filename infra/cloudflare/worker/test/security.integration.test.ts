@@ -405,10 +405,10 @@ describe("D1-backed Access and device proof", () => {
     const keyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
       .bind(account).first<{ state: string }>();
     expect(keyState?.state).toBe("active");
-    const storedRecovery = await bindings.DB.prepare("SELECT nonce,ciphertext FROM memory_key_recovery_envelopes WHERE account_id=? AND key_version=1")
-      .bind(account).first<{ nonce: Uint8Array; ciphertext: Uint8Array }>();
-    expect(storedRecovery?.nonce.byteLength).toBe(12);
-    expect(storedRecovery?.ciphertext.byteLength).toBe(48);
+    const storedRecovery = await bindings.DB.prepare("SELECT length(nonce) AS nonce_length,length(ciphertext) AS ciphertext_length FROM memory_key_recovery_envelopes WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ nonce_length: number; ciphertext_length: number }>();
+    expect(storedRecovery?.nonce_length).toBe(12);
+    expect(storedRecovery?.ciphertext_length).toBe(48);
 
     const fetched = await call(first, "/memory/keys");
     expect(fetched.status).toBe(200);

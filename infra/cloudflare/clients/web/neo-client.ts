@@ -1,5 +1,5 @@
 import { createDeviceKeyAgreementIdentity, ecdhPublicKeyFingerprint, KEY_AGREEMENT_PROTOCOL, wrapAccountMemoryKey, unwrapAccountMemoryKey, type AccountKeyEnvelope } from "./neo-key-agreement";
-import { createAccountMemoryKey, createMemoryRecoveryPackage, type MemoryRecoveryPackage } from "./neo-memory-recovery";
+import { createAccountMemoryKey, createMemoryRecoveryPackage, recoverAccountMemoryKey, type MemoryRecoveryEnvelope, type MemoryRecoveryPackage } from "./neo-memory-recovery";
 import { encryptMemoryPayload, decryptMemoryPayload, type MemoryPayload } from "./neo-memory-crypto";
 
 export type DevicePlatform = "android" | "ios" | "windows" | "macos" | "linux" | "browser" | "other";
@@ -398,6 +398,24 @@ export class NeoDeviceClient {
     this.accountMemoryKey=new Uint8Array(key);
     this.accountMemoryKeyVersion=result.key_version!;
     return {key_version:result.key_version!,key};
+  }
+  async restoreMemoryKeyFromRecovery(recoveryKeyText:string):Promise<{key_version:number}>{
+    if(!this.identity.agreementPrivateKey||!this.identity.agreementPublicJwk)throw new Error("This device has no local ECDH key-agreement identity");
+    const response=await this.request("/memory/keys/recovery");
+    const recovery=await response.json().catch(()=>({})) as MemoryRecoveryEnvelope&{error?:{message?:string}};
+    if(!response.ok)throw new Error(recovery.error?.message||"Memory recovery package is unavailable: "+response.status);
+    const key=await recoverAccountMemoryKey(recovery,recoveryKeyText,{accountId:this.accountId,keyVersion:recovery.key_version});
+    try{
+      const envelope=await wrapAccountMemoryKey(key,this.identity.agreementPublicJwk,this.accountId,this.deviceId,recovery.key_version);
+      const stored=await this.request("/memory/keys/envelopes",{method:"POST",body:JSON.stringify({
+        recipient_device_id:this.deviceId,key_version:recovery.key_version,envelope,
+      })});
+      if(!stored.ok)throw new Error("Recovered memory key could not be re-enveloped for this device: "+stored.status);
+      this.accountMemoryKey?.fill(0);
+      this.accountMemoryKey=new Uint8Array(key);
+      this.accountMemoryKeyVersion=recovery.key_version;
+      return {key_version:recovery.key_version};
+    } finally { key.fill(0); }
   }
   async distributeMemoryKeyToDevice(recipientDeviceId:string):Promise<void>{
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(recipientDeviceId))throw new Error("Invalid recipient device id");

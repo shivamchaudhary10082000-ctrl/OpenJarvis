@@ -4,6 +4,7 @@ export interface Env {
   ACCESS_AUD?: string;
   GOOGLE_OAUTH_CLIENT_IDS?: string;
   GOOGLE_WEB_CLIENT_ID?: string;
+  MODEL_PROVIDER_MODE?: string;
   MODEL_PRIMARY_URL?: string;
   MODEL_PRIMARY_NAME?: string;
   MODEL_PRIMARY_API_KEY?: string;
@@ -57,6 +58,23 @@ const spendMonth = () => new Date().toISOString().slice(0, 7);
 function positiveConfig(value: string | undefined): number | null {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+const GEMINI_FREE_TIER_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_FREE_TIER_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
+export function geminiFreeTierConfigurationError(env: Partial<Env>): string | null {
+  if (env.MODEL_PROVIDER_MODE !== "gemini-free-tier") return "Gemini Free Tier mode is not enabled";
+  if (env.MODEL_PRIMARY_NAME !== GEMINI_FREE_TIER_MODEL) return "Only gemini-3.5-flash-lite is allowed";
+  if (env.MODEL_PRIMARY_URL !== GEMINI_FREE_TIER_BASE_URL) return "Gemini Developer API endpoint does not match the approved endpoint";
+  if (env.MODEL_BACKUP_URL || env.MODEL_BACKUP_API_KEY || (env.MODEL_BACKUP_NAME && env.MODEL_BACKUP_NAME !== "unset")) return "Backup provider must be completely disabled";
+  if (!positiveConfig(env.MAX_MONTHLY_SPEND_USD_MICROS) ||
+      !positiveConfig(env.MAX_MONTHLY_INPUT_TOKENS) ||
+      !positiveConfig(env.MAX_MONTHLY_OUTPUT_TOKENS)) return "Positive monthly spend and token safeguards are required";
+  if (!positiveConfig(env.MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M) ||
+      !positiveConfig(env.MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M)) return "Conservative internal exposure rates are required";
+  if (Number(env.VOICE_TRANSCRIBE_MAX_COST_USD_MICROS || "0") !== 0 ||
+      Number(env.VOICE_SYNTHESIS_MAX_COST_USD_MICROS || "0") !== 0) return "Voice must remain disabled";
+  return null;
 }
 function costMicros(inputTokens: number, outputTokens: number, inputRate: number, outputRate: number): number {
   const raw = inputTokens * inputRate + outputTokens * outputRate;
@@ -896,10 +914,17 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
   if (!Array.isArray(x.messages) || x.messages.length<1 || x.messages.length>100) return fail(400,"invalid_messages","messages must contain 1–100 entries");
   if (x.model !== undefined && typeof x.model !== "string") return fail(400,"invalid_model","model must be a string");
   if (x.allow_fallback !== undefined && typeof x.allow_fallback !== "boolean") return fail(400,"invalid_fallback_policy","allow_fallback must be a boolean");
+  const geminiFreeTier = env.MODEL_PROVIDER_MODE === "gemini-free-tier";
+  if (geminiFreeTier) {
+    const configurationError = geminiFreeTierConfigurationError(env);
+    if (configurationError) return fail(503,"gemini_free_tier_configuration_invalid",configurationError);
+    if (x.allow_fallback === true) return fail(400,"fallback_disabled","Gemini Free Tier mode permits primary-only inference; fallback is disabled");
+    if (x.model !== undefined && x.model !== "auto" && x.model !== GEMINI_FREE_TIER_MODEL) return fail(400,"model_unavailable","Only the approved Gemini Free Tier model is available");
+  }
   const routing=resolveModelRouting(x.model,x.allow_fallback);
   const primary:Provider={url:env.MODEL_PRIMARY_URL,name:env.MODEL_PRIMARY_NAME||"primary",key:env.MODEL_PRIMARY_API_KEY,inputRate:positiveConfig(env.MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M),outputRate:positiveConfig(env.MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M)};
   const backup:Provider={url:env.MODEL_BACKUP_URL,name:env.MODEL_BACKUP_NAME||"backup",key:env.MODEL_BACKUP_API_KEY,inputRate:positiveConfig(env.MODEL_BACKUP_INPUT_USD_MICROS_PER_1M),outputRate:positiveConfig(env.MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M)};
-  const choices=[primary,backup].filter(p=>p.url&&p.key);
+  const choices=(geminiFreeTier?[primary]:[primary,backup]).filter(p=>p.url&&p.key);
   if (!choices.length) return fail(503,"model_unconfigured","No model provider is configured");
   if (new Set(choices.map(provider=>provider.name)).size !== choices.length) return fail(503,"model_configuration_invalid","Configured provider names must be unique");
   if (routing.explicit && !choices.some(p=>p.name===routing.requestedModel)) return fail(400,"model_unavailable","Explicitly requested model is not configured; no fallback was attempted");
@@ -962,6 +987,11 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
         : maximum;
       try{await settleProviderSpend(env,reservationId,attemptedSpend+actualSpend,attemptedInputTokens+actualInputTokens,attemptedOutputTokens+actualOutputTokens);}catch{return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked");}
       const reportedModel=providerReportedModel(payload);
+      if (geminiFreeTier && reportedModel !== GEMINI_FREE_TIER_MODEL) {
+        try { await settleProviderSpend(env,reservationId,attemptedSpend+maximum,attemptedInputTokens+promptBytes,attemptedOutputTokens+requestedOutput); }
+        catch { return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked"); }
+        return fail(502,"provider_model_identity_mismatch","Gemini did not report the exact approved model identifier; the response was rejected");
+      }
        return json({ ...payload, neo:{provider:p.name,configured_model:p.name,provider_reported_model:reportedModel,...modelRouteMetadata(p.name,primary.name,routing.automaticFallback,Boolean(primary.url&&primary.key),lastError,Date.now()-started)}});
     }catch(e){
       attemptedSpend+=maximum;
@@ -978,6 +1008,7 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
   return fail(502,"provider_error",lastError);
 }
 async function voiceRoute(req:Request,env:Env,mode:"transcribe"|"synthesize",account:string):Promise<Response>{
+  if (env.MODEL_PROVIDER_MODE === "gemini-free-tier") return fail(503,"voice_disabled","Voice is disabled in Gemini Free Tier staging");
   const url=env.MODEL_PRIMARY_URL;
   const key=env.MODEL_PRIMARY_API_KEY;
   if(!url||!key)return fail(503,"voice_unconfigured","Voice provider is not configured");

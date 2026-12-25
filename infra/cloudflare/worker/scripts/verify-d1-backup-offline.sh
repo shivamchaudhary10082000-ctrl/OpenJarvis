@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Owner-local, read-only verification of the real encrypted D1 backup artifact.
+# Owner-local, read-only verification of a real encrypted D1 backup artifact.
 # No Cloudflare credentials, network calls, repository writes, or remote D1 access.
 set -euo pipefail
 BACKUP_DIR="${1:-}"
 AGE_IDENTITY_FILE="${2:-}"
-EXPECTED_RUN_ID="46057674341"
 EXPECTED_SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"
-EXPECTED_COMMIT="89242f91dac210d0313d2a653cd074d1f74fbfc7"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ -d "$BACKUP_DIR" ]] || fail "Pass the extracted backup artifact directory."
 [[ -s "$AGE_IDENTITY_FILE" ]] || fail "Pass the owner-held age identity file as the second argument."
@@ -18,9 +16,13 @@ AGE_IDENTITY_FILE="$(cd "$(dirname "$AGE_IDENTITY_FILE")" && pwd)/$(basename "$A
 [[ -s "$BACKUP_DIR/backup-manifest.txt" ]] || fail "Backup manifest missing."
 grep -Fqx "Database UUID: $EXPECTED_SOURCE_ID" "$BACKUP_DIR/backup-manifest.txt" || fail "Backup source UUID mismatch."
 RUN_ID="$(sed -n 's/^Run ID: //p' "$BACKUP_DIR/backup-manifest.txt")"
+ATTEMPT="$(sed -n 's/^Run attempt: //p' "$BACKUP_DIR/backup-manifest.txt")"
 COMMIT="$(sed -n 's/^Commit: //p' "$BACKUP_DIR/backup-manifest.txt")"
-[[ "$RUN_ID" == "$EXPECTED_RUN_ID" ]] || fail "Unexpected backup run ID: $RUN_ID"
-[[ "$COMMIT" == "$EXPECTED_COMMIT" ]] || fail "Unexpected backup commit: $COMMIT"
+CREATED="$(sed -n 's/^Created UTC: //p' "$BACKUP_DIR/backup-manifest.txt")"
+[[ "$RUN_ID" =~ ^[0-9]+$ ]] || fail "Backup run ID is invalid."
+[[ "$ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail "Backup attempt is invalid."
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "Backup commit is invalid."
+[[ "$CREATED" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "Backup creation timestamp is invalid."
 [[ "$(awk 'NR==1 {print $2}' "$BACKUP_DIR/SHA256SUMS")" == "neo-staging-db.sql.age" ]] || fail "Unexpected checksum filename."
 (cd "$BACKUP_DIR" && sha256sum -c SHA256SUMS) || fail "Encrypted backup checksum failed."
 CIPHERTEXT_SHA="$(awk 'NR==1 {print $1}' "$BACKUP_DIR/SHA256SUMS")"
@@ -34,19 +36,36 @@ INTEGRITY="$(sqlite3 "$TMP_DIR/backup.sqlite" 'PRAGMA integrity_check;')"
 [[ "$INTEGRITY" == "ok" ]] || fail "SQLite integrity_check returned: $INTEGRITY"
 FK="$(sqlite3 "$TMP_DIR/backup.sqlite" 'PRAGMA foreign_key_check;')"
 [[ -z "$FK" ]] || fail "SQLite foreign_key_check reported violations: $FK"
-TABLES="$(sqlite3 "$TMP_DIR/backup.sqlite" "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name);")"
-[[ "$TABLES" == "d1_migrations" ]] || fail "Unexpected user table set: $TABLES"
-MIGRATION_ROWS="$(sqlite3 "$TMP_DIR/backup.sqlite" 'SELECT COUNT(*) FROM d1_migrations;')"
-[[ "$MIGRATION_ROWS" == "0" ]] || fail "Unexpected applied-migration rows: $MIGRATION_ROWS"
+sqlite3 "$TMP_DIR/backup.sqlite" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='d1_migrations';" | grep -Fxq '1' || fail "D1 migration ledger is missing."
+MIGRATIONS="$(sqlite3 "$TMP_DIR/backup.sqlite" 'SELECT group_concat(name, char(10)) FROM (SELECT name FROM d1_migrations ORDER BY name);')"
+EXPECTED_MIGRATIONS="$(cat <<'EOF'
+0001_neo_core.sql
+0002_device_request_nonces.sql
+0003_task_capabilities.sql
+0004_api_rate_limits.sql
+0005_provider_spend_limits.sql
+0006_provider_spend_settlement_guard.sql
+0007_offline_idempotency.sql
+0008_provider_token_budgets.sql
+0009_enforce_settled_token_budgets.sql
+0010_oidc_login_challenges.sql
+0011_browser_sessions.sql
+0012_immutable_terminal_provider_reservations.sql
+0013_trusted_device_approval.sql
+EOF
+)"
+[[ "$MIGRATIONS" == "$EXPECTED_MIGRATIONS" ]] || fail "Backup migration ledger is not exactly the approved applied 0001–0013 chain."
+TABLE_COUNT="$(sqlite3 "$TMP_DIR/backup.sqlite" "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")"
 SQL_SHA="$(sha256sum "$TMP_DIR/backup.sql" | awk '{print $1}')"
 echo "OFFLINE_BACKUP_VERIFICATION=PASS"
 echo "BACKUP_RUN_ID=$RUN_ID"
+echo "BACKUP_ATTEMPT=$ATTEMPT"
 echo "BACKUP_COMMIT=$COMMIT"
 echo "SOURCE_D1_UUID=$EXPECTED_SOURCE_ID"
 echo "CIPHERTEXT_SHA256=$CIPHERTEXT_SHA"
 echo "DECRYPTED_SQL_SHA256=$SQL_SHA"
-echo "USER_TABLES=$TABLES"
-echo "APPLIED_MIGRATION_ROWS=$MIGRATION_ROWS"
+echo "USER_TABLE_COUNT=$TABLE_COUNT"
+echo "APPLIED_MIGRATIONS=0001-0013"
 echo "SQLITE_INTEGRITY_CHECK=$INTEGRITY"
 echo "SQLITE_FOREIGN_KEY_CHECK=PASS"
 echo "REMOTE_DATABASE_TOUCHED=NO"

@@ -1594,6 +1594,56 @@ describe("D1-backed encrypted memory and task concurrency", () => {
     expect(count?.count).toBe(1);
   });
 
+  it("uses compare-and-swap for edits and never records idempotency for a stale revision", async () => {
+    const device = await enrolDevice("memory-cas-" + crypto.randomUUID(), "Memory CAS device");
+    const firstKey = "memory-cas-first-" + crypto.randomUUID();
+    const firstPayload = encryptedPayload({ memory_id: "cas-memory" });
+    const send = (payload: Record<string, unknown>, key: string) => call(device, "/v1/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify(payload),
+    });
+    const first = await send({ ...firstPayload, expected_revision: 0 }, firstKey);
+    expect(first.status).toBe(201);
+    await expect(first.json()).resolves.toMatchObject({ revision: 1, trust_state: "pending" });
+
+    const replay = await send({ ...firstPayload, expected_revision: 0 }, firstKey);
+    expect(replay.status).toBe(200);
+    await expect(replay.json()).resolves.toMatchObject({ revision: 1 });
+
+    const stale = await send({ ...encryptedPayload({ memory_id: "cas-memory" }), expected_revision: 0 }, "memory-cas-stale-" + crypto.randomUUID());
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({ error: { code: "revision_conflict" } });
+
+    const second = await send({ ...encryptedPayload({ memory_id: "cas-memory" }), expected_revision: 1 }, "memory-cas-second-" + crypto.randomUUID());
+    expect(second.status).toBe(201);
+    await expect(second.json()).resolves.toMatchObject({ revision: 2 });
+
+    const rows = await bindings.DB.prepare("SELECT revision FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision")
+      .bind(device.account, "cas-memory").all<{ revision: number }>();
+    expect(rows.results.map(row => row.revision)).toEqual([1, 2]);
+    const staleIdempotency = await bindings.DB.prepare("SELECT COUNT(*) AS count FROM memory_write_idempotency WHERE account_id=? AND idempotency_key LIKE 'memory-cas-stale-%'")
+      .bind(device.account).first<{ count: number }>();
+    expect(staleIdempotency?.count).toBe(0);
+  });
+
+  it("allows only one concurrent write against the same expected memory revision", async () => {
+    const device = await enrolDevice("memory-cas-race-" + crypto.randomUUID(), "Memory CAS race device");
+    const requests = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+      signedRequest(device, "/v1/memory", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "memory-cas-race-" + crypto.randomUUID() },
+        body: JSON.stringify({ ...encryptedPayload({ memory_id: "cas-race-memory", source_kind: "writer-" + index }), expected_revision: 0 }),
+      }),
+    ));
+    const responses = await Promise.all(requests.map(request => worker.fetch(request, bindings)));
+    const statuses = responses.map(response => response.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409, 409, 409, 409, 409]);
+    const rows = await bindings.DB.prepare("SELECT COUNT(*) AS count,MAX(revision) AS revision FROM memory_records WHERE account_id=? AND memory_id=?")
+      .bind(device.account, "cas-race-memory").first<{ count: number; revision: number }>();
+    expect(rows).toMatchObject({ count: 1, revision: 1 });
+  });
+
   it("allocates distinct memory revisions under concurrent writes", async () => {
     const device = await enrolDevice("memory-race-" + crypto.randomUUID(), "Memory race device");
     const requests = await Promise.all(Array.from({ length: 8 }, (_, index) =>

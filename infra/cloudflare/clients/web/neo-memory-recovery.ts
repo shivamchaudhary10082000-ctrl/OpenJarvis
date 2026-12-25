@@ -21,10 +21,15 @@ function toBase64Url(bytes: Uint8Array): string {
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
-function fromBase64Url(value: string): Uint8Array {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("Recovery key must be a canonical 256-bit base64url value");
-  const decoded = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "="), c => c.charCodeAt(0));
-  if (decoded.byteLength !== 32 || toBase64Url(decoded) !== value) throw new Error("Invalid recovery key");
+function fromBase64Url(value: string, expectedBytes = 32): Uint8Array {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid recovery base64url value");
+  const decoded = Uint8Array.from(
+    atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)),
+    c => c.charCodeAt(0),
+  );
+  if (decoded.byteLength !== expectedBytes || toBase64Url(decoded) !== value) {
+    throw new Error(expectedBytes === 32 ? "Recovery key must be a canonical 256-bit base64url value" : "Malformed recovery nonce");
+  }
   return decoded;
 }
 const ownedBuffer = (bytes: Uint8Array): ArrayBuffer => { const copy = new Uint8Array(bytes.byteLength); copy.set(bytes); return copy.buffer; };
@@ -75,7 +80,7 @@ export async function recoverAccountMemoryKey(
   }
   const aad = recoveryAad(expected.accountId, expected.keyVersion);
   const recoveryKey = fromBase64Url(recoveryKeyText);
-  const nonce = fromBase64Url(envelope.nonce);
+  const nonce = fromBase64Url(envelope.nonce, 12);
   if (nonce.byteLength !== 12) { recoveryKey.fill(0); throw new Error("Malformed memory recovery nonce"); }
   const ciphertext = Uint8Array.from(atob(envelope.ciphertext.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - envelope.ciphertext.length % 4) % 4)), c => c.charCodeAt(0));
   if (ciphertext.byteLength !== 48 || toBase64Url(ciphertext) !== envelope.ciphertext) {

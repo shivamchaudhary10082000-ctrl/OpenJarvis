@@ -2,6 +2,21 @@ import { describe, expect, it } from "vitest";
 import { createAccountMemoryKey, createMemoryRecoveryPackage, recoverAccountMemoryKey } from "../../clients/web/neo-memory-recovery";
 
 describe("NEO account memory recovery package v1", () => {
+  it("opens the shared Android/browser recovery fixture", async () => {
+    const envelope = {
+      protocol: "neo-memory-recovery/v1", algorithm: "AES-256-GCM",
+      account_id: "google:recovery-cross-platform", key_version: 5,
+      nonce: "QEFCQ0RFRkdISUpL",
+      ciphertext: "wlW_glRzwwxaO1ojiUdffQOfj5DhVbHJdueOG3z30R2OdZSuDOph_7XCvNf_ElqR",
+    };
+    const key = await recoverAccountMemoryKey(
+      envelope,
+      "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      { accountId: "google:recovery-cross-platform", keyVersion: 5 },
+    );
+    expect(Array.from(key)).toEqual(Array.from({ length: 32 }, (_, index) => index));
+    key.fill(0);
+  });
   it("round-trips a random 256-bit AMK using a separate user-held 256-bit recovery key", async () => {
     const amk = createAccountMemoryKey();
     const recovery = await createMemoryRecoveryPackage(amk, "google:recovery-test", 1);

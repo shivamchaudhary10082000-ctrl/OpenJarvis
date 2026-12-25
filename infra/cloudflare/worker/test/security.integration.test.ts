@@ -526,7 +526,85 @@ describe("D1-backed Access and device proof", () => {
     });
     expect(blockedWrite.status).toBe(423);
     expect(await blockedWrite.json()).toMatchObject({ error: { code: "memory_key_rotation_required" } });
+
+    // Resolve the pending edit before starting rotation; the rotation protocol
+    // deliberately refuses to discard or silently reclassify pending content.
+    const approveEdit = await call(first, "/memory/" + memoryId + "/approve", {
+      method: "POST", headers: { "if-match": "3" },
+    });
+    expect(approveEdit.status).toBe(200);
+    await expect(approveEdit.json()).resolves.toMatchObject({ revision: 4, trust_state: "approved" });
+
+    const newMemoryKey = createAccountMemoryKey();
+    const newRecovery = await createMemoryRecoveryPackage(newMemoryKey, account, 2);
+    const firstNewEnvelope = await wrapAccountMemoryKey(newMemoryKey, firstAgreement.publicKeyJwk, account, first.id, 2);
+    const rotationStart = await call(first, "/memory/keys/rotation/start", {
+      method: "POST",
+      body: JSON.stringify({
+        key_version: 2, recovery_confirmed: true, recovery_envelope: newRecovery.envelope,
+        envelopes: [{ recipient_device_id: first.id, envelope: firstNewEnvelope }],
+      }),
+    });
+    expect(rotationStart.status).toBe(202);
+    await expect(rotationStart.json()).resolves.toMatchObject({ status: "rotating", from_key_version: 1, key_version: 2 });
+
+    const latestBeforeRotation = await call(first, "/memory?include_pending=true");
+    const latestBeforeBody = await latestBeforeRotation.json() as { records: Array<Record<string, unknown>> };
+    const latestApproved = selectRecallableMemory(latestBeforeBody.records, false)
+      .find(record => record.memory_id === memoryId && record.trust_state === "approved");
+    expect(latestApproved).toMatchObject({ revision: 4, key_version: 1 });
+    const clearForRotation = await decryptMemoryPayload(latestApproved as any, accountMemoryKey, {
+      accountId: account, memoryId, keyVersion: 1,
+    });
+    const reencrypted = await encryptMemoryPayload(clearForRotation, newMemoryKey, account, memoryId, 5, 2);
+    const rotationItem = await call(first, "/memory/keys/rotation/item", {
+      method: "POST",
+      body: JSON.stringify({
+        memory_id: memoryId, expected_revision: 4, key_version: 2,
+        payload_ciphertext: reencrypted.payload_ciphertext, payload_nonce: reencrypted.payload_nonce,
+      }),
+    });
+    expect(rotationItem.status).toBe(201);
+    await expect(rotationItem.json()).resolves.toMatchObject({ status: "rotated", revision: 5, key_version: 2 });
+
+    const rotationFinalize = await call(first, "/memory/keys/rotation/finalize", {
+      method: "POST", body: JSON.stringify({ key_version: 2 }),
+    });
+    expect(rotationFinalize.status).toBe(200);
+    await expect(rotationFinalize.json()).resolves.toMatchObject({ status: "active", key_version: 2 });
+    const oldKeyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ state: string }>();
+    const newKeyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=2")
+      .bind(account).first<{ state: string }>();
+    expect(oldKeyState?.state).toBe("retired");
+    expect(newKeyState?.state).toBe("active");
+
+    const newKeyResponse = await call(first, "/memory/keys?version=2");
+    expect(newKeyResponse.status).toBe(200);
+    const newKeyBody = await newKeyResponse.json() as { envelope: import("../../clients/web/neo-key-agreement").AccountKeyEnvelope };
+    const unwrappedNewKey = await unwrapAccountMemoryKey(newKeyBody.envelope, firstAgreement.privateKey, account, first.id, 2);
+    expect(Array.from(unwrappedNewKey)).toEqual(Array.from(newMemoryKey));
+    const finalMemoryResponse = await call(first, "/memory");
+    const finalMemoryBody = await finalMemoryResponse.json() as { records: Array<Record<string, unknown>> };
+    const finalApproved = selectRecallableMemory(finalMemoryBody.records, false)
+      .find(record => record.memory_id === memoryId && record.trust_state === "approved");
+    expect(finalApproved).toMatchObject({ revision: 5, key_version: 2 });
+    await expect(decryptMemoryPayload(finalApproved as any, unwrappedNewKey, {
+      accountId: account, memoryId, keyVersion: 2,
+    })).resolves.toEqual(clearForRotation);
+
+    const postRotationWrite = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-post-rotation-" + crypto.randomUUID() },
+      body: JSON.stringify({
+        ...await encryptMemoryPayload({ schema_version: 1, data: { content: "after rotation" } }, unwrappedNewKey, account, "memory_after_rotation", 1, 2),
+        key_version: 2, expected_revision: 0,
+      }),
+    });
+    expect(postRotationWrite.status).toBe(201);
     accountMemoryKey.fill(0);
+    newMemoryKey.fill(0);
+    unwrappedNewKey.fill(0);
   });
 
   it("rolls back ECDH key binding when its audit event insert fails", async () => {

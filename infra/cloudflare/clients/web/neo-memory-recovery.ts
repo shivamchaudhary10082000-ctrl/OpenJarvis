@@ -23,10 +23,15 @@ function toBase64Url(bytes: Uint8Array): string {
 }
 function fromBase64Url(value: string, expectedBytes = 32): Uint8Array {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("Invalid recovery base64url value");
-  const decoded = Uint8Array.from(
-    atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)),
-    c => c.charCodeAt(0),
-  );
+  let decoded: Uint8Array;
+  try {
+    decoded = Uint8Array.from(
+      atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)),
+      c => c.charCodeAt(0),
+    );
+  } catch {
+    throw new Error(expectedBytes === 32 ? "Recovery key must be a canonical 256-bit base64url value" : "Malformed recovery nonce");
+  }
   if (decoded.byteLength !== expectedBytes || toBase64Url(decoded) !== value) {
     throw new Error(expectedBytes === 32 ? "Recovery key must be a canonical 256-bit base64url value" : "Malformed recovery nonce");
   }

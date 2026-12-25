@@ -1149,6 +1149,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     const approve = path.match(/^\/memory\/([A-Za-z0-9_-]{1,128})\/approve$/);
     if (approve && req.method === "POST") {
+      const rotationKeys=await env.DB.prepare("SELECT COUNT(*) AS count FROM account_memory_keys WHERE account_id=? AND state='rotating'")
+        .bind(account).first<{count:number}>();
+      if ((rotationKeys?.count||0)>1) return fail(423,"memory_key_rotation_in_progress","Memory review is paused while account key rotation is running");
       const expected=Number((req.headers.get("if-match")||"").replaceAll('"',""));
       if (!Number.isInteger(expected) || expected < 1) return fail(428,"precondition_required","If-Match revision is required");
       const t=now();
@@ -1159,6 +1162,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     const reject = path.match(/^\/memory\/([A-Za-z0-9_-]{1,128})\/reject$/);
     if (reject && req.method === "POST") {
+      const rotationKeys=await env.DB.prepare("SELECT COUNT(*) AS count FROM account_memory_keys WHERE account_id=? AND state='rotating'")
+        .bind(account).first<{count:number}>();
+      if ((rotationKeys?.count||0)>1) return fail(423,"memory_key_rotation_in_progress","Memory review is paused while account key rotation is running");
       const expected=Number((req.headers.get("if-match")||"").replaceAll('"',""));
       if (!Number.isInteger(expected) || expected < 1) return fail(428,"precondition_required","If-Match revision is required");
       const t=now();
@@ -1169,6 +1175,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     const remove = path.match(/^\/memory\/([A-Za-z0-9_-]{1,128})$/);
     if (remove && req.method === "DELETE") {
+      const rotationKeys=await env.DB.prepare("SELECT COUNT(*) AS count FROM account_memory_keys WHERE account_id=? AND state='rotating'")
+        .bind(account).first<{count:number}>();
+      if ((rotationKeys?.count||0)>1) return fail(423,"memory_key_rotation_in_progress","Memory deletion is paused while account key rotation is running");
       const expected=Number((req.headers.get("if-match")||"").replaceAll('"',""));
       if (!Number.isInteger(expected) || expected < 1) return fail(428,"precondition_required","If-Match revision is required");
       const latest=await env.DB.prepare("SELECT MAX(revision) AS revision FROM memory_records WHERE account_id=? AND memory_id=?").bind(account,remove[1]).first<{revision:number}>();

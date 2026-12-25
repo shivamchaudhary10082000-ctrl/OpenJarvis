@@ -2,7 +2,7 @@ name: NEO Cloudflare Worker
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, neo/foundation-architecture]
+    branches: [main, neo/foundation-architecture, neo/gemini-free-tier-staging]
     paths:
       - "infra/cloudflare/**"
       - ".github/workflows/neo-cloudflare-worker.yml"

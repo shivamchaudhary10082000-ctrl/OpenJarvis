@@ -551,6 +551,8 @@ describe("D1-backed Access and device proof", () => {
     });
     expect(rotationStart.status).toBe(202);
     await expect(rotationStart.json()).resolves.toMatchObject({ status: "rotating", from_key_version: 1, key_version: 2 });
+    const rotationStartRetry = await call(first, "/memory/keys/rotation/start", { method: "POST", body: rotationBody });
+    expect(rotationStartRetry.status).toBe(202);
 
     const latestBeforeRotation = await call(first, "/memory?include_pending=true");
     const latestBeforeBody = await latestBeforeRotation.json() as { records: Array<Record<string, unknown>> };
@@ -561,15 +563,16 @@ describe("D1-backed Access and device proof", () => {
       accountId: account, memoryId, keyVersion: 1,
     });
     const reencrypted = await encryptMemoryPayload(clearForRotation, newMemoryKey, account, memoryId, 5, 2);
-    const rotationItem = await call(first, "/memory/keys/rotation/item", {
-      method: "POST",
-      body: JSON.stringify({
-        memory_id: memoryId, expected_revision: 4, key_version: 2,
-        payload_ciphertext: reencrypted.payload_ciphertext, payload_nonce: reencrypted.payload_nonce,
-      }),
+    const rotationItemBody = JSON.stringify({
+      memory_id: memoryId, expected_revision: 4, key_version: 2,
+      payload_ciphertext: reencrypted.payload_ciphertext, payload_nonce: reencrypted.payload_nonce,
     });
+    const rotationItem = await call(first, "/memory/keys/rotation/item", { method: "POST", body: rotationItemBody });
     expect(rotationItem.status).toBe(201);
     await expect(rotationItem.json()).resolves.toMatchObject({ status: "rotated", revision: 5, key_version: 2 });
+    const rotationItemRetry = await call(first, "/memory/keys/rotation/item", { method: "POST", body: rotationItemBody });
+    expect(rotationItemRetry.status).toBe(200);
+    await expect(rotationItemRetry.json()).resolves.toMatchObject({ status: "already_rotated", revision: 5, key_version: 2 });
 
     const rotationFinalize = await call(first, "/memory/keys/rotation/finalize", {
       method: "POST", body: JSON.stringify({ key_version: 2 }),

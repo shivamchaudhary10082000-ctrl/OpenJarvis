@@ -530,6 +530,16 @@ export class NeoDeviceClient {
     const response=await this.request("/devices/"+encodeURIComponent(deviceId)+"/approve",{method:"POST",body:"{}"});
     const payload=await response.json().catch(()=>({})) as {error?:{message?:string}};
     if(!response.ok)throw new Error(payload.error?.message||"Device approval failed: "+response.status);
+    // Approval grants API trust, but memory access is still withheld until the
+    // trusted device has distributed a recipient-bound AMK envelope.
+    const keyStatus=await this.request("/memory/keys");
+    if(keyStatus.ok){
+      const status=await keyStatus.json().catch(()=>({})) as {initialized?:boolean;state?:string};
+      if(status.initialized===true){
+        if(status.state!=="active")throw new Error("Account memory key rotation must finish before pairing another device");
+        await this.distributeMemoryKeyToDevice(deviceId);
+      }
+    }
   }
   async rejectDevice(deviceId:string){
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");

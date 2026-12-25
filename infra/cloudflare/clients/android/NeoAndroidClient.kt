@@ -140,6 +140,14 @@ class NeoAndroidClient(
     @Volatile private var accountMemoryKey: ByteArray? = null
     @Volatile private var accountMemoryKeyVersion: Int? = null
     @Volatile private var pendingMemoryKeySetup: Pair<ByteArray, NeoMemoryRecoveryPackage>? = null
+    @Volatile private var pendingMemoryKeyRotation: PendingMemoryKeyRotation? = null
+
+    private data class PendingMemoryKeyRotation(
+        val oldVersion: Int,
+        val newVersion: Int,
+        val newKey: ByteArray,
+        val recovery: NeoMemoryRecoveryPackage,
+    )
 
     internal fun updateApprovalState(state: NeoDeviceApprovalState) {
         approvalState = state
@@ -334,6 +342,141 @@ class NeoAndroidClient(
         }
     }
 
+    private suspend fun loadMemoryKeyVersion(version: Int): ByteArray {
+        val response = signedRequest("GET", "/memory/keys?version=$version")
+        response.use {
+            val payload = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful || !payload.optBoolean("initialized", false) || payload.optInt("key_version", -1) != version)
+                throw IllegalStateException("Memory key version $version is unavailable: HTTP ${it.code}")
+            if (payload.optString("state") != "rotating" && payload.optString("state") != "active")
+                throw IllegalStateException("Memory key version is not available for rotation")
+            return keyAgreement.unwrap(payload.getJSONObject("envelope"), accountId, deviceId, version)
+        }
+    }
+
+    suspend fun prepareMemoryKeyRotation(): JSONObject {
+        requireApproved("Memory-key rotation")
+        check(pendingMemoryKeyRotation == null) { "A memory-key rotation is already awaiting recovery confirmation" }
+        val response = signedRequest("GET", "/memory/keys")
+        val status = response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Memory-key status failed: HTTP ${it.code}")
+            JSONObject(it.body?.string() ?: "{}")
+        }
+        check(status.optBoolean("initialized", false) && status.optString("state") == "rotating") {
+            "No revocation-triggered memory-key rotation is pending"
+        }
+        val oldVersion = status.optInt("key_version", -1)
+        require(oldVersion > 0) { "Invalid previous memory-key version" }
+        val newKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val recovery = NeoMemoryRecovery.create(newKey, accountId, oldVersion + 1)
+        pendingMemoryKeyRotation = PendingMemoryKeyRotation(oldVersion, oldVersion + 1, newKey, recovery)
+        return JSONObject().put("from_key_version", oldVersion).put("key_version", oldVersion + 1)
+            .put("recovery_key", recovery.recoveryKey)
+    }
+
+    suspend fun confirmMemoryKeyRotationRecoverySaved(): JSONObject {
+        requireApproved("Memory-key rotation")
+        val pending = pendingMemoryKeyRotation ?: throw IllegalStateException("No rotation is awaiting recovery confirmation")
+        val synced = syncMemoryForManagement()
+        val latestStates = HashMap<String, JSONObject>()
+        for (index in 0 until synced.length()) {
+            val record = synced.optJSONObject(index) ?: continue
+            val memoryId = record.optString("memory_id")
+            if (memoryId.isBlank()) continue
+            val prior = latestStates[memoryId]
+            if (prior == null || record.optInt("revision", 0) > prior.optInt("revision", 0)) latestStates[memoryId] = record
+        }
+        check(latestStates.values.none { it.optString("trust_state") == "pending" }) {
+            "Approve or reject all pending memories before rotating the account key"
+        }
+        val deviceResponse = signedRequest("GET", "/devices")
+        val devices = deviceResponse.use {
+            if (!it.isSuccessful) throw IllegalStateException("Trusted-device list failed: HTTP ${it.code}")
+            JSONObject(it.body?.string() ?: "{}").optJSONArray("devices") ?: JSONArray()
+        }
+        val envelopes = JSONArray()
+        var ownDeviceIncluded = false
+        for (index in 0 until devices.length()) {
+            val item = devices.optJSONObject(index) ?: continue
+            if (item.optString("status") != "approved" || item.has("revoked_at") && !item.isNull("revoked_at")) continue
+            val targetId = item.optString("device_id")
+            if (targetId == deviceId) ownDeviceIncluded = true
+            val keyResponse = signedRequest("GET", "/devices/$targetId/key-agreement")
+            val publicJwk = keyResponse.use {
+                if (!it.isSuccessful) throw IllegalStateException("Approved device ECDH key missing: HTTP ${it.code}")
+                JSONObject(it.body?.string() ?: "{}").getJSONObject("public_key_jwk")
+            }
+            val wrapped = NeoDeviceKeyAgreement.wrapWithPublicJwk(pending.newKey, publicJwk, accountId, targetId, pending.newVersion)
+            envelopes.put(JSONObject().put("recipient_device_id", targetId).put("envelope", wrapped))
+        }
+        check(ownDeviceIncluded && envelopes.length() > 0) { "Rotation must include this device and every active approved device" }
+        val start = signedRequest("POST", "/memory/keys/rotation/start",
+            JSONObject().put("key_version", pending.newVersion).put("recovery_confirmed", true)
+                .put("recovery_envelope", pending.recovery.envelope).put("envelopes", envelopes)
+                .toString().toByteArray(), "application/json")
+        start.use {
+            val result = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful && it.code != 202) throw IllegalStateException(result.optJSONObject("error")?.optString("message") ?: "Memory-key rotation setup failed: HTTP ${it.code}")
+        }
+        val completed = resumeMemoryKeyRotation(pending.newKey)
+        if (completed.optString("status") == "active") {
+            accountMemoryKey?.fill(0)
+            accountMemoryKey = pending.newKey.copyOf()
+            accountMemoryKeyVersion = pending.newVersion
+            pending.newKey.fill(0)
+            pendingMemoryKeyRotation = null
+        }
+        return completed
+    }
+
+    suspend fun resumeMemoryKeyRotation(preferredNewKey: ByteArray? = null): JSONObject {
+        requireApproved("Memory-key rotation")
+        val response = signedRequest("GET", "/memory/keys")
+        val status = response.use {
+            if (!it.isSuccessful) throw IllegalStateException("Memory-key rotation status failed: HTTP ${it.code}")
+            JSONObject(it.body?.string() ?: "{}")
+        }
+        val newVersion = status.optInt("key_version", -1)
+        if (status.optString("state") == "active") return JSONObject().put("status", "active").put("key_version", newVersion)
+        check(status.optString("state") == "rotating" && newVersion >= 2) { "Account memory key is not in a resumable rotation state" }
+        val oldKey = loadMemoryKeyVersion(newVersion - 1)
+        val newKey = preferredNewKey?.copyOf() ?: loadMemoryKeyVersion(newVersion)
+        try {
+            syncMemoryForManagement()
+            val records = withContext(Dispatchers.IO) { offlineStore.cachedApprovedMemory() }
+            for (index in 0 until records.length()) {
+                val record = records.optJSONObject(index) ?: continue
+                val version = record.optInt("key_version", -1)
+                if (version == newVersion) continue
+                if (version != newVersion - 1 || record.optString("trust_state") != "approved") {
+                    throw IllegalStateException("A retained approved memory has an unexpected key version")
+                }
+                val memoryId = record.getString("memory_id")
+                val revision = record.getInt("revision")
+                val encrypted = NeoEncryptedMemoryRecord(memoryId, record.getString("payload_ciphertext"),
+                    record.getString("payload_nonce"), version)
+                val clear = NeoMemoryCrypto.decrypt(encrypted, accountId, memoryId, version, oldKey)
+                val reencrypted = NeoMemoryCrypto.encrypt(clear, accountId, memoryId, revision + 1, newVersion, newKey)
+                val item = signedRequest("POST", "/memory/keys/rotation/item",
+                    JSONObject().put("memory_id", memoryId).put("expected_revision", revision)
+                        .put("key_version", newVersion).put("payload_ciphertext", reencrypted.payloadCiphertext)
+                        .put("payload_nonce", reencrypted.payloadNonce).toString().toByteArray(), "application/json")
+                item.use {
+                    val result = JSONObject(it.body?.string() ?: "{}")
+                    if (!it.isSuccessful && it.code != 200) throw IllegalStateException(result.optJSONObject("error")?.optString("message") ?: "Memory rotation item failed: HTTP ${it.code}")
+                }
+            }
+            val finalize = signedRequest("POST", "/memory/keys/rotation/finalize",
+                JSONObject().put("key_version", newVersion).toString().toByteArray(), "application/json")
+            finalize.use {
+                val result = JSONObject(it.body?.string() ?: "{}")
+                if (!it.isSuccessful && it.code != 202) throw IllegalStateException(result.optJSONObject("error")?.optString("message") ?: "Memory-key rotation finalization failed: HTTP ${it.code}")
+                if (result.optString("status") != "active") throw IllegalStateException("Memory-key rotation remains incomplete; resume again after refreshing")
+                return result
+            }
+        } finally { oldKey.fill(0); newKey.fill(0) }
+    }
+
     suspend fun restoreMemoryKeyFromRecovery(recoveryKey: String): Int {
         requireApproved("Memory-key recovery")
         val response = signedRequest("GET", "/memory/keys/recovery")
@@ -480,6 +623,8 @@ class NeoAndroidClient(
         accountMemoryKeyVersion = null
         pendingMemoryKeySetup?.first?.fill(0)
         pendingMemoryKeySetup = null
+        pendingMemoryKeyRotation?.newKey?.fill(0)
+        pendingMemoryKeyRotation = null
     }
 
     suspend fun syncApprovedMemory(cursor: String? = null): JSONObject {

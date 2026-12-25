@@ -920,6 +920,126 @@ async function route(req: Request, env: Env): Promise<Response> {
       return json({ protocol: recovery.protocol, algorithm: recovery.algorithm, account_id: account, key_version: recovery.key_version,
         nonce: encodeBytesBase64Url(new Uint8Array(recovery.nonce)), ciphertext: encodeBytesBase64Url(new Uint8Array(recovery.ciphertext)) });
     }
+    if (path === "/memory/keys/rotation/start" && req.method === "POST") {
+      const x = await bodyJson<any>(req, env);
+      const latestKey = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (!latestKey || latestKey.state !== "rotating") return fail(409,"memory_rotation_not_required","A revoked-device rotation is not pending");
+      const priorRotation = latestKey.key_version > 1
+        ? await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+            .bind(account,latestKey.key_version-1).first<{ key_version: number; state: string }>()
+        : null;
+      const existingRotation = priorRotation?.state === "rotating";
+      const oldVersion = existingRotation ? latestKey.key_version-1 : latestKey.key_version;
+      const newVersion = existingRotation ? latestKey.key_version : latestKey.key_version+1;
+      if (x?.key_version !== newVersion || x?.recovery_confirmed !== true ||
+          !validMemoryRecoveryEnvelope(x?.recovery_envelope,account,newVersion) ||
+          !Array.isArray(x?.envelopes) || x.envelopes.length < 1 || x.envelopes.length > 32) {
+        return fail(400,"invalid_memory_rotation_setup","Rotation requires the next key version, a confirmed recovery envelope, and envelopes for all trusted devices");
+      }
+      const pending = await env.DB.prepare("SELECT COUNT(*) AS count FROM memory_records m WHERE m.account_id=? AND m.revision=(SELECT MAX(h.revision) FROM memory_records h WHERE h.account_id=m.account_id AND h.memory_id=m.memory_id) AND m.trust_state='pending'")
+        .bind(account).first<{ count: number }>();
+      if ((pending?.count || 0) > 0) return fail(409,"pending_memories_must_be_resolved","Approve or reject all pending memory revisions before rotating the account key");
+      const trusted = await env.DB.prepare("SELECT d.device_id,k.fingerprint FROM devices d LEFT JOIN device_key_agreement_public_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id AND k.revoked_at IS NULL WHERE d.account_id=? AND d.approval_status='approved' AND d.revoked_at IS NULL")
+        .bind(account).all<{ device_id: string; fingerprint: string | null }>();
+      const trustedIds = trusted.results.map(row=>row.device_id).sort();
+      const suppliedIds = x.envelopes.map((item:any)=>item?.recipient_device_id).sort();
+      if (trusted.results.some(row=>!row.fingerprint) || trustedIds.length !== suppliedIds.length ||
+          trustedIds.some((id:string,index:number)=>id!==suppliedIds[index]) || !trustedIds.includes(device.device_id)) {
+        return fail(409,"rotation_device_set_changed","Rotation envelopes must cover every active approved device exactly once");
+      }
+      for (const item of x.envelopes) {
+        if (!validMemoryKeyEnvelope(item?.envelope,account,item.recipient_device_id,newVersion))
+          return fail(400,"invalid_memory_key_envelope","A rotation envelope is malformed or bound to the wrong device");
+      }
+      const timestamp=now();
+      const statements = [
+        env.DB.prepare("INSERT INTO account_memory_keys(account_id,key_version,state,created_by_device_id,created_at) VALUES(?,?,'rotating',?,?) ON CONFLICT(account_id,key_version) DO NOTHING")
+          .bind(account,newVersion,device.device_id,timestamp),
+      ];
+      for (const item of x.envelopes) statements.push(
+        env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,recipient_device_id,key_version) DO UPDATE SET protocol=excluded.protocol,algorithm=excluded.algorithm,ephemeral_public_key_jwk=excluded.ephemeral_public_key_jwk,hkdf_salt=excluded.hkdf_salt,nonce=excluded.nonce,ciphertext=excluded.ciphertext,created_by_device_id=excluded.created_by_device_id,created_at=excluded.created_at,revoked_at=NULL")
+          .bind(account,item.recipient_device_id,newVersion,item.envelope.protocol,item.envelope.algorithm,JSON.stringify(item.envelope.ephemeral_public_key_jwk),item.envelope.hkdf_salt,b64u(item.envelope.nonce),b64u(item.envelope.ciphertext),device.device_id,timestamp),
+      );
+      statements.push(
+        env.DB.prepare("INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,user_confirmed_at,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(account_id,key_version) DO UPDATE SET protocol=excluded.protocol,algorithm=excluded.algorithm,nonce=excluded.nonce,ciphertext=excluded.ciphertext,user_confirmed_at=excluded.user_confirmed_at,created_at=excluded.created_at")
+          .bind(account,newVersion,x.recovery_envelope.protocol,x.recovery_envelope.algorithm,b64u(x.recovery_envelope.nonce),b64u(x.recovery_envelope.ciphertext),timestamp,timestamp),
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)")
+          .bind(id(),account,device.device_id,"memory.key.rotation.started",JSON.stringify({from_key_version:oldVersion,to_key_version:newVersion,trusted_device_count:trustedIds.length}),timestamp),
+      );
+      try { await env.DB.batch(statements); }
+      catch { return fail(409,"memory_rotation_setup_conflict","Rotation setup could not be committed; refresh key and device state before retrying"); }
+      return json({status:"rotating",from_key_version:oldVersion,key_version:newVersion,trusted_device_count:trustedIds.length},202);
+    }
+    if (path === "/memory/keys/rotation/item" && req.method === "POST") {
+      const x = await bodyJson<any>(req,env);
+      if (typeof x?.memory_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(x.memory_id) ||
+          !Number.isSafeInteger(x.expected_revision) || x.expected_revision < 1 ||
+          !Number.isSafeInteger(x.key_version) || x.key_version < 2 ||
+          !validCipher({memory_id:x.memory_id,payload_ciphertext:x.payload_ciphertext,payload_nonce:x.payload_nonce,key_version:x.key_version})) {
+        return fail(400,"invalid_rotation_memory","A valid approved-memory ciphertext and expected revision are required");
+      }
+      const current = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{key_version:number;state:string}>();
+      const old = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+        .bind(account,x.key_version-1).first<{key_version:number;state:string}>();
+      if (!current || current.key_version!==x.key_version || current.state!=="rotating" || old?.state!=="rotating")
+        return fail(409,"memory_rotation_not_active","The requested key version is not the active rotation target");
+      const latest = await env.DB.prepare("SELECT revision,trust_state,key_version FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision DESC LIMIT 1")
+        .bind(account,x.memory_id).first<{revision:number;trust_state:string;key_version:number}>();
+      if (latest?.trust_state==="approved" && latest.key_version===x.key_version)
+        return json({status:"already_rotated",memory_id:x.memory_id,revision:latest.revision,key_version:x.key_version});
+      if (!latest || latest.trust_state!=="approved" || latest.key_version!==x.key_version-1)
+        return fail(409,"memory_rotation_source_changed","Only the latest approved revision encrypted with the previous key can be rotated");
+      if (latest.revision!==x.expected_revision)
+        return fail(409,"revision_conflict","Memory changed during key rotation; refresh the latest revision and retry");
+      const timestamp=now();
+      let writes:D1Result[];
+      try {
+        writes=await env.DB.batch([
+          env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?,?,?,'approved',?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memory_records WHERE account_id=? AND memory_id=? AND revision=? AND trust_state='approved' AND key_version=?)")
+            .bind(x.memory_id,latest.revision+1,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,"key_rotation",timestamp,timestamp,account,x.memory_id,latest.revision,x.key_version-1),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1")
+            .bind(id(),account,device.device_id,"memory.key.rotation.item",JSON.stringify({memory_id:x.memory_id,revision:latest.revision+1,key_version:x.key_version}),timestamp),
+        ]);
+      } catch { return fail(409,"memory_rotation_item_conflict","Memory rotation item conflicted; refresh and retry"); }
+      if (writes[0]?.meta.changes!==1 || writes[1]?.meta.changes!==1)
+        return fail(409,"memory_rotation_item_conflict","Memory changed during rotation; refresh and retry");
+      return json({status:"rotated",memory_id:x.memory_id,revision:latest.revision+1,key_version:x.key_version},201);
+    }
+    if (path === "/memory/keys/rotation/finalize" && req.method === "POST") {
+      const x = await bodyJson<any>(req,env);
+      if (!Number.isSafeInteger(x?.key_version) || x.key_version<2)
+        return fail(400,"invalid_memory_rotation","A valid rotation key version is required");
+      const newKey=await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+        .bind(account,x.key_version).first<{key_version:number;state:string}>();
+      const oldKey=await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+        .bind(account,x.key_version-1).first<{key_version:number;state:string}>();
+      if (!newKey || newKey.state!=="rotating" || oldKey?.state!=="rotating")
+        return fail(409,"memory_rotation_not_active","The requested key version is not awaiting finalization");
+      const pending=await env.DB.prepare("SELECT COUNT(*) AS count FROM memory_records m WHERE m.account_id=? AND m.revision=(SELECT MAX(h.revision) FROM memory_records h WHERE h.account_id=m.account_id AND h.memory_id=m.memory_id) AND m.trust_state='pending'")
+        .bind(account).first<{count:number}>();
+      if ((pending?.count||0)>0) return fail(409,"pending_memories_must_be_resolved","Pending memory revisions must be resolved before rotation finalization");
+      const remaining=await env.DB.prepare("SELECT COUNT(*) AS count FROM memory_records m WHERE m.account_id=? AND m.revision=(SELECT MAX(h.revision) FROM memory_records h WHERE h.account_id=m.account_id AND h.memory_id=m.memory_id) AND m.trust_state='approved' AND m.key_version<>?")
+        .bind(account,x.key_version).first<{count:number}>();
+      if ((remaining?.count||0)>0) return json({status:"rotating",key_version:x.key_version,remaining:remaining?.count||0},202);
+      const timestamp=now();
+      let writes:D1Result[];
+      try {
+        writes=await env.DB.batch([
+          env.DB.prepare("UPDATE account_memory_keys SET state='retired',retired_at=? WHERE account_id=? AND key_version=? AND state='rotating'")
+            .bind(timestamp,account,x.key_version-1),
+          env.DB.prepare("UPDATE account_memory_keys SET state='active',activated_at=? WHERE account_id=? AND key_version=? AND state='rotating'")
+            .bind(timestamp,account,x.key_version),
+          env.DB.prepare("UPDATE memory_key_envelopes SET revoked_at=? WHERE account_id=? AND key_version=? AND revoked_at IS NULL")
+            .bind(timestamp,account,x.key_version-1),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)")
+            .bind(id(),account,device.device_id,"memory.key.rotation.completed",JSON.stringify({from_key_version:x.key_version-1,to_key_version:x.key_version}),timestamp),
+        ]);
+      } catch { return fail(500,"memory_rotation_finalize_failed","Memory-key rotation could not be finalized safely"); }
+      if (writes.some(result=>result.meta.changes!==1)) return fail(500,"memory_rotation_finalize_failed","Memory-key rotation finalization was incomplete");
+      return json({status:"active",key_version:x.key_version});
+    }
     if (path === "/memory/keys/envelopes" && req.method === "POST") {
       const x = await bodyJson<any>(req, env);
       const targetId = x?.recipient_device_id;

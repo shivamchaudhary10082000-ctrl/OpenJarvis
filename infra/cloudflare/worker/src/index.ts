@@ -896,7 +896,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     if (path === "/memory/keys" && req.method === "GET") {
       const requestedVersion = new URL(req.url).searchParams.get("version");
-      const active = requestedVersion && /^\\d+$/.test(requestedVersion)
+      const active = requestedVersion && /^\d+$/.test(requestedVersion)
         ? await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=? AND state IN ('active','rotating')")
             .bind(account, Number(requestedVersion)).first<{ key_version: number; state: string }>()
         : await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND state IN ('active','rotating') ORDER BY key_version DESC LIMIT 1")

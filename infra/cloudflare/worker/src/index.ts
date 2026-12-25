@@ -948,6 +948,17 @@ export function providerReportedModel(payload: unknown): string | null {
   return typeof model === "string" && /^[A-Za-z0-9._:/-]{1,120}$/.test(model) ? model : null;
 }
 
+export function providerResponseSettlement(
+  geminiFreeTier: boolean,
+  reportedModel: string | null,
+  actual: { spentMicros: number; inputTokens: number; outputTokens: number },
+  reserved: { spentMicros: number; inputTokens: number; outputTokens: number },
+) {
+  const identityMismatch = geminiFreeTier && reportedModel !== GEMINI_FREE_TIER_MODEL;
+  const amounts = identityMismatch ? reserved : actual;
+  return { identityMismatch, ...amounts };
+}
+
 type Provider = {
   url?: string;
   name: string;
@@ -1031,11 +1042,15 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
       const actualSpend=usageValid
         ? costMicros(actualInputTokens,actualOutputTokens,p.inputRate!,p.outputRate!)
         : maximum;
-      try{await settleProviderSpend(env,reservationId,attemptedSpend+actualSpend,attemptedInputTokens+actualInputTokens,attemptedOutputTokens+actualOutputTokens);}catch{return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked");}
       const reportedModel=providerReportedModel(payload);
-      if (geminiFreeTier && reportedModel !== GEMINI_FREE_TIER_MODEL) {
-        try { await settleProviderSpend(env,reservationId,attemptedSpend+maximum,attemptedInputTokens+promptBytes,attemptedOutputTokens+requestedOutput); }
-        catch { return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked"); }
+      const settlement=providerResponseSettlement(
+        geminiFreeTier,
+        reportedModel,
+        {spentMicros:attemptedSpend+actualSpend,inputTokens:attemptedInputTokens+actualInputTokens,outputTokens:attemptedOutputTokens+actualOutputTokens},
+        {spentMicros:attemptedSpend+maximum,inputTokens:attemptedInputTokens+promptBytes,outputTokens:attemptedOutputTokens+requestedOutput},
+      );
+      try{await settleProviderSpend(env,reservationId,settlement.spentMicros,settlement.inputTokens,settlement.outputTokens);}catch{return fail(503,"spend_settlement_failed","Provider spend/token usage could not be reconciled; further inference is blocked");}
+      if (settlement.identityMismatch) {
         return fail(502,"provider_model_identity_mismatch","Gemini did not report the exact approved model identifier; the response was rejected");
       }
        return json({ ...payload, neo:{provider:p.name,configured_model:p.name,provider_reported_model:reportedModel,...modelRouteMetadata(p.name,primary.name,routing.automaticFallback,Boolean(primary.url&&primary.key),lastError,Date.now()-started)}});

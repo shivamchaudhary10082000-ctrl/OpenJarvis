@@ -45,3 +45,16 @@ footer{height:34px;flex:0 0 34px;padding:0 16px}
   .notification-center{top:60px;right:8px;width:calc(100vw - 16px)}
   footer{padding:0 10px}
 }
+
+.memory-key-panel,.pairing-tools{display:flex;flex-direction:column;gap:9px;margin-top:12px;padding:12px;border:1px solid #ffffff18;border-radius:10px;background:#1b1c22}
+.memory-key-panel p,.pairing-tools p{margin:0;color:#aaa;font-size:11px;line-height:1.5}
+.memory-key-panel label,.pairing-tools label{font-size:11px;color:#c6a36b}
+.memory-key-panel textarea,.pairing-tools textarea,.memory-key-panel input{width:100%;border:1px solid #ffffff25;border-radius:8px;background:#101114;color:#f4f0e8;padding:10px;font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+.recovery-confirm{display:flex;align-items:flex-start;gap:8px;color:#ddd!important;line-height:1.5}
+.recovery-confirm input{width:auto;margin-top:2px}
+.pairing-tools video{width:min(100%,360px);max-height:260px;object-fit:cover;border-radius:10px;background:#000}
+.pending-pairing{width:min(100%,460px);margin:24px auto;padding:20px;border:1px solid #ffffff22;border-radius:14px;background:#17181d;text-align:left}
+.pending-pairing h2{margin:0 0 8px;font-size:20px}
+.pending-pairing p{color:#aaa;font-size:12px;line-height:1.5}
+.pending-pairing canvas{display:block;width:min(100%,280px);height:auto;margin:18px auto;background:#fff;padding:10px;border-radius:10px}
+.pending-pairing textarea{width:100%;padding:10px;background:#101114;color:#eee;border:1px solid #ffffff22;border-radius:8px;font:11px ui-monospace,monospace}

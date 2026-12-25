@@ -694,7 +694,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/devices/key-agreement" && req.method === "POST") {
       const x = await bodyJson<any>(req, env);
       const jwk = x?.public_key_jwk as JsonWebKey | undefined;
-      if (x?.protocol !== "neo-device-key-agreement/v1" || x?.algorithm !== "ECDH-P256/HKDF-SHA256/AES-256-GCM" ||
+      if (!jwk || x?.protocol !== "neo-device-key-agreement/v1" || x?.algorithm !== "ECDH-P256/HKDF-SHA256/AES-256-GCM" ||
           !validEcdhPublicJwk(jwk)) {
         return fail(400, "invalid_key_agreement", "A public P-256 ECDH key and supported protocol are required");
       }

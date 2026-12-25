@@ -895,12 +895,16 @@ async function route(req: Request, env: Env): Promise<Response> {
       return json({ status: "initialized", key_version: 1, recovery_confirmed: true }, 201);
     }
     if (path === "/memory/keys" && req.method === "GET") {
-      const active = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND state IN ('active','rotating') ORDER BY key_version DESC LIMIT 1")
-        .bind(account).first<{ key_version: number; state: string }>();
+      const requestedVersion = new URL(req.url).searchParams.get("version");
+      const active = requestedVersion && /^\\d+$/.test(requestedVersion)
+        ? await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=? AND state IN ('active','rotating')")
+            .bind(account, Number(requestedVersion)).first<{ key_version: number; state: string }>()
+        : await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND state IN ('active','rotating') ORDER BY key_version DESC LIMIT 1")
+            .bind(account).first<{ key_version: number; state: string }>();
       if (!active) return json({ initialized: false, key_version: null, state: "uninitialized", envelope: null });
       const envelope = await env.DB.prepare("SELECT protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=? AND revoked_at IS NULL")
         .bind(account, device.device_id, active.key_version).first<any>();
-      if (!envelope) return fail(404, "memory_key_envelope_missing", "No active memory key envelope is available for this device");
+      if (!envelope) return fail(404, "memory_key_envelope_missing", "No memory key envelope is available for this device and version");
       return json({ initialized: true, key_version: active.key_version, state: active.state, envelope: {
         protocol: envelope.protocol, algorithm: envelope.algorithm, account_id: account,
         recipient_device_id: device.device_id, key_version: active.key_version,

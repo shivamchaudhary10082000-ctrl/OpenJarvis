@@ -595,15 +595,16 @@ export class NeoDeviceClient {
     const messages=[...input.messages];
     const firstUser=messages.findIndex(message=>message.role==="user");
     messages.splice(firstUser<0?messages.length:firstUser,0,memoryMessage);
-    return this.chatCompletion({...input,messages});
+    return this.chatCompletion({...input,messages,memoryContextOptIn:true});
   }
-  async chatCompletion(input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;model?:string;max_tokens?:number}){
+  async chatCompletion(input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;model?:string;max_tokens?:number;memoryContextOptIn?:boolean}){
     if(!Array.isArray(input.messages)||input.messages.length<1||input.messages.length>100)
       throw new Error("A conversation must contain 1–100 messages");
     const response=await this.request("/chat/completions",{method:"POST",body:JSON.stringify({
       messages:input.messages,
       model:input.model||"auto",
       allow_fallback:false,
+      ...(input.memoryContextOptIn===true?{neo_memory_opt_in:true}:{}),
       max_tokens:input.max_tokens??512,
     })});
     const payload=await response.json().catch(()=>({}));

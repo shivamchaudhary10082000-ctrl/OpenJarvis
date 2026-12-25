@@ -396,9 +396,14 @@ export class NeoDeviceClient {
   }
   async createEncryptedMemory(input:{memory_id:string;payload:MemoryPayload;source_kind?:string}){
     const current=await this.loadAccountMemoryKey();
-    const encrypted=await encryptMemoryPayload(input.payload,current.key,this.accountId,input.memory_id,1,current.key_version);
+    const existing=await this.listMemoryForManagement();
+    const latest=existing.filter(record=>record.memory_id===input.memory_id&&typeof record.revision==="number")
+      .sort((a,b)=>Number(b.revision)-Number(a.revision))[0];
+    if(latest?.trust_state==="deleted") { current.key.fill(0); throw new Error("Deleted memory IDs cannot be silently reused"); }
+    const expectedRevision=latest?Number(latest.revision):0;
+    const encrypted=await encryptMemoryPayload(input.payload,current.key,this.accountId,input.memory_id,expectedRevision+1,current.key_version);
     current.key.fill(0);
-    return this.createMemory({...encrypted,key_version:current.key_version,...(input.source_kind?{source_kind:input.source_kind}:{})});
+    return this.createMemory({...encrypted,key_version:current.key_version,expected_revision:expectedRevision,...(input.source_kind?{source_kind:input.source_kind}:{})});
   }
   async readApprovedMemories():Promise<Array<{memory_id:string;revision:number;key_version:number;payload:MemoryPayload}>>{
     const current=await this.loadAccountMemoryKey();
@@ -413,8 +418,8 @@ export class NeoDeviceClient {
     current.key.fill(0);
     return output;
   }
-  async createMemory(input:{memory_id:string;payload_ciphertext:string;payload_nonce:string;key_version:number;source_kind?:string}){
-    const key=randomId(),body=JSON.stringify({memory_id:input.memory_id,payload_ciphertext:input.payload_ciphertext,payload_nonce:input.payload_nonce,key_version:input.key_version,...(input.source_kind===undefined?{}:{source_kind:input.source_kind})});
+  async createMemory(input:{memory_id:string;payload_ciphertext:string;payload_nonce:string;key_version:number;source_kind?:string;expected_revision?:number}){
+    const key=randomId(),body=JSON.stringify({memory_id:input.memory_id,payload_ciphertext:input.payload_ciphertext,payload_nonce:input.payload_nonce,key_version:input.key_version,...(input.source_kind===undefined?{}:{source_kind:input.source_kind}),...(input.expected_revision===undefined?{}:{expected_revision:input.expected_revision})});
     let response:Response;
     try{response=await this.request("/memory",{method:"POST",headers:{"idempotency-key":key},body});}
     catch{return this.enqueue("memory.create","/memory",body,key);}

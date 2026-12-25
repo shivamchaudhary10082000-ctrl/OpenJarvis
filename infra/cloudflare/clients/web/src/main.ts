@@ -29,6 +29,12 @@ const deviceRecordsNode = $("device-records");
 const modelRefreshButton = $("model-refresh") as HTMLButtonElement;
 const modelStatusNode = $("model-status");
 const modelResponseStatusNode = $("model-response-status");
+const notificationsButton = $("notifications-button") as HTMLButtonElement;
+const notificationsCloseButton = $("notifications-close") as HTMLButtonElement;
+const notificationCenter = $("notification-center");
+const notificationList = $("notification-list");
+const notificationCount = $("notification-count");
+let notificationTotal = 0;
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
 let busy = false;
@@ -38,11 +44,42 @@ type GoogleCredentialResponse = { credential?: string };
 type GoogleIdentityApi = { initialize(options: { client_id: string; nonce: string; callback(response: GoogleCredentialResponse): void }): void; renderButton(parent: HTMLElement, options: { theme: string; size: string; shape: string; text: string }): void };
 declare global { interface Window { google?: { accounts?: { id?: GoogleIdentityApi } } } }
 
+function addNotification(message: string) {
+  notificationTotal += 1;
+  const item = document.createElement("article");
+  item.className = "notification-item";
+  const title = document.createElement("strong");
+  title.textContent = "NEO message";
+  const body = document.createElement("p");
+  body.textContent = message;
+  const time = document.createElement("time");
+  time.dateTime = new Date().toISOString();
+  time.textContent = new Date().toLocaleTimeString();
+  item.append(title, body, time);
+  notificationList.querySelector(".notification-empty")?.remove();
+  notificationList.prepend(item);
+  notificationCount.textContent = String(notificationTotal);
+  notificationCount.hidden = false;
+}
 function showError(message: string) {
-  errorPanel.textContent = message;
-  errorPanel.hidden = false;
+  errorPanel.hidden = true;
+  errorPanel.textContent = "";
+  addNotification(message);
 }
 function clearError() { errorPanel.hidden = true; errorPanel.textContent = ""; }
+notificationsButton.addEventListener("click", () => {
+  const opening = notificationCenter.hidden;
+  notificationCenter.hidden = !opening;
+  notificationsButton.setAttribute("aria-expanded", String(opening));
+  if (opening) {
+    notificationTotal = 0;
+    notificationCount.hidden = true;
+  }
+});
+notificationsCloseButton.addEventListener("click", () => {
+  notificationCenter.hidden = true;
+  notificationsButton.setAttribute("aria-expanded", "false");
+});
 function setConnected(label: string) {
   connectionState.textContent = "Connected";
   connectionState.className = "state state-connected";
@@ -386,7 +423,7 @@ form.addEventListener("submit", async event => {
   busy = true;
   sendButton.disabled = true;
   try {
-    const result = await client.chatCompletion({ messages: history, model: "auto", max_tokens: 256 });
+    const result = await client.chatCompletion({ messages: history, model: "gemini-3.5-flash-lite", max_tokens: 256 });
     const answer = result.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("NEO returned an empty response");
     const reported = result.neo?.provider_reported_model || "not supplied by provider";

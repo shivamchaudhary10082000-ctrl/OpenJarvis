@@ -113,6 +113,11 @@ async function enrolDevice(
   );
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const id = crypto.randomUUID().replace(/-/g, "");
+  const agreementProof = agreementPublicJwk ? base64Url(new Uint8Array(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pair.privateKey,
+    encoder.encode(["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",account,id,
+      JSON.stringify({kty:"EC",crv:"P-256",x:agreementPublicJwk.x,y:agreementPublicJwk.y})].join("\\n")),
+  ))) : undefined;
   const token = await accessToken(account);
   const response = await worker.fetch(new Request(baseUrl + "/v1/devices", {
     method: "POST",
@@ -126,7 +131,7 @@ async function enrolDevice(
       platform: "browser",
       public_key_jwk: publicJwk,
       capabilities,
-      ...(agreementPublicJwk ? { key_agreement_public_key_jwk: agreementPublicJwk } : {}),
+      ...(agreementPublicJwk ? { key_agreement_public_key_jwk: agreementPublicJwk, key_agreement_proof: agreementProof } : {}),
     }),
   }), bindings);
   if (response.status !== 201) throw new Error("Device enrolment failed (" + response.status + "): " + await response.text());

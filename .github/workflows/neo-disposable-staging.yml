@@ -2,7 +2,7 @@ name: NEO disposable staging deployment
 
 on:
   pull_request:
-    branches: [main, neo/foundation-architecture]
+    branches: [main, neo/foundation-architecture, neo/audit-hardening-2026-12-20]
     paths:
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/**"
@@ -24,6 +24,51 @@ permissions:
   actions: read
 
 jobs:
+  validate-gemini-free-tier-staging:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: infra/cloudflare/worker/package-lock.json
+      - name: Install Worker dependencies
+        working-directory: infra/cloudflare/worker
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type-check Worker
+        working-directory: infra/cloudflare/worker
+        run: npm run check
+      - name: Run Worker regression tests
+        working-directory: infra/cloudflare/worker
+        run: npm test
+      - name: Validate exact disposable Gemini policy without secrets or deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const config = fs.readFileSync("infra/cloudflare/wrangler.disposable.example.toml", "utf8");
+          const required = [
+            'MODEL_PROVIDER_MODE = "gemini-free-tier"',
+            'MODEL_PRIMARY_NAME = "gemini-3.5-flash-lite"',
+            'MODEL_PRIMARY_URL = "https://generativelanguage.googleapis.com/v1beta/openai"',
+            'MODEL_BACKUP_NAME = "unset"',
+            'MODEL_BACKUP_URL = ""',
+            'MAX_MONTHLY_SPEND_USD_MICROS = "50000"',
+            'MAX_MONTHLY_INPUT_TOKENS = "100000"',
+            'MAX_MONTHLY_OUTPUT_TOKENS = "20000"',
+            'MAX_REQUESTS_PER_MINUTE = "10"',
+            'VOICE_TRANSCRIBE_MAX_COST_USD_MICROS = "0"',
+            'VOICE_SYNTHESIS_MAX_COST_USD_MICROS = "0"'
+          ];
+          for (const item of required) if (!config.includes(item)) throw new Error("Missing approved staging setting: " + item);
+          if (config.includes("REPLACE-WITH-API-KEY") || config.includes("GEMINI_API_KEY =")) throw new Error("Provider credentials must never be stored in the config file");
+          console.log("Gemini primary-only policy, backup/voice-off state, monthly safeguards, and secret-free config validated. No deployment or D1 operation was run.");
+          NODE
+
   deploy-disposable-staging:
     concurrency:
       group: neo-disposable-staging-deploy

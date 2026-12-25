@@ -1112,6 +1112,9 @@ async function route(req: Request, env: Env): Promise<Response> {
           if(prior.memory_id!==x.memory_id||prior.request_hash!==requestHash)return fail(409,"idempotency_conflict","Idempotency-Key was already used for a different memory payload");
           return json({memory_id:prior.memory_id,revision:prior.revision,trust_state:prior.trust_state,created_at:prior.created_at,updated_at:prior.updated_at},200);
         }
+        const latestMemory=await env.DB.prepare("SELECT trust_state FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision DESC LIMIT 1")
+          .bind(account,x.memory_id).first<{trust_state:string}>();
+        if(latestMemory?.trust_state==="deleted")return fail(409,"memory_deleted","A deleted memory ID cannot be reused; create a new memory ID");
         try{
           await env.DB.batch([
             env.DB.prepare(expectedRevision===undefined

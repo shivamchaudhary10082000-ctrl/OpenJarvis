@@ -339,9 +339,9 @@ jobs:
           console.log("MODEL_PRIMARY_API_KEY present: " + (primary ? "yes" : "no"));
           console.log("MODEL_BACKUP_API_KEY present: " + (backup ? "yes" : "no"));
           console.log("Secret values were not requested, read, or printed.");
-          if (primary || backup) {
-            console.log("::warning::A model provider key is present on the current live Worker; the current deployed provider configuration must be treated as potentially usable until disabled.");
-          }
+          if (!primary) throw new Error("Required primary Gemini API key secret MODEL_PRIMARY_API_KEY is missing; secret values were not read.");
+          if (backup) throw new Error("Backup provider key MODEL_BACKUP_API_KEY must not exist on disposable staging; secret values were not read.");
+          console.log("Primary Gemini key name present; backup key name absent. Secret values were never requested, read, or printed.");
           NODE
           rm -f /tmp/neo-worker-secret-names.json
 

@@ -252,7 +252,17 @@ export class NeoDeviceClient {
   async enrol(label:string,platform:DevicePlatform,capabilities:string[]=[]){
     const headers=new Headers({"content-type":"application/json","x-neo-device-id":this.deviceId});
     if(this.accessToken)headers.set("authorization","Bearer "+await this.accessToken());
-    const response=await fetch(this.baseUrl+"/v1/devices",{method:"POST",headers,body:JSON.stringify({label,platform,public_key_jwk:this.identity.publicJwk,key_agreement_public_key_jwk:this.identity.agreementPublicJwk,capabilities}),credentials:"same-origin"});
+    const agreementPublicJwk=this.identity.agreementPublicJwk;
+    const agreementProof=agreementPublicJwk
+      ? toB64u(new Uint8Array(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},this.identity.privateKey,
+          enc.encode(["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",this.accountId,this.deviceId,
+            JSON.stringify(agreementPublicJwk)].join("\\n")))))
+      : undefined;
+    const response=await fetch(this.baseUrl+"/v1/devices",{method:"POST",headers,body:JSON.stringify({
+      label,platform,public_key_jwk:this.identity.publicJwk,
+      ...(agreementPublicJwk?{key_agreement_public_key_jwk:agreementPublicJwk,key_agreement_proof:agreementProof}:{}),
+      capabilities,
+    }),credentials:"same-origin"});
     if(!response.ok){
       const failure=await response.json().catch(()=>({})) as {error?:{code?:unknown;message?:unknown}};
       const code=typeof failure.error?.code==="string"?failure.error.code:"unknown_error";

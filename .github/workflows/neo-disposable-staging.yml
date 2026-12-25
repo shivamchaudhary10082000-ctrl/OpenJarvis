@@ -2,7 +2,7 @@ name: NEO disposable staging deployment
 
 on:
   pull_request:
-    branches: [main, neo/foundation-architecture, neo/audit-hardening-2026-12-20]
+    branches: [main, neo/foundation-architecture, neo/audit-hardening-2026-12-20, neo/gemini-free-tier-staging]
     paths:
       - ".github/workflows/neo-disposable-staging.yml"
       - "infra/cloudflare/**"
@@ -431,7 +431,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: Verify the recorded 13-migration state and closed approval gate
+      - name: Verify the applied 0013 baseline, pending 0014 code, and closed approval gate
         shell: bash
         run: |
           set -euo pipefail
@@ -450,13 +450,15 @@ jobs:
           0011_browser_sessions.sql
           0012_immutable_terminal_provider_reservations.sql
           0013_trusted_device_approval.sql
+          0014_memory_key_lifecycle.sql
           EOF
           )"
           test "$actual" = "$expected" || {
-            echo "::error::Checked-in migration files differ from the reviewed 0001–0013 chain."
+            echo "::error::Checked-in migration files differ from the reviewed 0001–0013 applied chain plus the single pending 0014 file."
             exit 1
           }
           grep -Fq 'Applied migrations:** 0001–0013 are applied to the application staging D1.' infra/cloudflare/D1_MIGRATION_BASELINE.md
+          grep -Fq 'Pending migration:** `0014_memory_key_lifecycle.sql` exists on the PR #12 engineering branch as code only.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fq 'Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
           node --input-type=module <<'NODE'
@@ -470,4 +472,4 @@ jobs:
           const found = forbidden.filter(value => workflow.includes(value));
           if (found.length) throw new Error("The completed 0013 staging database must not expose a remote migration path: " + found.join(", "));
           NODE
-          echo "Recorded 0001–0013 state matches the baseline; migration approval remains closed and this workflow contains no remote D1 migration path."
+          echo "Recorded 0001–0013 applied baseline and pending 0014 code match; migration approval remains closed and this workflow contains no remote D1 migration path."

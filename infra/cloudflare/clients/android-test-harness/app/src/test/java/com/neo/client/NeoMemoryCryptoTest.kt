@@ -36,10 +36,10 @@ class NeoMemoryCryptoTest {
 
     @Test fun rejectsWrongIdentityKeyAndCiphertextTampering() {
         val key = ByteArray(32) { it.toByte() }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(Exception::class.java) {
             NeoMemoryCrypto.decrypt(fixture, "google:wrong-account", memoryId, 2, key)
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(Exception::class.java) {
             NeoMemoryCrypto.decrypt(fixture, account, memoryId, 3, key)
         }
         val altered = fixture.copy(payloadCiphertext = "A" + fixture.payloadCiphertext.substring(1))

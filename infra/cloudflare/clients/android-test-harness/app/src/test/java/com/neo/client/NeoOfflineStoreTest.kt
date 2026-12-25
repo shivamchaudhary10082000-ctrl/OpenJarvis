@@ -85,7 +85,8 @@ class NeoOfflineStoreTest {
         val payload = org.json.JSONObject(buildNeoChatCompletionBody(messages, " primary ", 256))
         assertEquals("primary", payload.getString("model"))
         assertEquals(256, payload.getInt("max_tokens"))
-        assertEquals(true, payload.getBoolean("allow_fallback"))
+        assertEquals(false, payload.getBoolean("allow_fallback"))
+        assertFalse(payload.has("neo_memory_opt_in"))
         assertEquals("Hello NEO", payload.getJSONArray("messages").getJSONObject(0).getString("content"))
     }
 

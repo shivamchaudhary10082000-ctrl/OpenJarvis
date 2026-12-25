@@ -23,6 +23,7 @@
         </section>
         <section id="chat-panel" class="chat-panel" hidden>
           <div class="chat-heading"><div><div class="eyebrow">PRIVATE WORKSPACE</div><h2>Your conversation</h2></div><div class="chat-heading-actions"><button id="notifications-button" class="button button-outline" type="button" aria-expanded="false" aria-controls="notification-center">Notifications <span id="notification-count" class="notification-count" hidden>0</span></button><button id="clear-button" class="button button-quiet">New chat</button><button id="logout-button" class="button button-quiet" type="button">Sign out</button></div></div><aside id="notification-center" class="notification-center" aria-label="Notifications" hidden><div class="notification-heading"><div><strong>Notifications</strong><span>Errors and system messages appear here, not over your conversation.</span></div><button id="notifications-close" class="button button-quiet" type="button">Close</button></div><div id="notification-list" class="notification-list"><p class="notification-empty">You’re all caught up.</p></div></aside>
+          <details class="workspace-controls"><summary>Workspace controls · memory, devices and model</summary>
           <section class="memory-manager" aria-labelledby="memory-title">
             <div class="memory-manager-heading"><div><h3 id="memory-title">Memory review</h3><p>Encrypted records only · pending items need your approval</p></div><button id="memory-refresh" class="button button-outline" type="button">Refresh</button></div>
             <div id="memory-status" class="memory-status" role="status">Memory has not been loaded.</div>
@@ -37,7 +38,7 @@
             <div class="memory-manager-heading"><div><h3 id="model-diagnostics-title">Model diagnostics</h3><p>Authenticated configuration and upstream-reported model identity</p></div><button id="model-refresh" class="button button-outline" type="button">Refresh</button></div>
             <div id="model-status" class="memory-status" role="status">Model diagnostics have not been loaded.</div>
             <div id="model-response-status" class="memory-status" role="status">No live model response verified in this session yet.</div>
-          </section>
+          </section></details>
           <p class="composer-note">Conversation history is encrypted and stored on this browser only; it is not synced to other devices yet.</p>
           <div id="messages" class="messages" aria-live="polite"><div class="empty-state">Your conversation starts here. Ask NEO anything.</div></div>
           <form id="chat-form" class="composer">

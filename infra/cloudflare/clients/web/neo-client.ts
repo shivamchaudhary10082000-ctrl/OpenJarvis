@@ -451,6 +451,13 @@ export class NeoDeviceClient {
     if(!response.ok||status.initialized!==true||status.state!=="rotating"||!Number.isSafeInteger(status.key_version))
       throw new Error(status.error?.message||"No revocation-triggered memory-key rotation is pending");
     const oldVersion=Number(status.key_version);
+    if(oldVersion>1){
+      const prior=await this.request("/memory/keys?version="+encodeURIComponent(String(oldVersion-1)));
+      if(prior.ok){
+        const priorStatus=await prior.json().catch(()=>({})) as {state?:string};
+        if(priorStatus.state==="rotating")throw new Error("A key rotation is already in progress; use resumeMemoryKeyRotation instead");
+      }
+    }
     const newVersion=oldVersion+1;
     const newKey=createAccountMemoryKey();
     const recovery=await createMemoryRecoveryPackage(newKey,this.accountId,newVersion);

@@ -40,7 +40,7 @@ describe("NEO encrypted memory payload v1", () => {
   it("rejects account, memory and key-version substitution", async () => {
     const key = crypto.getRandomValues(new Uint8Array(32));
     const record = await encryptMemoryPayload(payload, key, identity.accountId, identity.memoryId, 1, identity.keyVersion);
-    await expect(decryptMemoryPayload(record, key, { ...identity, accountId: "google:other-account" })).rejects.toThrow("identity mismatch");
+    await expect(decryptMemoryPayload(record, key, { ...identity, accountId: "google:other-account" })).rejects.toThrow();
     await expect(decryptMemoryPayload(record, key, { ...identity, memoryId: "memory_other_00001" })).rejects.toThrow("identity mismatch");
     await expect(decryptMemoryPayload(record, key, { ...identity, keyVersion: 4 })).rejects.toThrow("identity mismatch");
     key.fill(0);

@@ -472,7 +472,7 @@ export class NeoDeviceClient {
     const response=await this.request("/chat/completions",{method:"POST",body:JSON.stringify({
       messages:input.messages,
       model:input.model||"auto",
-      allow_fallback:true,
+      allow_fallback:false,
       max_tokens:input.max_tokens??512,
     })});
     const payload=await response.json().catch(()=>({}));

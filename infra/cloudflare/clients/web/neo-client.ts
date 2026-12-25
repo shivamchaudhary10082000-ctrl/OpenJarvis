@@ -252,7 +252,7 @@ export class NeoDeviceClient {
   async enrol(label:string,platform:DevicePlatform,capabilities:string[]=[]){
     const headers=new Headers({"content-type":"application/json","x-neo-device-id":this.deviceId});
     if(this.accessToken)headers.set("authorization","Bearer "+await this.accessToken());
-    const response=await fetch(this.baseUrl+"/v1/devices",{method:"POST",headers,body:JSON.stringify({label,platform,public_key_jwk:this.identity.publicJwk,capabilities}),credentials:"same-origin"});
+    const response=await fetch(this.baseUrl+"/v1/devices",{method:"POST",headers,body:JSON.stringify({label,platform,public_key_jwk:this.identity.publicJwk,key_agreement_public_key_jwk:this.identity.agreementPublicJwk,capabilities}),credentials:"same-origin"});
     if(!response.ok){
       const failure=await response.json().catch(()=>({})) as {error?:{code?:unknown;message?:unknown}};
       const code=typeof failure.error?.code==="string"?failure.error.code:"unknown_error";

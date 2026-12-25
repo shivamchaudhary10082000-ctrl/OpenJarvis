@@ -459,7 +459,7 @@ jobs:
           }
           grep -Fq 'Applied migrations:** 0001–0013 are applied to the application staging D1.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fq 'Pending migration:** `0014_memory_key_lifecycle.sql` exists on the PR #12 engineering branch as code only.' infra/cloudflare/D1_MIGRATION_BASELINE.md
-          grep -Fq 'Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`.' infra/cloudflare/D1_MIGRATION_BASELINE.md
+          grep -Fq 'Migration approval file:** remains `PREFLIGHT_ONLY`; the staging workflow has no remote migration path.' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
           node --input-type=module <<'NODE'
           import fs from "node:fs";

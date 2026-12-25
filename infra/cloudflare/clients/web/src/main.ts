@@ -300,15 +300,9 @@ async function refreshDeviceManagement() {
       const actions = document.createElement("div");
       actions.className = "memory-actions";
       if (device.status === "pending") {
-        const approve = document.createElement("button");
-        approve.type = "button";
-        approve.className = "button button-outline";
-        approve.textContent = "Approve";
-        approve.addEventListener("click", async () => {
-          approve.disabled = true;
-          try { await client!.approveDevice(device.device_id); await refreshDeviceManagement(); }
-          catch (error) { deviceStatus.textContent = error instanceof Error ? error.message : "Device approval failed"; approve.disabled = false; }
-        });
+        const waiting = document.createElement("span");
+        waiting.textContent = "Scan this device's one-time QR to approve";
+        actions.append(waiting);
         const reject = document.createElement("button");
         reject.type = "button";
         reject.className = "button button-danger";
@@ -366,6 +360,79 @@ async function refreshDeviceManagement() {
   }
 }
 deviceRefreshButton.addEventListener("click", () => void refreshDeviceManagement());
+
+type PairingPayload = { protocol: "neo-device-pairing/v1"; device_id: string; challenge_id: string; challenge: string };
+function parsePairingPayload(raw: string): PairingPayload {
+  const value = JSON.parse(raw) as Partial<PairingPayload>;
+  if (value.protocol !== "neo-device-pairing/v1" ||
+      typeof value.device_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(value.device_id) ||
+      typeof value.challenge_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(value.challenge_id) ||
+      typeof value.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.challenge)) {
+    throw new Error("Invalid or expired NEO pairing QR payload");
+  }
+  return value as PairingPayload;
+}
+async function approveFromPairingPayload(raw: string) {
+  if (!client) throw new Error("An already-authorised device session is required");
+  const pairing = parsePairingPayload(raw);
+  const listed = await client.listDevices();
+  if (!(listed.devices || []).some(device => device.device_id === pairing.device_id && device.status === "pending")) {
+    throw new Error("This device is not currently pending approval. Refresh the device list and scan its latest QR.");
+  }
+  await client.approveDevice(pairing.device_id, { challenge_id: pairing.challenge_id, challenge: pairing.challenge });
+  pairingStatus.textContent = "Device approved. Its encrypted memory-key envelope was shared through the trusted-device flow.";
+  pairingPayload.value = "";
+  await refreshDeviceManagement();
+}
+function stopPairingCamera() {
+  if (pairingScanTimer) window.clearInterval(pairingScanTimer);
+  pairingScanTimer = 0;
+  pairingStream?.getTracks().forEach(track => track.stop());
+  pairingStream = null;
+  pairingCamera.srcObject = null;
+  pairingCamera.hidden = true;
+}
+pairingScanStart.addEventListener("click", async () => {
+  type BarcodeDetectorLike = { detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
+  type BarcodeDetectorConstructor = new (options?: { formats: string[] }) => BarcodeDetectorLike;
+  const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
+  if (!Detector) {
+    pairingStatus.textContent = "QR camera scanning is not supported by this browser. Paste the scanned QR contents below.";
+    return;
+  }
+  try {
+    stopPairingCamera();
+    pairingStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    pairingCamera.srcObject = pairingStream;
+    pairingCamera.hidden = false;
+    await pairingCamera.play();
+    const detector = new Detector({ formats: ["qr_code"] });
+    pairingStatus.textContent = "Camera active. Hold the new device's QR inside the frame.";
+    pairingScanTimer = window.setInterval(async () => {
+      if (!pairingStream || pairingCamera.readyState < 2) return;
+      try {
+        const codes = await detector.detect(pairingCamera);
+        if (codes[0]?.rawValue) {
+          stopPairingCamera();
+          pairingPayload.value = codes[0].rawValue;
+          await approveFromPairingPayload(codes[0].rawValue);
+        }
+      } catch (error) {
+        stopPairingCamera();
+        pairingStatus.textContent = error instanceof Error ? error.message : "Could not read pairing QR";
+      }
+    }, 450);
+  } catch (error) {
+    stopPairingCamera();
+    pairingStatus.textContent = error instanceof Error ? error.message : "Camera access failed";
+  }
+});
+pairingApprove.addEventListener("click", async () => {
+  pairingApprove.disabled = true;
+  try { await approveFromPairingPayload(pairingPayload.value.trim()); }
+  catch (error) { pairingStatus.textContent = error instanceof Error ? error.message : "Pairing approval failed"; }
+  finally { pairingApprove.disabled = false; }
+});
 
 async function refreshModelDiagnostics() {
   if (!client) return;

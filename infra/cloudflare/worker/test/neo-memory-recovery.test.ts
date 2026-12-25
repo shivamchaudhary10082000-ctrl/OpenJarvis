@@ -8,7 +8,7 @@ describe("NEO account memory recovery package v1", () => {
       account_id: "google:recovery-cross-platform", key_version: 5,
       nonce: "QEFCQ0RFRkdISUpL",
       ciphertext: "wlW_glRzwwxaO1ojiUdffQOfj5DhVbHJdueOG3z30R2OdZSuDOph_7XCvNf_ElqR",
-    };
+    } as const;
     const key = await recoverAccountMemoryKey(
       envelope,
       "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",

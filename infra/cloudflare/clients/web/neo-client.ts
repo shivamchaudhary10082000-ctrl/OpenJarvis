@@ -756,15 +756,3 @@ export class NeoDeviceClient {
   }
 }
 
-    const current=await this.loadAccountMemoryKey();
-    const existing=await this.listMemoryForManagement();
-    const latest=existing.filter(record=>record.memory_id===input.memory_id&&typeof record.revision==="number")
-      .sort((a,b)=>Number(b.revision)-Number(a.revision))[0];
-    if(latest?.trust_state==="deleted") { current.key.fill(0); throw new Error("Deleted memory IDs cannot be silently reused"); }
-    const expectedRevision=latest?Number(latest.revision):0;
-    const encrypted=await encryptMemoryPayload(input.payload,current.key,this.accountId,input.memory_id,expectedRevision+1,current.key_version);
-    current.key.fill(0);
-    return this.createMemory({...encrypted,key_version:current.key_version,expected_revision:expectedRevision,...(input.source_kind?{source_kind:input.source_kind}:{})});
-  }
-
-}

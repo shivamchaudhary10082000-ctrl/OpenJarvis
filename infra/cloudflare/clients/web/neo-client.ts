@@ -278,12 +278,21 @@ export class NeoDeviceClient {
     await this.bindKeyAgreement();
     return result;
   }
+  private clearMemoryKeyMaterial():void{
+    this.accountMemoryKey?.fill(0);
+    this.accountMemoryKey=null;
+    this.accountMemoryKeyVersion=null;
+    this.pendingMemoryKeySetup?.key.fill(0);
+    this.pendingMemoryKeySetup=null;
+  }
   async logout():Promise<void>{
     const response=await fetch(this.baseUrl+"/v1/auth/logout",{method:"POST",credentials:"same-origin",cache:"no-store"});
     if(!response.ok&&response.status!==204)throw new Error("NEO browser logout failed: "+response.status);
+    this.clearMemoryKeyMaterial();
     this.accessToken=undefined;
   }
   async discardRevokedIdentity():Promise<void>{
+    this.clearMemoryKeyMaterial();
     await deleteIdentity(this.scopeKey);
   }
   async request(path:string,init:RequestInit={}):Promise<Response>{

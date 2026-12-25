@@ -682,20 +682,78 @@ async function route(req: Request, env: Env): Promise<Response> {
       const targetId = approval[1];
       if (targetId === device.device_id) return fail(409, "self_approval_forbidden", "A device cannot approve or reject itself");
       const action = approval[2];
+      const x = await bodyJson<any>(req, env);
       const timestamp = now();
       const auditEventId = id();
-      const updateStatement = action === "approve"
-        ? env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account)
-        : env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account);
-      const transitionResults = await env.DB.batch([
-        updateStatement,
-        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
-          .bind(auditEventId,account,targetId,action === "approve" ? "device.approved" : "device.rejected",timestamp),
-      ]).catch(() => null);
-      if (!transitionResults) return fail(500, "device_approval_failed", "Device approval transition could not be committed safely");
-      if (transitionResults[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
-      if (transitionResults[1].meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device approval audit could not be committed safely");
-      return json({ device_id: targetId, status: action === "approve" ? "approved" : "rejected", reviewed_by_device_id: device.device_id });
+      if (action === "reject") {
+        const rejected = await env.DB.batch([
+          env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'")
+            .bind(timestamp,device.device_id,targetId,account),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+            .bind(auditEventId,account,targetId,"device.rejected",timestamp),
+        ]).catch(() => null);
+        if (!rejected) return fail(500, "device_approval_failed", "Device rejection could not be committed safely");
+        if (rejected[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
+        if (rejected[1].meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device rejection audit could not be committed safely");
+        return json({ device_id: targetId, status: "rejected", reviewed_by_device_id: device.device_id });
+      }
+      const currentKey = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (currentKey?.state === "rotating") return fail(423,"memory_key_rotation_required","Finish account memory-key rotation before approving another device");
+      const hasChallenge = x?.pairing_challenge_id !== undefined || x?.pairing_challenge !== undefined;
+      if (hasChallenge && (!/^[A-Za-z0-9_-]{16,128}$/.test(x.pairing_challenge_id || "") ||
+          !canonicalBase64Url(x.pairing_challenge,32))) return fail(400,"invalid_pairing_challenge","A valid one-use device pairing challenge is required");
+      if (currentKey?.state === "active" && !hasChallenge)
+        return fail(409,"pairing_challenge_required","Scan the pending device's one-use pairing QR before approving it");
+      let challengeHash: string | null = null;
+      if (hasChallenge) {
+        challengeHash = await sha256Hex(x.pairing_challenge);
+        const challenge = await env.DB.prepare("SELECT challenge_id FROM device_pairing_challenges WHERE challenge_id=? AND account_id=? AND requester_device_id=? AND challenge_hash=? AND expires_at>? AND consumed_at IS NULL")
+          .bind(x.pairing_challenge_id,account,targetId,challengeHash,timestamp).first<{ challenge_id: string }>();
+        if (!challenge) return fail(409,"pairing_challenge_invalid","The device pairing challenge is expired, already used, or does not match this device");
+      }
+      let envelope: any = null;
+      if (currentKey?.state === "active") {
+        if (x.key_version !== currentKey.key_version ||
+            !validMemoryKeyEnvelope(x.envelope,account,targetId,currentKey.key_version))
+          return fail(400,"invalid_memory_key_envelope","Device approval requires an envelope for the current account memory key");
+        const recipientKey = await env.DB.prepare("SELECT fingerprint FROM device_key_agreement_public_keys WHERE account_id=? AND device_id=? AND revoked_at IS NULL")
+          .bind(account,targetId).first<{ fingerprint: string }>();
+        if (!recipientKey) return fail(409,"recipient_key_missing","Pending device has no authenticated ECDH public key for memory-key pairing");
+        envelope = x.envelope;
+      } else if (x.envelope !== undefined || x.key_version !== undefined) {
+        return fail(400,"unexpected_memory_key_envelope","An account memory key envelope was supplied before memory-key initialization");
+      }
+      const deviceUpdate = hasChallenge
+        ? env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending' AND EXISTS (SELECT 1 FROM device_pairing_challenges WHERE challenge_id=? AND account_id=? AND requester_device_id=? AND challenge_hash=? AND expires_at>? AND consumed_at IS NULL)")
+            .bind(timestamp,device.device_id,targetId,account,x.pairing_challenge_id,account,targetId,challengeHash,timestamp)
+        : env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'")
+            .bind(timestamp,device.device_id,targetId,account);
+      const statements = [deviceUpdate];
+      if (envelope) statements.push(
+        env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,? FROM devices WHERE device_id=? AND account_id=? AND approval_status='approved' AND approved_by_device_id=? AND changes()=1")
+          .bind(account,targetId,currentKey!.key_version,envelope.protocol,envelope.algorithm,JSON.stringify(envelope.ephemeral_public_key_jwk),envelope.hkdf_salt,b64u(envelope.nonce),b64u(envelope.ciphertext),device.device_id,timestamp,targetId,account,device.device_id),
+      );
+      if (hasChallenge) statements.push(
+        env.DB.prepare("UPDATE device_pairing_challenges SET consumed_at=?,approved_by_device_id=? WHERE challenge_id=? AND account_id=? AND requester_device_id=? AND challenge_hash=? AND expires_at>? AND consumed_at IS NULL AND EXISTS (SELECT 1 FROM devices WHERE device_id=? AND account_id=? AND approval_status='approved' AND approved_by_device_id=?)")
+          .bind(timestamp,device.device_id,x.pairing_challenge_id,account,targetId,challengeHash,timestamp,targetId,account,device.device_id),
+      );
+      statements.push(
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) SELECT ?,?,?,?, ?,? WHERE EXISTS (SELECT 1 FROM devices WHERE device_id=? AND account_id=? AND approval_status='approved' AND approved_by_device_id=?) AND (?=0 OR EXISTS (SELECT 1 FROM device_pairing_challenges WHERE challenge_id=? AND consumed_at=? AND approved_by_device_id=?))")
+          .bind(auditEventId,account,targetId,"device.approved",JSON.stringify({ memory_key_envelope_distributed: Boolean(envelope), key_version: envelope ? currentKey?.key_version : null }),timestamp,targetId,account,device.device_id,hasChallenge?1:0,x.pairing_challenge_id||"",timestamp,device.device_id),
+      );
+      const transitionResults = await env.DB.batch(statements).catch(() => null);
+      if (!transitionResults) return fail(500, "device_approval_failed", "Device approval and pairing could not be committed safely");
+      if (transitionResults[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or its pairing challenge is no longer valid");
+      let resultIndex = 1;
+      if (envelope) {
+        if (transitionResults[resultIndex++]?.meta.changes !== 1) return fail(500,"memory_key_envelope_failed","Device approval did not commit its memory-key envelope");
+      }
+      if (hasChallenge) {
+        if (transitionResults[resultIndex++]?.meta.changes !== 1) return fail(409,"pairing_challenge_consumed","The one-use device pairing challenge could not be consumed");
+      }
+      if (transitionResults[resultIndex]?.meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device approval audit could not be committed safely");
+      return json({ device_id: targetId, status: "approved", reviewed_by_device_id: device.device_id, memory_key_envelope_distributed: Boolean(envelope) });
     }
     const revoke = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})$/);
     if (revoke && req.method === "DELETE") {

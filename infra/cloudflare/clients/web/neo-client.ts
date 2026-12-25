@@ -355,6 +355,12 @@ export class NeoDeviceClient {
     throw new Error("Memory listing exceeded the safe pagination limit");
   }
   async getCachedMemory(includePending=false){return readCachedMemory(includePending,this.scopeKey);}
+  async getMemoryKeyStatus():Promise<{initialized:boolean;state?:string;key_version?:number}>{
+    const response=await this.request("/memory/keys",{method:"GET",cache:"no-store"});
+    const payload=await response.json().catch(()=>({})) as {initialized?:boolean;state?:string;key_version?:number;error?:{message?:string}};
+    if(!response.ok)throw new Error(payload.error?.message||"Memory-key status failed: "+response.status);
+    return {initialized:payload.initialized===true,state:payload.state,key_version:payload.key_version};
+  }
   /**
    * Prepare first-device AMK setup. The returned recovery key must be shown to
    * the user and saved outside this browser before confirmMemoryRecoverySaved()

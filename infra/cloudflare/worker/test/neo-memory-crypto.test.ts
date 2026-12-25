@@ -33,7 +33,7 @@ describe("NEO encrypted memory payload v1", () => {
       encryptMemoryPayload(payload, key, identity.accountId, identity.memoryId, 2, identity.keyVersion),
     ]);
     expect(first.payload_nonce).not.toBe(second.payload_nonce);
-    expect(atob(first.payload_nonce.replace(/-/g, "+").replace(/_/g, "/") + "==")).toHaveLength(12);
+    expect(atob(first.payload_nonce.replace(/-/g, "+").replace(/_/g, "/"))).toHaveLength(12);
     key.fill(0);
   });
 

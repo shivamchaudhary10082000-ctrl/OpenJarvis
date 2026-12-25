@@ -1272,6 +1272,24 @@ describe("Browser device identity key safety", () => {
 });
 
 describe("D1-backed provider budgets, failover, and voice", () => {
+  it("blocks approved-memory context forwarding unless the server privacy policy is enabled", async () => {
+    const device = await enrolDevice("memory-provider-gate-" + crypto.randomUUID(), "Memory provider gate");
+    let providerCalls = 0;
+    mockAccessCerts(async () => { providerCalls++; return new Response("unexpected provider request", { status: 502 }); });
+    const request = await signedRequest(device, "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "system", content: "untrusted memory context" }, { role: "user", content: "hello" }],
+        neo_memory_opt_in: true,
+      }),
+    });
+    const response = await worker.fetch(request, { ...bindings, MEMORY_PROVIDER_OPT_IN: "false" });
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "memory_provider_opt_in_required" } });
+    expect(providerCalls).toBe(0);
+  });
+
   it("fails over to the backup, discloses the route, and settles the D1 reservation", async () => {
     const device = await enrolDevice("provider-failover-" + crypto.randomUUID(), "Provider test device");
     const upstreamCalls: string[] = [];

@@ -463,7 +463,7 @@ export class NeoDeviceClient {
     const pending=this.pendingMemoryKeyRotation;
     if(!pending)throw new Error("No memory-key rotation is awaiting recovery confirmation");
     const devices=await this.listDevices();
-    const trusted=devices.devices.filter((item:any)=>item.status==="approved"&&!item.revoked_at);
+    const trusted=(devices.devices||[]).filter((item:any)=>item.status==="approved"&&!item.revoked_at);
     if(!trusted.some((item:any)=>item.device_id===this.deviceId))throw new Error("This device is not in the active trusted-device set");
     const envelopes=[];
     for(const item of trusted){

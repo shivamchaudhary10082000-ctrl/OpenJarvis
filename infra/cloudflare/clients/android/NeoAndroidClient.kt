@@ -92,11 +92,11 @@ class NeoAndroidClient(
     private val baseUrl: String,
     private val identityToken: suspend () -> String,
     accountScope: String,
-    private val accountId: String = accountScope,
     private val identity: NeoDeviceIdentity = NeoDeviceIdentity("neo-device-p256-${neoAccountScopeHash(accountScope)}"),
     private val http: OkHttpClient = OkHttpClient(),
     private val offlineStore: NeoOfflineStore = NeoOfflineStore(context, accountScope),
-    private val keyAgreement: NeoDeviceKeyAgreement = NeoDeviceKeyAgreement("neo-device-ecdh-${neoAccountScopeHash(accountScope)}")
+    private val keyAgreement: NeoDeviceKeyAgreement = NeoDeviceKeyAgreement("neo-device-ecdh-${neoAccountScopeHash(accountScope)}"),
+    private val accountId: String = accountScope
 ) {
     companion object {
         /**

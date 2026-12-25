@@ -98,6 +98,8 @@ type TestDevice = {
   account: string;
   token: string;
   privateKey: CryptoKey;
+  pairingChallengeId?: string;
+  pairingChallenge?: string;
 };
 
 async function enrolDevice(
@@ -114,6 +116,7 @@ async function enrolDevice(
   );
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const id = crypto.randomUUID().replace(/-/g, "");
+  const pairingChallenge = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   const agreementProof = agreementPublicJwk ? base64Url(new Uint8Array(await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" }, pair.privateKey,
     encoder.encode(["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",account,id,
@@ -131,19 +134,20 @@ async function enrolDevice(
       label,
       platform: "browser",
       public_key_jwk: publicJwk,
+      pairing_challenge: pairingChallenge,
       capabilities,
       ...(agreementPublicJwk ? { key_agreement_public_key_jwk: agreementPublicJwk, key_agreement_proof: agreementProof } : {}),
     }),
   }), bindings);
   if (response.status !== 201) throw new Error("Device enrolment failed (" + response.status + "): " + await response.text());
-  const enrolled = await response.json() as { status?: string };
+  const enrolled = await response.json() as { status?: string; pairing_challenge_id?: string };
   // Preserve the existing tests' explicit trusted-device fixtures. New approval
   // tests opt out and exercise the real pending state through public endpoints.
   if (approvePending && enrolled.status === "pending") {
     await bindings.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=? WHERE device_id=? AND account_id=? AND approval_status='pending'")
       .bind(Math.floor(Date.now() / 1000), id, account).run();
   }
-  return { id, account, token, privateKey: pair.privateKey };
+  return { id, account, token, privateKey: pair.privateKey, pairingChallengeId: enrolled.pairing_challenge_id, pairingChallenge };
 }
 
 async function signedRequest(
@@ -483,8 +487,18 @@ describe("D1-backed Access and device proof", () => {
       .bind(second.id, account).first<{ approval_status: string }>();
     expect(pending?.approval_status).toBe("pending");
     const secondEnvelope = await wrapAccountMemoryKey(accountMemoryKey, secondAgreement.publicKeyJwk, account, second.id, 1);
-    const approved = await call(first, "/devices/" + second.id + "/approve", { method: "POST", body: "{}" });
+    expect(second.pairingChallengeId).toBeTruthy();
+    const approved = await call(first, "/devices/" + second.id + "/approve", {
+      method: "POST",
+      body: JSON.stringify({
+        pairing_challenge_id: second.pairingChallengeId,
+        pairing_challenge: second.pairingChallenge,
+        key_version: 1,
+        envelope: secondEnvelope,
+      }),
+    });
     expect(approved.status).toBe(200);
+    await expect(approved.json()).resolves.toMatchObject({ status: "approved", memory_key_envelope_distributed: true });
     const distributed = await call(first, "/memory/keys/envelopes", {
       method: "POST", body: JSON.stringify({ recipient_device_id: second.id, key_version: 1, envelope: secondEnvelope }),
     });

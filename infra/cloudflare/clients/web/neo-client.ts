@@ -569,21 +569,31 @@ export class NeoDeviceClient {
     if(!response.ok)throw new Error("Device list failed: "+response.status);
     return payload as {devices?:Array<{device_id:string;status:string;presence:string;label:string;platform:string;created_at:number;last_seen_at:number|null}>};
   }
-  async approveDevice(deviceId:string){
+  async approveDevice(deviceId:string,pairing?:{challenge_id:string;challenge:string}){
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
-    const response=await this.request("/devices/"+encodeURIComponent(deviceId)+"/approve",{method:"POST",body:"{}"});
+    const keyStatus=await this.request("/memory/keys");
+    const status=keyStatus.ok
+      ? await keyStatus.json().catch(()=>({})) as {initialized?:boolean;state?:string}
+      : {initialized:false};
+    let envelope:AccountKeyEnvelope|undefined;
+    let keyVersion:number|undefined;
+    if(status.initialized===true){
+      if(status.state!=="active")throw new Error("Account memory key rotation must finish before pairing another device");
+      if(!pairing||!/^[A-Za-z0-9_-]{16,128}$/.test(pairing.challenge_id)||!/^[A-Za-z0-9_-]{43}$/.test(pairing.challenge))
+        throw new Error("Scan the pending device's current pairing QR before approving it");
+      if(!this.identity.agreementPrivateKey)throw new Error("This trusted device has no ECDH key-agreement identity");
+      const recipient=await this.request("/devices/"+encodeURIComponent(deviceId)+"/key-agreement");
+      const recipientBody=await recipient.json().catch(()=>({})) as {public_key_jwk?:JsonWebKey;error?:{message?:string}};
+      if(!recipient.ok||!recipientBody.public_key_jwk)throw new Error(recipientBody.error?.message||"Pending device ECDH public key is unavailable");
+      const current=await this.loadAccountMemoryKey();
+      keyVersion=current.key_version;
+      envelope=await wrapAccountMemoryKey(current.key,recipientBody.public_key_jwk,this.accountId,deviceId,keyVersion);
+      current.key.fill(0);
+    }
+    const body=pairing?{pairing_challenge_id:pairing.challenge_id,pairing_challenge:pairing.challenge,...(envelope?{key_version:keyVersion,envelope}:{})}:{};
+    const response=await this.request("/devices/"+encodeURIComponent(deviceId)+"/approve",{method:"POST",body:JSON.stringify(body)});
     const payload=await response.json().catch(()=>({})) as {error?:{message?:string}};
     if(!response.ok)throw new Error(payload.error?.message||"Device approval failed: "+response.status);
-    // Approval grants API trust, but memory access is still withheld until the
-    // trusted device has distributed a recipient-bound AMK envelope.
-    const keyStatus=await this.request("/memory/keys");
-    if(keyStatus.ok){
-      const status=await keyStatus.json().catch(()=>({})) as {initialized?:boolean;state?:string};
-      if(status.initialized===true){
-        if(status.state!=="active")throw new Error("Account memory key rotation must finish before pairing another device");
-        await this.distributeMemoryKeyToDevice(deviceId);
-      }
-    }
   }
   async rejectDevice(deviceId:string){
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");

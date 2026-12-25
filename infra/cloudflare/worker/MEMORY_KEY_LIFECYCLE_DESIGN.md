@@ -15,7 +15,8 @@ The engineering branch now contains:
 - A provider privacy gate: memory context is not sent by default; both explicit client opt-in and Worker setting MEMORY_PROVIDER_OPT_IN=true are required.
 
 Still incomplete:
-- Revocation marks the account key rotating, revokes the target envelope, and blocks new memory writes. The re-encryption/finalization/resume rotation workflow is not implemented yet. Do not treat this as completed key rotation.
+- Revocation marks the account key rotating, revokes the target envelope, and blocks memory writes. The new rotation flow creates a next-version AMK, distributes envelopes to every remaining approved device, re-encrypts the latest approved revision for each memory with compare-and-swap, and retires the old key only after verification. Versioned key retrieval allows an interrupted rotation to resume. Pending memory revisions must be approved/rejected before rotation starts.
+- Rotation deliberately re-encrypts only the latest recallable approved revision per memory. Older immutable history remains ciphertext under the retired key and is no longer decryptable after old envelopes are revoked; it is audit history, not recallable memory.
 - The recovery package restores an AMK on an already approved device whose ECDH private key remains available. Recovery when every trusted device or its device keys are lost is not implemented.
 - Host UI still needs to display the recovery key and pairing QR and collect the explicit confirmation/scan interaction. The client APIs expose the two-phase operations; no remote setup has been run.
 - Migration 0014 must be reviewed and separately approved before any D1 apply. No remote schema changes have been made.

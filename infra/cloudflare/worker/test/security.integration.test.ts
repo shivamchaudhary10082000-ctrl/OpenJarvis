@@ -527,23 +527,27 @@ describe("D1-backed Access and device proof", () => {
     expect(blockedWrite.status).toBe(423);
     expect(await blockedWrite.json()).toMatchObject({ error: { code: "memory_key_rotation_required" } });
 
-    // Resolve the pending edit before starting rotation; the rotation protocol
-    // deliberately refuses to discard or silently reclassify pending content.
+    // Rotation must refuse to proceed while a pending revision exists.
+    const newMemoryKey = createAccountMemoryKey();
+    const newRecovery = await createMemoryRecoveryPackage(newMemoryKey, account, 2);
+    const firstNewEnvelope = await wrapAccountMemoryKey(newMemoryKey, firstAgreement.publicKeyJwk, account, first.id, 2);
+    const rotationBody = JSON.stringify({
+      key_version: 2, recovery_confirmed: true, recovery_envelope: newRecovery.envelope,
+      envelopes: [{ recipient_device_id: first.id, envelope: firstNewEnvelope }],
+    });
+    const blockedRotation = await call(first, "/memory/keys/rotation/start", { method: "POST", body: rotationBody });
+    expect(blockedRotation.status).toBe(409);
+    await expect(blockedRotation.json()).resolves.toMatchObject({ error: { code: "pending_memories_must_be_resolved" } });
+
+    // Resolve the pending edit, then retry the exact same rotation setup.
     const approveEdit = await call(first, "/memory/" + memoryId + "/approve", {
       method: "POST", headers: { "if-match": "3" },
     });
     expect(approveEdit.status).toBe(200);
     await expect(approveEdit.json()).resolves.toMatchObject({ revision: 4, trust_state: "approved" });
 
-    const newMemoryKey = createAccountMemoryKey();
-    const newRecovery = await createMemoryRecoveryPackage(newMemoryKey, account, 2);
-    const firstNewEnvelope = await wrapAccountMemoryKey(newMemoryKey, firstAgreement.publicKeyJwk, account, first.id, 2);
     const rotationStart = await call(first, "/memory/keys/rotation/start", {
-      method: "POST",
-      body: JSON.stringify({
-        key_version: 2, recovery_confirmed: true, recovery_envelope: newRecovery.envelope,
-        envelopes: [{ recipient_device_id: first.id, envelope: firstNewEnvelope }],
-      }),
+      method: "POST", body: rotationBody,
     });
     expect(rotationStart.status).toBe(202);
     await expect(rotationStart.json()).resolves.toMatchObject({ status: "rotating", from_key_version: 1, key_version: 2 });

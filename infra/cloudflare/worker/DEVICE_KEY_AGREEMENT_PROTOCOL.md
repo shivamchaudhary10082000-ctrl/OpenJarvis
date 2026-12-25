@@ -68,9 +68,16 @@ Browser and Android must both: decrypt the deterministic fixture to bytes `00..1
 
 The browser suite tests generation/non-extractability, round-trip, identity substitution, wrong key, salt/ciphertext tampering, malformed inputs, and the deterministic fixture. Android JVM tests consume the same fixture, check fingerprint parity, and exercise round-trip/tampering; an instrumentation test checks Keystore non-exportability. Worker integration tests exercise signed binding, idempotence, replacement conflict, and private/unauthenticated submission rejection.
 
-## Not implemented
+## Implemented in the draft engineering branch
 
-Pairing challenges, explicit trusted-device approval UX, envelope persistence/distribution, AMK initialization/recovery, memory payload encryption, revocation-triggered AMK rotation and approved-memory recall remain out of scope. Do not describe cross-device memory sharing as active until those lifecycle steps are implemented and tested.
+- Signed ECDH enrollment binding for browser and Android clients.
+- Five-minute, one-use pairing challenge; only the challenge hash is stored.
+- Trusted-device approval verifies the challenge and atomically persists the new device's AMK envelope when the account key is active.
+- First-device AMK initialization with a user-held recovery key and encrypted recovery envelope; the client requires a separate confirmation call.
+- Browser and Android AES-256-GCM memory codecs, encrypted Worker memory writes, approved-only client decryption, revision compare-and-swap, and provider privacy gating.
+- Revocation-triggered rotation start/item/finalize endpoints. They re-encrypt the latest approved revision per memory, distribute the new key to all remaining approved devices, and allow interrupted rotation to resume through versioned envelope retrieval. Pending revisions must be resolved first.
+
+Older immutable revisions remain ciphertext under the retired key and are not recallable after rotation. Do not describe the live staging app as having cloud memory enabled: migration 0014 is code-only and has not been applied.
 
 ## Trusted pairing and envelope persistence
 
@@ -81,6 +88,6 @@ POST /memory/keys/initialize stores the first device envelope and recovery envel
 ## Remaining release blockers
 
 - A QR/recovery UI must render the client-returned challenge/recovery material and collect user confirmation.
-- Revocation currently sets key state to rotating and invalidates the revoked device's envelope, but the actual re-encryption, finalization, and interrupted-rotation resume protocol is still outstanding.
+- The host UI still needs to render the returned recovery key and pairing QR and collect the user's confirmation/scan interaction.
 - Full account recovery after loss of every trusted device is not supported by the symmetric user-held recovery code alone.
 - Migration 0014 is not applied to any remote database.

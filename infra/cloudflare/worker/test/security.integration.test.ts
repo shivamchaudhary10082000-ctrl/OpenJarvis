@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "cloudflare:workers";
 import worker, { cleanupExpiredDeviceNonces, reconcileStaleProviderSpendReservations, type Env } from "../src/index";
 import { createDeviceIdentity, selectRecallableMemory } from "../../clients/web/neo-client";
+import { encryptMemoryPayload, decryptMemoryPayload } from "../../clients/web/neo-memory-crypto";
 import { createDeviceKeyAgreementIdentity, wrapAccountMemoryKey, unwrapAccountMemoryKey } from "../../clients/web/neo-key-agreement";
 import { createAccountMemoryKey, createMemoryRecoveryPackage, recoverAccountMemoryKey } from "../../clients/web/neo-memory-recovery";
 
@@ -430,6 +431,51 @@ describe("D1-backed Access and device proof", () => {
     const recovered = await recoverAccountMemoryKey(recoveryEnvelope, recovery.recovery_key, { accountId: account, keyVersion: 1 });
     expect(Array.from(recovered)).toEqual(Array.from(accountMemoryKey));
     recovered.fill(0);
+
+    const memoryId = "memory_encrypted_approved";
+    const approvedPayload = { schema_version: 1 as const, data: { category: "preference", content: "encrypted memory only" } };
+    const pendingPayload = await encryptMemoryPayload(approvedPayload, accountMemoryKey, account, memoryId, 1, 1);
+    const pendingWrite = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-crypt-write-" + crypto.randomUUID() },
+      body: JSON.stringify({ ...pendingPayload, key_version: 1, expected_revision: 0 }),
+    });
+    expect(pendingWrite.status).toBe(201);
+    const pendingBody = await pendingWrite.json() as { revision: number; trust_state: string };
+    expect(pendingBody).toMatchObject({ revision: 1, trust_state: "pending" });
+    const defaultBeforeApproval = await call(first, "/memory");
+    expect(await defaultBeforeApproval.text()).not.toContain(memoryId);
+    const reviewQueue = await call(first, "/memory?include_pending=true");
+    expect(await reviewQueue.text()).toContain(memoryId);
+
+    const approvedMemory = await call(first, "/memory/" + memoryId + "/approve", {
+      method: "POST", headers: { "if-match": "1" },
+    });
+    expect(approvedMemory.status).toBe(200);
+    const approvedSync = await call(first, "/memory");
+    const approvedSyncBody = await approvedSync.json() as { records: Array<Record<string, unknown>> };
+    const approvedRecord = approvedSyncBody.records.find(record => record.memory_id === memoryId && record.trust_state === "approved");
+    expect(approvedRecord).toBeDefined();
+    const decrypted = await decryptMemoryPayload(approvedRecord as any, accountMemoryKey, {
+      accountId: account, memoryId, keyVersion: 1,
+    });
+    expect(decrypted).toEqual(approvedPayload);
+
+    const pendingEditPayload = await encryptMemoryPayload(
+      { schema_version: 1, data: { category: "preference", content: "pending change" } },
+      accountMemoryKey, account, memoryId, 3, 1,
+    );
+    const pendingEdit = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-crypt-edit-" + crypto.randomUUID() },
+      body: JSON.stringify({ ...pendingEditPayload, key_version: 1, expected_revision: 2 }),
+    });
+    expect(pendingEdit.status).toBe(201);
+    const afterPendingEdit = await call(first, "/memory?include_pending=true");
+    const afterPendingBody = await afterPendingEdit.json() as { records: Array<Record<string, unknown>> };
+    const selected = selectRecallableMemory(afterPendingBody.records, false);
+    expect(selected.filter(record => record.memory_id === memoryId)).toHaveLength(1);
+    expect(selected.find(record => record.memory_id === memoryId)).toMatchObject({ revision: 2, trust_state: "approved" });
 
     const secondAgreement = await createDeviceKeyAgreementIdentity();
     const second = await enrolDevice(account, "Second memory-key device", ["cpu"], false, secondAgreement.publicKeyJwk);

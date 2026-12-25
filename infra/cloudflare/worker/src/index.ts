@@ -538,7 +538,20 @@ async function route(req: Request, env: Env): Promise<Response> {
           !x.public_key_jwk || x.public_key_jwk.kty !== "EC" || x.public_key_jwk.crv !== "P-256" ||
           typeof x.public_key_jwk.x !== "string" || typeof x.public_key_jwk.y !== "string" ||
           !isValidCapabilityList(x.capabilities) ||
-          (x.key_agreement_public_key_jwk !== undefined && !validEcdhPublicJwk(x.key_agreement_public_key_jwk))) return fail(400, "invalid_device", "Invalid device registration");
+          (x.key_agreement_public_key_jwk !== undefined && (!validEcdhPublicJwk(x.key_agreement_public_key_jwk) ||
+            typeof x.key_agreement_proof !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(x.key_agreement_proof))))
+        return fail(400, "invalid_device", "Invalid device registration");
+      if (x.key_agreement_public_key_jwk) {
+        try {
+          const signingKey = await crypto.subtle.importKey("jwk", x.public_key_jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+          const agreementJwk = { kty: "EC", crv: "P-256", x: x.key_agreement_public_key_jwk.x, y: x.key_agreement_public_key_jwk.y };
+          const proofMessage = ["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",claims.sub,deviceId,JSON.stringify(agreementJwk)].join("\\n");
+          const proofValid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, signingKey, b64u(x.key_agreement_proof).buffer, enc.encode(proofMessage));
+          if (!proofValid) return fail(401, "key_agreement_proof_invalid", "The ECDH public key was not signed by this enrolled device identity");
+        } catch {
+          return fail(400, "invalid_key_agreement", "The ECDH enrollment proof is malformed");
+        }
+      }
       await env.DB.prepare("INSERT OR IGNORE INTO accounts(account_id, created_at, status) VALUES(?, ?, 'active')").bind(claims.sub, now()).run();
       const accountRow = await env.DB.prepare("SELECT status FROM accounts WHERE account_id = ?")
         .bind(claims.sub).first<{ status: string }>();

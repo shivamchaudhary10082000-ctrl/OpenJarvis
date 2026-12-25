@@ -195,6 +195,7 @@ export class NeoDeviceClient {
   private accountMemoryKey:Uint8Array|null=null;
   private accountMemoryKeyVersion:number|null=null;
   private pendingMemoryKeySetup:{key:Uint8Array;recovery:MemoryRecoveryPackage}|null=null;
+  private pendingMemoryKeyRotation:{oldVersion:number;newVersion:number;newKey:Uint8Array;recovery:MemoryRecoveryPackage}|null=null;
   private constructor(private baseUrl:string,private accessToken:(()=>Promise<string>)|undefined,private identity:StoredIdentity,private scopeKey:string,private accountId:string){}
   static async resolveBrowserSession(baseUrl:string):Promise<{account_id:string;device_id:string;expires_at:number}>{
     const normalizedBase=baseUrl.endsWith("/")?baseUrl.slice(0,-1):baseUrl;
@@ -442,7 +443,8 @@ export class NeoDeviceClient {
       throw new Error(payload.error?.message||"Memory key version is unavailable: "+response.status);
     if(payload.state!=="active"&&!(allowRotation&&payload.state==="rotating"))
       throw new Error("Memory key version is not available for this operation");
-    return unwrapAccountMemoryKey(payload.envelope,this.accountId,this.deviceId,version);
+    if(!this.identity.agreementPrivateKey)throw new Error("This device has no local ECDH private key");
+    return unwrapAccountMemoryKey(payload.envelope,this.identity.agreementPrivateKey,this.accountId,this.deviceId,version);
   }
 
   async prepareMemoryKeyRotation():Promise<{recovery_key:string;from_key_version:number;key_version:number}>{
@@ -508,7 +510,9 @@ export class NeoDeviceClient {
     const newKey=preferredNewKey?new Uint8Array(preferredNewKey):await this.loadMemoryKeyVersion(newVersion,true);
     try{
       const records=await this.listMemoryForManagement();
-      const recallable=selectRecallableMemory(records,false).filter(record=>record.trust_state==="approved");
+      const recallable=selectRecallableMemory(records,false).filter(record=>record.trust_state==="approved") as Array<{
+        memory_id:string;revision:number;key_version:number;trust_state:string;payload_ciphertext:string;payload_nonce:string;
+      }>;
       for(const record of recallable){
         if(record.key_version===newVersion)continue;
         if(record.key_version!==newVersion-1)throw new Error("A retained approved memory has an unexpected key version");

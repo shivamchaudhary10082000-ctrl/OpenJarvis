@@ -34,3 +34,8 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
+      - name: Build NEO browser client
+        working-directory: infra/cloudflare/clients/web
+        run: |
+          npm install --ignore-scripts
+          npm run build

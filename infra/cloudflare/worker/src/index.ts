@@ -585,7 +585,30 @@ async function route(req: Request, env: Env): Promise<Response> {
         if (existingDevice.revoked_at !== null) {
           return fail(409, "device_revoked", "This device identity was revoked; create a new local device identity to enrol again");
         }
-        if (existingDevice.approval_status !== "approved") return json({ device_id: deviceId, account_id: claims.sub, status: existingDevice.approval_status }, 200);
+        if (existingDevice.approval_status !== "approved") {
+          if (existingDevice.approval_status === "rejected") return json({ device_id: deviceId, account_id: claims.sub, status: "rejected" }, 200);
+          const challengeId = x.pairing_challenge ? id().replace(/-/g,"") : null;
+          const challengeHash = x.pairing_challenge ? await sha256Hex(x.pairing_challenge) : null;
+          const statements = [];
+          if (x.key_agreement_public_key_jwk) {
+            const canonical = JSON.stringify({ kty:"EC", crv:"P-256", x:x.key_agreement_public_key_jwk.x, y:x.key_agreement_public_key_jwk.y });
+            const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(canonical)));
+            const fingerprint = "ecdh.p256." + Array.from(digest.slice(0,24), byte => byte.toString(16).padStart(2,"0")).join("");
+            statements.push(env.DB.prepare("INSERT INTO device_key_agreement_public_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id,device_id) DO UPDATE SET public_key_jwk=excluded.public_key_jwk,fingerprint=excluded.fingerprint,created_at=excluded.created_at WHERE device_key_agreement_public_keys.fingerprint=excluded.fingerprint")
+              .bind(claims.sub,deviceId,"neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",canonical,fingerprint,now()));
+          }
+          if (challengeId && challengeHash) statements.push(
+            env.DB.prepare("INSERT INTO device_pairing_challenges(challenge_id,account_id,requester_device_id,challenge_hash,expires_at,consumed_at,approved_by_device_id,created_at) VALUES(?,?,?,?,?,NULL,NULL,?)")
+              .bind(challengeId,claims.sub,deviceId,challengeHash,now()+300,now()),
+          );
+          if (statements.length) {
+            const result = await env.DB.batch(statements).catch(() => null);
+            if (!result || result.some((item,index) => item.meta.changes !== 1))
+              return fail(409,"device_pairing_refresh_failed","A fresh device pairing challenge could not be issued safely");
+          }
+          return json({ device_id: deviceId, account_id: claims.sub, status: "pending",
+            ...(challengeId ? { pairing_challenge_id: challengeId, pairing_expires_at: now()+300 } : {}) }, 200);
+        }
         if (x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
           const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
           return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 200, {

@@ -18,6 +18,24 @@ describe("NEO encrypted memory payload v1", () => {
     key.fill(0);
   });
 
+  it("decrypts the shared Android/browser AES-GCM interoperability fixture", async () => {
+    const key = new Uint8Array(Array.from({ length: 32 }, (_, index) => index));
+    const record = {
+      memory_id: "memory_cross_platform_0001",
+      payload_ciphertext: "TkVNMQAAAAc8IKV4rYCvetI38vnCgBcDoey2GNIfPghZRd_-PwphxmR3wY7W4yi6BNYai-31TVaNPEKheLXMtEvyRG062deNglO1Cf6hSgBoMsUcgq9jjVXluxtWBToQiYjsqVrcm-6kjTeShnv7Z-NfC92o5Lb7M3X4nMwoL_AS",
+      payload_nonce: "AAECAwQFBgcICQoL",
+      key_version: 2,
+    };
+    const result = await decryptMemoryPayload(record, key, {
+      accountId: "google:memory-cross-platform", memoryId: "memory_cross_platform_0001", keyVersion: 2,
+    });
+    expect(result).toEqual({
+      schema_version: 1,
+      data: { category: "preference", content: "cross-platform memory fixture", count: 3 },
+    });
+    key.fill(0);
+  });
+
   it("preserves the authenticated crypto revision when the Worker adds an approval revision", async () => {
     const key = crypto.getRandomValues(new Uint8Array(32));
     const pending = await encryptMemoryPayload(payload, key, identity.accountId, identity.memoryId, 1, identity.keyVersion);

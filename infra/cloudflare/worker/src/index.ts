@@ -619,6 +619,10 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (enrollmentResults[1].meta.changes !== 1) return fail(500, "device_enrollment_audit_failed", "Device enrollment audit could not be committed safely");
       const created = await env.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?").bind(deviceId, claims.sub).first<{approval_status:"pending"|"approved"|"rejected"}>();
       const approvalStatus = created?.approval_status || "pending";
+      if (x.key_agreement_public_key_jwk && enrollmentResults[2]?.meta.changes !== 1)
+        return fail(500,"device_key_agreement_enrollment_failed","The pending device ECDH public key could not be stored safely");
+      if (approvalStatus === "pending" && pairingChallengeId && enrollmentResults[enrollmentResults.length-1]?.meta.changes !== 1)
+        return fail(500,"device_pairing_challenge_failed","The one-use pairing challenge could not be stored safely");
       if (approvalStatus === "approved" && x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
         const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
         return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 201, {

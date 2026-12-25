@@ -1,12 +1,26 @@
 # NEO encrypted memory and multi-device key lifecycle
 
-**Status:** design only; implementation and D1 schema changes are not authorized by this document.
-**Branch:** `neo/foundation-architecture`
-**Safety boundary:** no D1 migration, live key generation, provider activation, production change, or R2 dependency is part of this design.
+**Status:** partially implemented in the draft engineering branch. Migration 0014_memory_key_lifecycle.sql is code-only and has not been applied to any remote D1 database.
+**Branch:** `neo/encrypted-memory-payload-v1`
+**Safety boundary:** no remote D1 migration, live staging/prod deployment, provider activation, production change, or R2 dependency has occurred.
 
 ## 1. Current implementation boundary
 
-The Worker stores opaque memory ciphertext, nonce, key version, trust state and revision metadata. New memory writes are pending by default; approval/rejection creates immutable revisions; deletion creates a tombstone. The browser client can sync/cache ciphertext and select the latest recallable approved revision, but it does not currently encrypt/decrypt memory payloads or inject approved memory into chat.
+The engineering branch now contains:
+- Browser and Android AES-256-GCM memory-payload codecs with a shared interoperability fixture.
+- Browser and Android AMK creation, a user-held random recovery key, encrypted recovery envelope, and a separate confirmation call before first-device initialization.
+- Worker persistence/retrieval of opaque AMK envelopes and encrypted recovery envelopes; no raw AMK or recovery key is stored by the Worker.
+- ECDSA-authenticated ECDH public-key enrollment, expiring one-use pairing challenges, trusted-device approval, and atomic AMK-envelope insertion during approval when an AMK is active.
+- Encrypted memory writes and approved-only client decryption. Worker revision writes support expected_revision compare-and-swap and idempotent retries.
+- A provider privacy gate: memory context is not sent by default; both explicit client opt-in and Worker setting MEMORY_PROVIDER_OPT_IN=true are required.
+
+Still incomplete:
+- Revocation marks the account key rotating, revokes the target envelope, and blocks new memory writes. The re-encryption/finalization/resume rotation workflow is not implemented yet. Do not treat this as completed key rotation.
+- The recovery package restores an AMK on an already approved device whose ECDH private key remains available. Recovery when every trusted device or its device keys are lost is not implemented.
+- Host UI still needs to display the recovery key and pairing QR and collect the explicit confirmation/scan interaction. The client APIs expose the two-phase operations; no remote setup has been run.
+- Migration 0014 must be reviewed and separately approved before any D1 apply. No remote schema changes have been made.
+
+The browser's AES-256-GCM conversation-history key is a separate, non-exportable CryptoKey stored in that browser's IndexedDB profile. It is local-only and is not an account memory key. It cannot be used for Android or another browser and must not be repurposed as the cross-device key.
 
 The browser's AES-256-GCM conversation-history key is a separate, non-exportable CryptoKey stored in that browser's IndexedDB profile. It is local-only and is not an account memory key. It cannot be used for Android or another browser and must not be repurposed as the cross-device key.
 

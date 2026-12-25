@@ -452,6 +452,10 @@ async function route(req: Request, env: Env): Promise<Response> {
   const path = url.pathname.replace(/^\/v1/, "") || "/";
   if (req.method === "GET" && path === "/health") return json({ status: "ok", environment: env.NEO_ENV || "unset", build_commit: env.NEO_BUILD_COMMIT || null });
   if (req.method === "GET" && path === "/config") return json({ google_web_client_id: env.GOOGLE_WEB_CLIENT_ID || null });
+  if (req.method === "GET" && path === "/staging/readiness") {
+    if (env.NEO_ENV !== "disposable-staging") return fail(404,"not_found","Route not found");
+    return json(stagingReadiness(env));
+  }
   if (req.method === "GET" && path === "/auth/challenge") {
     try {
       const timestamp = now();
@@ -895,6 +899,48 @@ export function modelStatus(env: Env) {
   };
 }
 
+
+export function stagingReadiness(env: Env) {
+  const exact = (key: keyof Env, expected: string) => env[key] === expected;
+  const backupDisabled =
+    !env.MODEL_BACKUP_URL &&
+    !env.MODEL_BACKUP_API_KEY &&
+    (env.MODEL_BACKUP_NAME === "unset" || !env.MODEL_BACKUP_NAME) &&
+    Number(env.MODEL_BACKUP_INPUT_USD_MICROS_PER_1M || "0") === 0 &&
+    Number(env.MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M || "0") === 0;
+  const voiceDisabled =
+    env.MODEL_PROVIDER_MODE === "gemini-free-tier" &&
+    Number(env.VOICE_TRANSCRIBE_MAX_COST_USD_MICROS || "0") === 0 &&
+    Number(env.VOICE_SYNTHESIS_MAX_COST_USD_MICROS || "0") === 0;
+  const guardrailsMatch =
+    exact("MAX_REQUESTS_PER_MINUTE", "10") &&
+    exact("MAX_MONTHLY_SPEND_USD_MICROS", "50000") &&
+    exact("MAX_MONTHLY_INPUT_TOKENS", "100000") &&
+    exact("MAX_MONTHLY_OUTPUT_TOKENS", "20000") &&
+    exact("MODEL_PRIMARY_INPUT_USD_MICROS_PER_1M", "500000") &&
+    exact("MODEL_PRIMARY_OUTPUT_USD_MICROS_PER_1M", "3000000");
+  const modelMatches =
+    env.MODEL_PROVIDER_MODE === "gemini-free-tier" &&
+    env.MODEL_PRIMARY_NAME === GEMINI_FREE_TIER_MODEL &&
+    env.MODEL_PRIMARY_URL === GEMINI_FREE_TIER_BASE_URL;
+  const primaryConfigured = Boolean(env.MODEL_PRIMARY_URL && env.MODEL_PRIMARY_API_KEY);
+  const configurationValid = geminiFreeTierConfigurationError(env) === null &&
+    backupDisabled && voiceDisabled && guardrailsMatch && primaryConfigured;
+  return {
+    environment: env.NEO_ENV || "unset",
+    build_commit: env.NEO_BUILD_COMMIT || null,
+    provider_mode: env.MODEL_PROVIDER_MODE === "gemini-free-tier" ? "gemini-free-tier" : "other",
+    configured_model: env.MODEL_PRIMARY_NAME === GEMINI_FREE_TIER_MODEL ? GEMINI_FREE_TIER_MODEL : null,
+    primary_configured: primaryConfigured,
+    model_matches_approved_policy: modelMatches,
+    backup_disabled: backupDisabled,
+    voice_disabled: voiceDisabled,
+    monthly_guardrails_match: guardrailsMatch,
+    configuration_valid: configurationValid,
+    secrets_exposed: false,
+    provider_urls_exposed: false,
+  };
+}
 
 export function providerReportedModel(payload: unknown): string | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;

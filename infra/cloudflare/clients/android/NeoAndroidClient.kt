@@ -367,6 +367,13 @@ class NeoAndroidClient(
         }
         val oldVersion = status.optInt("key_version", -1)
         require(oldVersion > 0) { "Invalid previous memory-key version" }
+        if (oldVersion > 1) {
+            val prior = signedRequest("GET", "/memory/keys?version=${oldVersion - 1}")
+            prior.use {
+                if (it.isSuccessful && JSONObject(it.body?.string() ?: "{}").optString("state") == "rotating")
+                    throw IllegalStateException("A key rotation is already in progress; use resumeMemoryKeyRotation instead")
+            }
+        }
         val newKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val recovery = NeoMemoryRecovery.create(newKey, accountId, oldVersion + 1)
         pendingMemoryKeyRotation = PendingMemoryKeyRotation(oldVersion, oldVersion + 1, newKey, recovery)

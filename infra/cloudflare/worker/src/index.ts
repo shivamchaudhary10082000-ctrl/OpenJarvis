@@ -905,7 +905,7 @@ export function stagingReadiness(env: Env) {
   const backupDisabled =
     !env.MODEL_BACKUP_URL &&
     !env.MODEL_BACKUP_API_KEY &&
-    (env.MODEL_BACKUP_NAME === "unset" || !env.MODEL_BACKUP_NAME) &&
+    env.MODEL_BACKUP_NAME === "unset" &&
     Number(env.MODEL_BACKUP_INPUT_USD_MICROS_PER_1M || "0") === 0 &&
     Number(env.MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M || "0") === 0;
   const voiceDisabled =

@@ -104,6 +104,7 @@ async function enrolDevice(
   label: string,
   capabilities: string[] = ["cpu"],
   approvePending = true,
+  agreementPublicJwk?: JsonWebKey,
 ): Promise<TestDevice> {
   const pair = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
@@ -125,6 +126,7 @@ async function enrolDevice(
       platform: "browser",
       public_key_jwk: publicJwk,
       capabilities,
+      ...(agreementPublicJwk ? { key_agreement_public_key_jwk: agreementPublicJwk } : {}),
     }),
   }), bindings);
   if (response.status !== 201) throw new Error("Device enrolment failed (" + response.status + "): " + await response.text());
@@ -424,10 +426,14 @@ describe("D1-backed Access and device proof", () => {
     expect(Array.from(recovered)).toEqual(Array.from(accountMemoryKey));
     recovered.fill(0);
 
-    const second = await enrolDevice(account, "Second memory-key device");
     const secondAgreement = await createDeviceKeyAgreementIdentity();
-    expect((await bind(second, secondAgreement)).status).toBe(200);
+    const second = await enrolDevice(account, "Second memory-key device", ["cpu"], false, secondAgreement.publicKeyJwk);
+    const pending = await bindings.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?")
+      .bind(second.id, account).first<{ approval_status: string }>();
+    expect(pending?.approval_status).toBe("pending");
     const secondEnvelope = await wrapAccountMemoryKey(accountMemoryKey, secondAgreement.publicKeyJwk, account, second.id, 1);
+    const approved = await call(first, "/devices/" + second.id + "/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
     const distributed = await call(first, "/memory/keys/envelopes", {
       method: "POST", body: JSON.stringify({ recipient_device_id: second.id, key_version: 1, envelope: secondEnvelope }),
     });

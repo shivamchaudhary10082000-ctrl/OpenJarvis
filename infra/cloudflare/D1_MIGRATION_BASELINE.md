@@ -6,12 +6,12 @@
 
 ## Current state
 
-- **Migration chain:** 13/13 migration files pass the isolated SQLite rehearsal; all 13 checked-in migration files are listed below.
+- **Applied migration chain:** 0001–0013 are the 13-migration chain previously rehearsed and applied. Pending 0014 is code-only and has not been included in a remote apply or a fresh post-0014 recovery rehearsal.
 - **Application staging D1:** `neo-staging-db` / `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
 - **Recovery D1:** `neo-staging-recovery-test` / `a426343d-7c85-4441-a46a-7b7cead38ceb`.
 - **Applied migrations:** 0001–0013 are applied to the application staging D1.
 - **Pending migration:** `0014_memory_key_lifecycle.sql` exists on the PR #12 engineering branch as code only. It has not been applied to either D1 database; application staging remains at 0013 until a fresh encrypted backup, isolated restore attestation, and the separately approved 0014-only migration gate all pass. GitHub Actions run [50567111870](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/50567111870) verified the pre-apply ledger (0001–0012), applied only 0013, then verified the exact final ledger 0001–0013 and the five device-approval columns plus `devices_by_account_approval`.
-- **Migration approval:** the one-time approval was consumed and the approval file was reset to `PREFLIGHT_ONLY`. No further migration is authorized.
+- **Migration approval file:** remains `PREFLIGHT_ONLY`; the staging workflow has no remote migration path. Separate in-chat authorization has been granted for migration 0014 only on `neo-staging-db`, conditional on a fresh encrypted backup, isolated restore attestation, and a reviewed 0014-only workflow. This does not authorize migration on the recovery D1, production, or any other target, and does not waive the gates.
 - **Recovery:** encrypted backup run [50512473025](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/50512473025), attempt 1, was restored into the separate recovery D1. Remote schema/data comparison passed: 35 schema objects and 13 tables matched. The recovery workflow did not write to application staging.
 - **Backup identity:** source UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`; ciphertext SHA-256 `1da0c5afe7dd70cec48576cc17855289e2ee3ee7dc3c884b4646effa9053dc31`; commit `6b57afc793e4da75807d7b723397ebf738cfba08`; attempt 1; GitHub workflow creation time `2026-12-19T16:41:07Z`.
 - **Schema baseline used for backup freshness:** successful migration baseline run `46281250413`. The backup was created after that baseline.

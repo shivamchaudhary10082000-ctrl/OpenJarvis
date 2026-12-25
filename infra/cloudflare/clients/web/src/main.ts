@@ -195,6 +195,85 @@ async function refreshMemoryManagement() {
 }
 memoryRefreshButton.addEventListener("click", () => void refreshMemoryManagement());
 
+async function refreshMemoryKeyStatus() {
+  if (!client) return;
+  memoryKeyRefresh.disabled = true;
+  memoryKeyStatus.textContent = "Checking encrypted memory-key status…";
+  try {
+    const status = await client.getMemoryKeyStatus();
+    if (status.initialized) {
+      memoryKeyStatus.textContent = "Encrypted memory key is active (version " + (status.key_version || "unknown") + "). Recovery key is never stored by NEO.";
+      memoryKeySetup.hidden = true;
+    } else {
+      memoryKeyStatus.textContent = "Encrypted memory is not initialized. Create a key and save its recovery key before enabling cloud memory.";
+      memoryKeySetup.hidden = false;
+    }
+    recoveryRestore.hidden = false;
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Could not check memory-key status";
+    memoryKeySetup.hidden = true;
+    recoveryRestore.hidden = false;
+  } finally {
+    memoryKeyRefresh.disabled = false;
+  }
+}
+memoryKeyRefresh.addEventListener("click", () => void refreshMemoryKeyStatus());
+memoryKeyCreate.addEventListener("click", async () => {
+  if (!client) return;
+  memoryKeyCreate.disabled = true;
+  try {
+    const setup = await client.prepareMemoryKeySetup();
+    recoveryKeyText.value = setup.recovery_key;
+    recoveryDisplay.hidden = false;
+    recoveryConfirm.checked = false;
+    recoveryFinish.disabled = true;
+    memoryKeyStatus.textContent = "Recovery key generated locally. Save it before confirming; this is the only time it will be displayed.";
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Could not prepare encrypted memory";
+    memoryKeyCreate.disabled = false;
+  }
+});
+recoveryCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(recoveryKeyText.value);
+    recoveryCopy.textContent = "Copied";
+  } catch {
+    recoveryKeyText.focus();
+    recoveryKeyText.select();
+    memoryKeyStatus.textContent = "Clipboard access was blocked. Select and copy the recovery key manually.";
+  }
+});
+recoveryConfirm.addEventListener("change", () => { recoveryFinish.disabled = !recoveryConfirm.checked; });
+recoveryFinish.addEventListener("click", async () => {
+  if (!client || !recoveryConfirm.checked) return;
+  recoveryFinish.disabled = true;
+  try {
+    await client.confirmMemoryRecoverySaved();
+    recoveryDisplay.hidden = true;
+    recoveryKeyText.value = "";
+    memoryKeySetup.hidden = true;
+    memoryKeyStatus.textContent = "Encrypted memory initialized. The recovery key was not sent to NEO and cannot be displayed again.";
+    await refreshMemoryKeyStatus();
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Memory-key initialization failed";
+    recoveryFinish.disabled = false;
+  }
+});
+recoveryRestoreButton.addEventListener("click", async () => {
+  if (!client || !recoveryInput.value.trim()) return;
+  recoveryRestoreButton.disabled = true;
+  try {
+    const result = await client.restoreMemoryKeyFromRecovery(recoveryInput.value.trim());
+    recoveryInput.value = "";
+    memoryKeyStatus.textContent = "Recovery successful. This device now has an encrypted key envelope (version " + result.key_version + ").";
+    await refreshMemoryManagement();
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Memory recovery failed";
+  } finally {
+    recoveryRestoreButton.disabled = false;
+  }
+});
+
 async function refreshDeviceManagement() {
   if (!client) return;
   deviceRefreshButton.disabled = true;

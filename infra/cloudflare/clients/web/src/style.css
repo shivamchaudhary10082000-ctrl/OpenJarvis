@@ -18,7 +18,7 @@ footer{height:34px;flex:0 0 34px;padding:0 16px}
 .workspace-controls[open]{max-height:42dvh;overflow:auto}
 .workspace-controls .memory-manager{padding:10px 16px}
 .notification-count{display:inline-grid;place-items:center;min-width:18px;height:18px;margin-left:4px;padding:0 5px;border-radius:99px;background:#9d4c43;color:#fff;font-size:10px}
-.notification-center{position:fixed;z-index:20;top:68px;right:14px;width:min( min(92vw, 420px));max-height:min(65dvh,560px);overflow:hidden;border:1px solid #ffffff24;border-radius:14px;background:#191a20;box-shadow:0 18px 60px #000b;display:flex;flex-direction:column}
+.notification-center{position:fixed;z-index:20;top:68px;right:14px;width:min(92vw, 420px);max-height:min(65dvh,560px);overflow:hidden;border:1px solid #ffffff24;border-radius:14px;background:#191a20;box-shadow:0 18px 60px #000b;display:flex;flex-direction:column}
 .notification-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid #ffffff18}
 .notification-heading strong,.notification-heading span{display:block}
 .notification-heading strong{font-size:14px;color:#f3f0e9}

@@ -1,9 +1,9 @@
 # NEO device ECDH and account-key envelope protocol
 
-**Status:** browser ECDH primitives and authenticated public-key fingerprint binding are implemented on the engineering branch. This is not yet a complete device-pairing workflow.
+**Status:** browser and Android ECDH primitives, signed enrollment binding, one-use pairing challenges, trusted-device approval, and AMK envelope persistence are implemented in the draft engineering branch. Host QR UI and full revocation rotation remain incomplete.
 **Versions:** `neo-device-key-agreement/v1`, `neo-memory-envelope/v1`.
 **Suite:** P-256 ECDH, HKDF-SHA-256, AES-256-GCM (12-byte nonce, 128-bit tag).
-**Boundary:** no D1 schema change/migration, production deployment, or account memory key creation.
+**Boundary:** migration 0014 is committed as code only; it has not been applied to remote D1. No production deployment or remote account memory-key initialization has occurred.
 
 ## Device key separation
 
@@ -71,3 +71,16 @@ The browser suite tests generation/non-extractability, round-trip, identity subs
 ## Not implemented
 
 Pairing challenges, explicit trusted-device approval UX, envelope persistence/distribution, AMK initialization/recovery, memory payload encryption, revocation-triggered AMK rotation and approved-memory recall remain out of scope. Do not describe cross-device memory sharing as active until those lifecycle steps are implemented and tested.
+
+## Trusted pairing and envelope persistence
+
+Pending enrollment creates a random 256-bit pairing challenge with a five-minute expiry; only its SHA-256 hash is stored. The pending client exposes the challenge token and ID for a QR payload. A trusted device signs the approval request and, when an account AMK is active, wraps that AMK to the pending device's authenticated ECDH public key. The Worker validates the challenge and inserts the device approval, consumes the challenge, stores the recipient envelope, and records the audit event in one D1 batch. Replayed, expired, wrong-device, or mismatched challenges fail closed.
+
+POST /memory/keys/initialize stores the first device envelope and recovery envelope only after a client confirmation flag. GET /memory/keys returns only the requesting approved device's envelope. POST /memory/keys/envelopes is used for trusted rewrapping/recovery. Server-side storage is ciphertext-only.
+
+## Remaining release blockers
+
+- A QR/recovery UI must render the client-returned challenge/recovery material and collect user confirmation.
+- Revocation currently sets key state to rotating and invalidates the revoked device's envelope, but the actual re-encryption, finalization, and interrupted-rotation resume protocol is still outstanding.
+- Full account recovery after loss of every trusted device is not supported by the symmetric user-held recovery code alone.
+- Migration 0014 is not applied to any remote database.

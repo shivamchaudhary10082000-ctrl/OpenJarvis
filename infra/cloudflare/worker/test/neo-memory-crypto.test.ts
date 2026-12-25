@@ -65,7 +65,7 @@ describe("NEO encrypted memory payload v1", () => {
     await expect(encryptMemoryPayload(payload, new Uint8Array(31), identity.accountId, identity.memoryId, 1, identity.keyVersion)).rejects.toThrow("exactly 32 bytes");
     const key = crypto.getRandomValues(new Uint8Array(32));
     await expect(encryptMemoryPayload(payload, key, identity.accountId, "bad/id", 1, identity.keyVersion)).rejects.toThrow("Invalid encrypted memory identity");
-    await expect(encryptMemoryPayload({ schema_version: 2, data: {} } as MemoryPayload, key, identity.accountId, identity.memoryId, 1, identity.keyVersion)).rejects.toThrow("payload schema");
+    await expect(encryptMemoryPayload({ schema_version: 2, data: {} } as unknown as MemoryPayload, key, identity.accountId, identity.memoryId, 1, identity.keyVersion)).rejects.toThrow("payload schema");
     const record = await encryptMemoryPayload(payload, key, identity.accountId, identity.memoryId, 1, identity.keyVersion);
     await expect(decryptMemoryPayload({ ...record, payload_nonce: "bad+" }, key, identity)).rejects.toThrow("encoding");
     await expect(decryptMemoryPayload({ ...record, payload_ciphertext: "AA" }, key, identity)).rejects.toThrow("Malformed encrypted memory record");

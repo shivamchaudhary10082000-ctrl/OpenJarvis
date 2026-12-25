@@ -2,7 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "cloudflare:workers";
 import worker, { cleanupExpiredDeviceNonces, reconcileStaleProviderSpendReservations, type Env } from "../src/index";
 import { createDeviceIdentity, selectRecallableMemory } from "../../clients/web/neo-client";
-import { createDeviceKeyAgreementIdentity } from "../../clients/web/neo-key-agreement";
+import { createDeviceKeyAgreementIdentity, wrapAccountMemoryKey, unwrapAccountMemoryKey } from "../../clients/web/neo-key-agreement";
+import { createAccountMemoryKey, createMemoryRecoveryPackage, recoverAccountMemoryKey } from "../../clients/web/neo-memory-recovery";
 
 const encoder = new TextEncoder();
 const bindings = env as unknown as Env;
@@ -371,6 +372,92 @@ describe("D1-backed Access and device proof", () => {
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toMatchObject({ error: { code: "key_agreement_conflict" } });
   });
+  it("initializes an account memory key only with a device envelope and user-confirmed recovery package, then distributes and revokes envelopes", async () => {
+    const account = "memory-key-lifecycle-" + crypto.randomUUID();
+    const first = await enrolDevice(account, "First memory-key device");
+    const firstAgreement = await createDeviceKeyAgreementIdentity();
+    const bind = (device: TestDevice, agreement: Awaited<ReturnType<typeof createDeviceKeyAgreementIdentity>>) =>
+      call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({
+        protocol: "neo-device-key-agreement/v1",
+        algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+        public_key_jwk: agreement.publicKeyJwk,
+      }) });
+    expect((await bind(first, firstAgreement)).status).toBe(200);
+
+    const accountMemoryKey = createAccountMemoryKey();
+    const recovery = await createMemoryRecoveryPackage(accountMemoryKey, account, 1);
+    const ownEnvelope = await wrapAccountMemoryKey(accountMemoryKey, firstAgreement.publicKeyJwk, account, first.id, 1);
+    const missingConfirmation = await call(first, "/memory/keys/initialize", {
+      method: "POST", body: JSON.stringify({
+        key_version: 1, envelope: ownEnvelope, recovery_envelope: recovery.envelope, recovery_confirmed: false,
+      }),
+    });
+    expect(missingConfirmation.status).toBe(400);
+
+    const initialized = await call(first, "/memory/keys/initialize", {
+      method: "POST", body: JSON.stringify({
+        key_version: 1, envelope: ownEnvelope, recovery_envelope: recovery.envelope, recovery_confirmed: true,
+      }),
+    });
+    expect(initialized.status).toBe(201);
+    await expect(initialized.json()).resolves.toMatchObject({ status: "initialized", key_version: 1, recovery_confirmed: true });
+
+    const keyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ state: string }>();
+    expect(keyState?.state).toBe("active");
+    const storedRecovery = await bindings.DB.prepare("SELECT nonce,ciphertext FROM memory_key_recovery_envelopes WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ nonce: Uint8Array; ciphertext: Uint8Array }>();
+    expect(storedRecovery?.nonce.byteLength).toBe(12);
+    expect(storedRecovery?.ciphertext.byteLength).toBe(48);
+
+    const fetched = await call(first, "/memory/keys");
+    expect(fetched.status).toBe(200);
+    const fetchedBody = await fetched.json() as { envelope: import("../../clients/web/neo-key-agreement").AccountKeyEnvelope };
+    const firstUnwrapped = await unwrapAccountMemoryKey(fetchedBody.envelope, firstAgreement.privateKey, account, first.id, 1);
+    expect(Array.from(firstUnwrapped)).toEqual(Array.from(accountMemoryKey));
+    firstUnwrapped.fill(0);
+
+    const recoveryFetch = await call(first, "/memory/keys/recovery");
+    expect(recoveryFetch.status).toBe(200);
+    const recoveryEnvelope = await recoveryFetch.json() as import("../../clients/web/neo-memory-recovery").MemoryRecoveryEnvelope;
+    const recovered = await recoverAccountMemoryKey(recoveryEnvelope, recovery.recovery_key, { accountId: account, keyVersion: 1 });
+    expect(Array.from(recovered)).toEqual(Array.from(accountMemoryKey));
+    recovered.fill(0);
+
+    const second = await enrolDevice(account, "Second memory-key device");
+    const secondAgreement = await createDeviceKeyAgreementIdentity();
+    expect((await bind(second, secondAgreement)).status).toBe(200);
+    const secondEnvelope = await wrapAccountMemoryKey(accountMemoryKey, secondAgreement.publicKeyJwk, account, second.id, 1);
+    const distributed = await call(first, "/memory/keys/envelopes", {
+      method: "POST", body: JSON.stringify({ recipient_device_id: second.id, key_version: 1, envelope: secondEnvelope }),
+    });
+    expect(distributed.status).toBe(201);
+    const secondFetch = await call(second, "/memory/keys");
+    expect(secondFetch.status).toBe(200);
+    const secondBody = await secondFetch.json() as { envelope: import("../../clients/web/neo-key-agreement").AccountKeyEnvelope };
+    const secondUnwrapped = await unwrapAccountMemoryKey(secondBody.envelope, secondAgreement.privateKey, account, second.id, 1);
+    expect(Array.from(secondUnwrapped)).toEqual(Array.from(accountMemoryKey));
+    secondUnwrapped.fill(0);
+
+    const revoked = await call(first, "/devices/" + second.id, { method: "DELETE" });
+    expect(revoked.status).toBe(204);
+    const rotated = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ state: string }>();
+    expect(rotated?.state).toBe("rotating");
+    const invalidated = await bindings.DB.prepare("SELECT revoked_at FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=1")
+      .bind(account, second.id).first<{ revoked_at: number | null }>();
+    expect(invalidated?.revoked_at).not.toBeNull();
+
+    const blockedWrite = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-rotation-block-" + crypto.randomUUID() },
+      body: JSON.stringify(encryptedPayload({ memory_id: "blocked-during-rotation" })),
+    });
+    expect(blockedWrite.status).toBe(423);
+    expect(await blockedWrite.json()).toMatchObject({ error: { code: "memory_key_rotation_required" } });
+    accountMemoryKey.fill(0);
+  });
+
   it("rolls back ECDH key binding when its audit event insert fails", async () => {
     const device = await enrolDevice("ecdh-audit-failure-" + crypto.randomUUID(), "ECDH audit failure test");
     const before = await bindings.DB.prepare(

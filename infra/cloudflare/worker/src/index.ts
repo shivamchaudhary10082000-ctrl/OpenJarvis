@@ -540,7 +540,8 @@ async function route(req: Request, env: Env): Promise<Response> {
           typeof x.public_key_jwk.x !== "string" || typeof x.public_key_jwk.y !== "string" ||
           !isValidCapabilityList(x.capabilities) ||
           (x.key_agreement_public_key_jwk !== undefined && (!validEcdhPublicJwk(x.key_agreement_public_key_jwk) ||
-            typeof x.key_agreement_proof !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(x.key_agreement_proof))))
+            typeof x.key_agreement_proof !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(x.key_agreement_proof))) ||
+          (x.pairing_challenge !== undefined && !canonicalBase64Url(x.pairing_challenge,32)))
         return fail(400, "invalid_device", "Invalid device registration");
       if (x.key_agreement_public_key_jwk) {
         try {
@@ -595,7 +596,9 @@ async function route(req: Request, env: Env): Promise<Response> {
       }
       const createdAt = now();
       const enrollmentAuditId = id();
-      const enrollmentResults = await env.DB.batch([
+      const pairingChallengeId = x.pairing_challenge ? id().replace(/-/g,"") : null;
+      const pairingChallengeHash = x.pairing_challenge ? await sha256Hex(x.pairing_challenge) : null;
+      const enrollmentStatements = [
         env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status, approved_at) SELECT ?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN 'pending' ELSE 'approved' END,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN NULL ELSE ? END")
           .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt),
         env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,CASE WHEN approval_status='approved' THEN 'device.enrolled' ELSE 'device.enrollment.pending' END,? FROM devices WHERE device_id=? AND account_id=? AND changes()=1")
@@ -605,7 +608,12 @@ async function route(req: Request, env: Env): Promise<Response> {
             JSON.stringify({kty:"EC",crv:"P-256",x:x.key_agreement_public_key_jwk.x,y:x.key_agreement_public_key_jwk.y}),
             "ecdh.p256."+Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(JSON.stringify({kty:"EC",crv:"P-256",x:x.key_agreement_public_key_jwk.x,y:x.key_agreement_public_key_jwk.y}))))).slice(0,24).map(byte=>byte.toString(16).padStart(2,"0")).join(""),
             createdAt)] : []),
-      ]).catch(() => null);
+      ];
+      if (pairingChallengeId && pairingChallengeHash) enrollmentStatements.push(
+        env.DB.prepare("INSERT INTO device_pairing_challenges(challenge_id,account_id,requester_device_id,challenge_hash,expires_at,consumed_at,approved_by_device_id,created_at) SELECT ?,?,?,?,?,NULL,NULL,? FROM devices WHERE device_id=? AND account_id=? AND approval_status='pending'")
+          .bind(pairingChallengeId,claims.sub,deviceId,pairingChallengeHash,createdAt+300,createdAt,deviceId,claims.sub),
+      );
+      const enrollmentResults = await env.DB.batch(enrollmentStatements).catch(() => null);
       if (!enrollmentResults) return fail(500, "device_enrollment_failed", "Device enrollment could not be committed safely");
       if (enrollmentResults[0].meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
       if (enrollmentResults[1].meta.changes !== 1) return fail(500, "device_enrollment_audit_failed", "Device enrollment audit could not be committed safely");
@@ -617,7 +625,8 @@ async function route(req: Request, env: Env): Promise<Response> {
           "set-cookie": browserSessionCookieHeader(session.token, browserSessionAbsoluteSeconds),
         });
       }
-      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus === "approved" ? "enrolled" : approvalStatus, approval_status: approvalStatus }, 201);
+      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus === "approved" ? "enrolled" : approvalStatus, approval_status: approvalStatus,
+        ...(approvalStatus === "pending" && pairingChallengeId ? { pairing_challenge_id: pairingChallengeId, pairing_expires_at: createdAt+300 } : {}) }, 201);
     } catch (e) {
       if (e instanceof RateLimitExceeded) return fail(429, "rate_limited", "Account request rate limit exceeded; retry after the current minute");
       return fail(401, "enrolment_failed", e instanceof Error ? e.message : "Device enrolment failed");

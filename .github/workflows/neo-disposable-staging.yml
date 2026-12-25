@@ -303,7 +303,13 @@ jobs:
 
 
   audit-staging-provider-secret-names:
-    if: github.event_name == 'workflow_dispatch' && github.actor == 'shivamchaudhary10082000-ctrl' && inputs.confirm_provider_secret_audit == true
+    needs: deploy-disposable-staging
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'shivamchaudhary10082000-ctrl' &&
+      inputs.confirm_provider_secret_audit == true &&
+      (inputs.confirm_disposable_staging != true || needs.deploy-disposable-staging.result == 'success')
     # Configure this GitHub Environment with required reviewers before enabling audit dispatch.
     environment:
       name: neo-disposable-staging-audit

@@ -451,7 +451,7 @@ class NeoAndroidClient(
     }
 
     suspend fun readApprovedMemory(): JSONArray {
-        syncApprovedMemory()
+        syncMemoryForManagement()
         val records = withContext(Dispatchers.IO) { offlineStore.cachedApprovedMemory() }
         val current = loadAccountMemoryKey()
         val result = JSONArray()

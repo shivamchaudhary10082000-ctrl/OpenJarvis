@@ -901,7 +901,9 @@ async function route(req: Request, env: Env): Promise<Response> {
             .bind(account, Number(requestedVersion)).first<{ key_version: number; state: string }>()
         : await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND state IN ('active','rotating') ORDER BY key_version DESC LIMIT 1")
             .bind(account).first<{ key_version: number; state: string }>();
-      if (!active) return json({ initialized: false, key_version: null, state: "uninitialized", envelope: null });
+      if (!active) return requestedVersion
+        ? fail(404,"memory_key_version_unavailable","The requested memory-key version is retired or unavailable")
+        : json({ initialized: false, key_version: null, state: "uninitialized", envelope: null });
       const envelope = await env.DB.prepare("SELECT protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=? AND revoked_at IS NULL")
         .bind(account, device.device_id, active.key_version).first<any>();
       if (!envelope) return fail(404, "memory_key_envelope_missing", "No memory key envelope is available for this device and version");

@@ -1,4 +1,5 @@
 import { NeoDeviceClient } from "../neo-client";
+import * as QRCode from "qrcode";
 import "./style.css";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -34,6 +35,28 @@ const notificationsCloseButton = $("notifications-close") as HTMLButtonElement;
 const notificationCenter = $("notification-center");
 const notificationList = $("notification-list");
 const notificationCount = $("notification-count");
+const memoryKeyStatus = $("memory-key-status");
+const memoryKeyRefresh = $("memory-key-refresh") as HTMLButtonElement;
+const memoryKeyCreate = $("memory-key-create") as HTMLButtonElement;
+const memoryKeySetup = $("memory-key-setup");
+const recoveryDisplay = $("memory-recovery-display");
+const recoveryKeyText = $("memory-recovery-key") as HTMLTextAreaElement;
+const recoveryCopy = $("memory-recovery-copy") as HTMLButtonElement;
+const recoveryConfirm = $("memory-recovery-confirm") as HTMLInputElement;
+const recoveryFinish = $("memory-recovery-finish") as HTMLButtonElement;
+const recoveryRestore = $("memory-recovery-restore");
+const recoveryInput = $("memory-recovery-input") as HTMLInputElement;
+const recoveryRestoreButton = $("memory-recovery-restore-button") as HTMLButtonElement;
+const pendingPairing = $("pending-pairing");
+const pendingPairingQr = $("pending-pairing-qr") as HTMLCanvasElement;
+const pendingPairingPayload = $("pending-pairing-payload") as HTMLTextAreaElement;
+const pairingScanStart = $("pairing-scan-start") as HTMLButtonElement;
+const pairingCamera = $("pairing-camera") as HTMLVideoElement;
+const pairingPayload = $("pairing-payload") as HTMLTextAreaElement;
+const pairingApprove = $("pairing-approve") as HTMLButtonElement;
+const pairingStatus = $("pairing-status");
+let pairingStream: MediaStream | null = null;
+let pairingScanTimer = 0;
 let notificationTotal = 0;
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
@@ -313,7 +336,7 @@ async function refreshDeviceManagement() {
           try { await client!.rejectDevice(device.device_id); await refreshDeviceManagement(); }
           catch (error) { deviceStatus.textContent = error instanceof Error ? error.message : "Device rejection failed"; reject.disabled = false; }
         });
-        actions.append(approve, reject);
+        actions.append(reject);
       } else if (device.status === "active" || device.status === "approved") {
         const revoke = document.createElement("button");
         revoke.type = "button";

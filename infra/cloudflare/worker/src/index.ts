@@ -26,6 +26,7 @@ export interface Env {
   MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M?: string;
   VOICE_TRANSCRIBE_MAX_COST_USD_MICROS?: string;
   VOICE_SYNTHESIS_MAX_COST_USD_MICROS?: string;
+  MEMORY_PROVIDER_OPT_IN?: string;
 }
 type Claims = { sub: string; iss: string; aud: string | string[]; exp: number; nbf?: number; email?: string; nonce?: string };
 type Device = { device_id: string; account_id: string; public_key_jwk: string; revoked_at: number | null; approval_status: "pending" | "approved" | "rejected" };
@@ -1130,6 +1131,9 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
   if (!Array.isArray(x.messages) || x.messages.length<1 || x.messages.length>100) return fail(400,"invalid_messages","messages must contain 1–100 entries");
   if (x.model !== undefined && typeof x.model !== "string") return fail(400,"invalid_model","model must be a string");
   if (x.allow_fallback !== undefined && typeof x.allow_fallback !== "boolean") return fail(400,"invalid_fallback_policy","allow_fallback must be a boolean");
+  if (x.neo_memory_opt_in !== undefined && typeof x.neo_memory_opt_in !== "boolean") return fail(400,"invalid_memory_opt_in","neo_memory_opt_in must be a boolean");
+  if (x.neo_memory_opt_in === true && env.MEMORY_PROVIDER_OPT_IN !== "true")
+    return fail(403,"memory_provider_opt_in_required","Approved memory cannot be forwarded to a model provider until the owner enables the reviewed provider privacy policy");
   const geminiFreeTier = env.MODEL_PROVIDER_MODE === "gemini-free-tier";
   if (geminiFreeTier) {
     const configurationError = geminiFreeTierConfigurationError(env);
@@ -1173,6 +1177,7 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
       const started=Date.now();
       const forwarded:Record<string,unknown>={...x,model:p.name,stream:false};
       delete forwarded.allow_fallback;
+      delete forwarded.neo_memory_opt_in;
       if(Object.prototype.hasOwnProperty.call(x,"max_completion_tokens")){
         forwarded.max_completion_tokens=requestedOutput;
         delete forwarded.max_tokens;

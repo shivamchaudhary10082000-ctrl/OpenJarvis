@@ -92,6 +92,7 @@ class NeoAndroidClient(
     private val baseUrl: String,
     private val identityToken: suspend () -> String,
     accountScope: String,
+    private val accountId: String = accountScope,
     private val identity: NeoDeviceIdentity = NeoDeviceIdentity("neo-device-p256-${neoAccountScopeHash(accountScope)}"),
     private val http: OkHttpClient = OkHttpClient(),
     private val offlineStore: NeoOfflineStore = NeoOfflineStore(context, accountScope),
@@ -132,6 +133,10 @@ class NeoAndroidClient(
     }
 
     @Volatile private var approvalState: NeoDeviceApprovalState = NeoDeviceApprovalState.UNKNOWN
+    @Volatile private var pairingChallengeToken: String? = null
+    @Volatile private var accountMemoryKey: ByteArray? = null
+    @Volatile private var accountMemoryKeyVersion: Int? = null
+    @Volatile private var pendingMemoryKeySetup: Pair<ByteArray, NeoMemoryRecoveryPackage>? = null
 
     internal fun updateApprovalState(state: NeoDeviceApprovalState) { approvalState = state }
 
@@ -150,12 +155,52 @@ class NeoAndroidClient(
 
     fun enrolmentBody(label: String, platform: String = "android", capabilities: List<String> = emptyList()): String {
         identity.ensureKey()
+        val agreementPublic = keyAgreement.publicJwk()
+        val challenge = Base64.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) },
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        pairingChallengeToken = challenge
+        val proofMessage = listOf(
+            NeoDeviceKeyAgreement.KEY_AGREEMENT_PROTOCOL,
+            NeoDeviceKeyAgreement.ALGORITHM,
+            accountId,
+            deviceId,
+            agreementPublic.toString(),
+        ).joinToString("\\n")
+        val proof = identity.signPayload(proofMessage.toByteArray(Charsets.UTF_8))
         return JSONObject()
             .put("label", label)
             .put("platform", platform)
             .put("public_key_jwk", JSONObject(identity.publicJwk()))
+            .put("key_agreement_public_key_jwk", agreementPublic)
+            .put("key_agreement_proof", proof)
+            .put("pairing_challenge", challenge)
             .put("capabilities", org.json.JSONArray(capabilities))
             .toString()
+    }
+
+    fun pairingChallengeForQr(challengeId: String): JSONObject? {
+        val challenge = pairingChallengeToken ?: return null
+        require(challengeId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid pairing challenge id" }
+        return JSONObject().put("device_id", deviceId).put("challenge_id", challengeId).put("challenge", challenge)
+    }
+
+    suspend fun enrolForPairing(label: String, capabilities: List<String> = emptyList()): JSONObject {
+        val response = enrol(label, capabilities)
+        response.use {
+            val raw = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw IllegalStateException("NEO device enrolment failed: HTTP ${it.code}")
+            val payload = JSONObject(raw)
+            val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
+            updateApprovalState(state)
+            if (state == NeoDeviceApprovalState.APPROVED) {
+                bindKeyAgreement()
+                pairingChallengeToken = null
+            } else if (state == NeoDeviceApprovalState.PENDING) {
+                val challengeId = payload.optString("pairing_challenge_id", "")
+                if (challengeId.isNotBlank()) payload.put("pairing_qr", pairingChallengeForQr(challengeId))
+            }
+            return payload
+        }
     }
 
     /** Bind the separate ECDH public key after successful device enrollment. */

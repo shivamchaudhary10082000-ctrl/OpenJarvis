@@ -378,10 +378,23 @@ export class NeoDeviceClient {
     this.pendingMemoryKeySetup={key,recovery};
     return {recovery_key:recovery.recovery_key,key_version:1};
   }
-  /** Call only after the user explicitly confirms that the recovery key was saved. */
-  async confirmMemoryRecoverySaved():Promise<{status:string;key_version:number}>{
+  /** Verify the user's saved copy locally before any cloud initialization request. */
+  async verifyPendingMemoryRecoveryKey(candidate:string):Promise<void>{
+    const pending=this.pendingMemoryKeySetup;
+    if(!pending)throw new Error("No pending memory-key setup is awaiting recovery confirmation");
+    if(typeof candidate!=="string"||!candidate.trim())throw new Error("Re-enter the recovery key you saved");
+    const recovered=await recoverAccountMemoryKey(pending.recovery.envelope,candidate.trim(),{accountId:this.accountId,keyVersion:1});
+    try{
+      let difference=0;
+      for(let index=0;index<pending.key.length;index++)difference|=pending.key[index]^recovered[index];
+      if(difference!==0)throw new Error("The re-entered recovery key does not match the key shown above");
+    }finally{recovered.fill(0);}
+  }
+  /** Require successful local recovery-key re-entry before persisting any envelope. */
+  async confirmMemoryRecoverySaved(savedRecoveryKey:string):Promise<{status:string;key_version:number}>{
     const pending=this.pendingMemoryKeySetup;
     if(!pending)throw new Error("No pending memory-key setup is awaiting confirmation");
+    await this.verifyPendingMemoryRecoveryKey(savedRecoveryKey);
     if(!this.identity.agreementPrivateKey||!this.identity.agreementPublicJwk)throw new Error("This device has no ECDH key-agreement identity");
     const envelope=await wrapAccountMemoryKey(pending.key,this.identity.agreementPublicJwk,this.accountId,this.deviceId,1);
     const response=await this.request("/memory/keys/initialize",{method:"POST",body:JSON.stringify({

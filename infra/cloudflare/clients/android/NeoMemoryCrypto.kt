@@ -35,21 +35,27 @@ object NeoMemoryCrypto {
     ): NeoEncryptedMemoryRecord {
         validateIdentity(accountId, memoryId, cryptoRevision, keyVersion, accountMemoryKey)
         val plain = payloadJson.toByteArray(utf8)
-        require(plain.isNotEmpty() && plain.size <= MAX_PAYLOAD_BYTES) { "Memory payload exceeds the 64 KiB limit" }
-        val parsed = JSONObject(payloadJson)
-        require(parsed.optInt("schema_version", -1) == SCHEMA_VERSION && parsed.optJSONObject("data") != null) {
-            "Invalid encrypted memory payload schema"
-        }
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(accountMemoryKey, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad(accountId, memoryId, cryptoRevision, keyVersion))
-        val encrypted = cipher.doFinal(plain)
-        val wire = ByteBuffer.allocate(8 + encrypted.size).order(ByteOrder.BIG_ENDIAN)
-            .put(MAGIC).putInt(cryptoRevision).put(encrypted).array()
-        plain.fill(0)
-        encrypted.fill(0)
-        return NeoEncryptedMemoryRecord(memoryId, encode(wire), encode(nonce), keyVersion)
+        var encrypted: ByteArray? = null
+        try {
+            require(plain.isNotEmpty() && plain.size <= MAX_PAYLOAD_BYTES) { "Memory payload exceeds the 64 KiB limit" }
+            val parsed = JSONObject(payloadJson)
+            require(parsed.optInt("schema_version", -1) == SCHEMA_VERSION && parsed.optJSONObject("data") != null) {
+                "Invalid encrypted memory payload schema"
+            }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(accountMemoryKey, "AES"), GCMParameterSpec(128, nonce))
+            cipher.updateAAD(aad(accountId, memoryId, cryptoRevision, keyVersion))
+            val ciphertext = cipher.doFinal(plain)
+            encrypted = ciphertext
+            val wire = ByteBuffer.allocate(8 + ciphertext.size).order(ByteOrder.BIG_ENDIAN)
+                .put(MAGIC).putInt(cryptoRevision).put(ciphertext).array()
+            return NeoEncryptedMemoryRecord(memoryId, encode(wire), encode(nonce), keyVersion)
+        } finally {
+            plain.fill(0)
+            encrypted?.fill(0)
+            nonce.fill(0)
+        }
     }
 
     fun decrypt(
@@ -64,29 +70,31 @@ object NeoMemoryCrypto {
         }
         validateIdentity(accountId, expectedMemoryId, 1, expectedKeyVersion, accountMemoryKey)
         val nonce = decode(record.payloadNonce)
-        val wire = decode(record.payloadCiphertext)
-        require(nonce.size == 12 && wire.size in (8 + 16)..(8 + MAX_PAYLOAD_BYTES + 16) &&
-            MAGIC.indices.all { wire[it] == MAGIC[it] }) { "Malformed encrypted memory record" }
-        val revision = ByteBuffer.wrap(wire, 4, 4).order(ByteOrder.BIG_ENDIAN).int
-        require(revision > 0) { "Malformed encrypted memory revision" }
-        val encrypted = wire.copyOfRange(8, wire.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(accountMemoryKey, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad(accountId, expectedMemoryId, revision, expectedKeyVersion))
-        val clear = cipher.doFinal(encrypted)
-        require(clear.size <= MAX_PAYLOAD_BYTES) { "Decrypted memory payload exceeds the 64 KiB limit" }
         try {
-            val text = String(clear, utf8)
-            val parsed = JSONObject(text)
-            require(parsed.optInt("schema_version", -1) == SCHEMA_VERSION && parsed.optJSONObject("data") != null) {
-                "Decrypted memory payload schema is invalid"
-            }
-            return text
-        } finally {
-            clear.fill(0)
-            encrypted.fill(0)
-            nonce.fill(0)
-        }
+            val wire = decode(record.payloadCiphertext)
+            try {
+                require(nonce.size == 12 && wire.size in (8 + 16)..(8 + MAX_PAYLOAD_BYTES + 16) &&
+                    MAGIC.indices.all { wire[it] == MAGIC[it] }) { "Malformed encrypted memory record" }
+                val revision = ByteBuffer.wrap(wire, 4, 4).order(ByteOrder.BIG_ENDIAN).int
+                require(revision > 0) { "Malformed encrypted memory revision" }
+                val encrypted = wire.copyOfRange(8, wire.size)
+                try {
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(accountMemoryKey, "AES"), GCMParameterSpec(128, nonce))
+                    cipher.updateAAD(aad(accountId, expectedMemoryId, revision, expectedKeyVersion))
+                    val clear = cipher.doFinal(encrypted)
+                    try {
+                        require(clear.size <= MAX_PAYLOAD_BYTES) { "Decrypted memory payload exceeds the 64 KiB limit" }
+                        val text = String(clear, utf8)
+                        val parsed = JSONObject(text)
+                        require(parsed.optInt("schema_version", -1) == SCHEMA_VERSION && parsed.optJSONObject("data") != null) {
+                            "Decrypted memory payload schema is invalid"
+                        }
+                        return text
+                    } finally { clear.fill(0) }
+                } finally { encrypted.fill(0) }
+            } finally { wire.fill(0) }
+        } finally { nonce.fill(0) }
     }
 
     private fun validateIdentity(accountId: String, memoryId: String, revision: Int, keyVersion: Int, key: ByteArray) {

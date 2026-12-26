@@ -23,7 +23,7 @@ Do not:
 - put plaintext SQL, database rows, credentials, signed URLs, or private recovery keys in Git, issues, PRs, Actions logs/artifacts, or chat;
 - use a broad account-wide D1 Write token merely to bypass the recovery gate.
 
-The available Cloudflare D1 token model has been observed to grant account-wide D1 access rather than a single-database scope. Treat this as a material risk. Remote recovery restore is blocked until an appropriately isolated Cloudflare account or genuinely restricted credential is available.
+The legacy D1 Edit token available during the earlier investigation was account-wide and is not approved for use. Cloudflare's newer Developer Platform Content Read-Only roles may provide a narrower read path, but individual-D1 resource scoping and authorization for the D1 SQL query endpoint have not yet been proven. Follow `infra/cloudflare/D1_RECOVERY_DESIGN.md`; do not create a token unless the exact source database can be selected with read-only permissions and write/export/migration capabilities are excluded. Remote recovery remains blocked until that is independently verified.
 
 ## Migration inventory
 
@@ -45,6 +45,10 @@ The applied chain is:
 
 Pending code-only migration:
 - `0014_memory_key_lifecycle.sql`
+
+## Read-only recovery design
+
+See [`D1_RECOVERY_DESIGN.md`](./D1_RECOVERY_DESIGN.md) for the current owner-controlled read-only credential investigation, extraction constraints, and security requirements. The design is not authorization to create a token, deploy a Worker, or query the source.
 
 ## Required recovery sequence before 0014
 

@@ -20,6 +20,7 @@ class NeoAndroidRecoveryFlow {
     }
 
     class PairingPayload internal constructor(
+        val protocol: String,
         val deviceId: String,
         val challengeId: String,
         private val challenge: String,
@@ -59,9 +60,10 @@ class NeoAndroidRecoveryFlow {
         val keys = mutableSetOf<String>()
         val iterator = json.keys()
         while (iterator.hasNext()) keys.add(iterator.next())
-        require(keys == setOf("device_id", "challenge_id", "challenge")) {
+        require(keys == setOf("protocol", "device_id", "challenge_id", "challenge")) {
             "Pairing payload contains missing or unexpected fields"
         }
+        require(json.getString("protocol") == "neo-device-pairing/v1") { "Unsupported device pairing protocol" }
         val deviceId = json.getString("device_id")
         val challengeId = json.getString("challenge_id")
         val challenge = json.getString("challenge")
@@ -76,6 +78,6 @@ class NeoAndroidRecoveryFlow {
         } finally {
             decoded.fill(0)
         }
-        return PairingPayload(deviceId, challengeId, challenge)
+        return PairingPayload("neo-device-pairing/v1", deviceId, challengeId, challenge)
     }
 }

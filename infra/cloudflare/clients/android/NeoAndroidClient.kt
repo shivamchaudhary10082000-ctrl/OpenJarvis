@@ -137,6 +137,7 @@ class NeoAndroidClient(
 
     @Volatile private var approvalState: NeoDeviceApprovalState = NeoDeviceApprovalState.UNKNOWN
     @Volatile private var pairingChallengeToken: String? = null
+    @Volatile private var pendingPairingPayload: JSONObject? = null
     @Volatile private var accountMemoryKey: ByteArray? = null
     @Volatile private var accountMemoryKeyVersion: Int? = null
     @Volatile private var pendingMemoryKeySetup: Pair<ByteArray, NeoMemoryRecoveryPackage>? = null
@@ -192,6 +193,8 @@ class NeoAndroidClient(
             .toString()
     }
 
+    fun pendingPairingPayload(): JSONObject? = pendingPairingPayload?.let { JSONObject(it.toString()) }
+
     fun pairingChallengeForQr(challengeId: String): JSONObject? {
         val challenge = pairingChallengeToken ?: return null
         require(challengeId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid pairing challenge id" }
@@ -199,6 +202,7 @@ class NeoAndroidClient(
     }
 
     suspend fun enrolForPairing(label: String, capabilities: List<String> = emptyList()): JSONObject {
+        pendingPairingPayload = null
         val response = enrol(label, capabilities)
         response.use {
             val raw = it.body?.string().orEmpty()
@@ -209,9 +213,19 @@ class NeoAndroidClient(
             if (state == NeoDeviceApprovalState.APPROVED) {
                 bindKeyAgreement()
                 pairingChallengeToken = null
+                pendingPairingPayload = null
             } else if (state == NeoDeviceApprovalState.PENDING) {
                 val challengeId = payload.optString("pairing_challenge_id", "")
-                if (challengeId.isNotBlank()) payload.put("pairing_qr", pairingChallengeForQr(challengeId))
+                if (challengeId.isNotBlank()) {
+                    val pairing = pairingChallengeForQr(challengeId)
+                    if (pairing != null) {
+                        payload.put("pairing_qr", pairing)
+                        pendingPairingPayload = JSONObject(pairing.toString())
+                    }
+                }
+            } else {
+                pairingChallengeToken = null
+                pendingPairingPayload = null
             }
             return payload
         }
@@ -747,15 +761,8 @@ class NeoAndroidClient(
 
     /** Re-query enrollment using the same account token, device ID and public key. Safe for pending devices. */
     suspend fun refreshApprovalStatus(label: String, capabilities: List<String> = emptyList()): NeoDeviceApprovalState {
-        val response = enrol(label, capabilities)
-        response.use {
-            if (!it.isSuccessful) throw IllegalStateException("Approval status refresh failed: HTTP ${it.code}")
-            val payload = JSONObject(it.body?.string() ?: "{}")
-            val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
-            updateApprovalState(state)
-            if (state == NeoDeviceApprovalState.APPROVED) bindKeyAgreement()
-            return state
-        }
+        val payload = enrolForPairing(label, capabilities)
+        return parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
     }
 
     suspend fun heartbeat(): okhttp3.Response =

@@ -68,6 +68,7 @@ class NeoTestActivity : Activity() {
         content.addView(actionButton("8. Prepare local recovery key (offline)") { prepareLocalRecovery() })
         content.addView(actionButton("9. Verify saved recovery key (offline)") { verifyLocalRecovery() })
         content.addView(actionButton("10. Validate browser pairing payload (offline)") { validatePairingPayload() })
+        content.addView(actionButton("11. Show pending pairing payload") { showPendingPairingPayload() })
         content.addView(output)
         setContentView(ScrollView(this).apply { addView(content) })
     }
@@ -221,6 +222,26 @@ class NeoTestActivity : Activity() {
                 }
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showPendingPairingPayload() {
+        val payload = connectedClient?.pendingPairingPayload()
+        if (payload == null) {
+            output.text = "No pending one-use pairing payload is available. Enrol or refresh a pending device first."
+            return
+        }
+        val payloadView = TextView(this).apply {
+            text = payload.toString()
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(24, 24, 24, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("One-use device pairing payload")
+            .setMessage("Transfer this payload only to the trusted device you intend to approve. The challenge expires after five minutes and can be consumed once. Do not send it in chat or save it in logs.")
+            .setView(payloadView)
+            .setPositiveButton("Close", null)
             .show()
     }
 

@@ -36,11 +36,13 @@ The backup token is currently not known to be available. No workflow dispatch is
 
 Script: `infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh`.
 
-This checks the source UUID, manifest fields, ciphertext checksum, decryption with the owner-held identity, SQLite integrity, foreign keys, and the exact applied migration ledger 0001–0013. It performs no network calls and touches no remote database.
+This checks the source UUID, manifest fields, ciphertext checksum, decryption with the owner-held identity, SQLite integrity, foreign keys, and the exact applied migration ledger 0001–0013. It also emits a deterministic schema SHA-256, exact total/table row counts, and type-aware per-table data SHA-256 fingerprints (distinguishing NULL, text, integer, real and BLOB values). Rows are canonicalized before hashing so table digests do not depend on SQLite row-return order. It performs no network calls and touches no remote database.
 
 Run it only on the owner's device with the extracted artifact and private identity path. Never paste the identity, recovery phrase, token, or decrypted SQL into chat.
 
-A passing offline check proves the encrypted artifact is readable and internally consistent. It does NOT prove remote restore equivalence.
+The CI synthetic fixture exercises empty and non-empty BLOBs, binary data, NULL, empty text, Unicode, a large text/BLOB payload, real numbers, composite primary/foreign keys, exact row counts, a bad migration ledger, and ciphertext tampering.
+
+A passing offline check proves the encrypted artifact is readable and internally consistent and provides a repeatable local inventory. The fingerprints are not compared with a same-capture source D1 baseline, so they do NOT prove source completeness or remote restore equivalence.
 
 ## Independent recovery restore
 

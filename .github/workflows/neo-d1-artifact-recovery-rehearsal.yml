@@ -11,6 +11,7 @@ on:
       - infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh
       - infra/cloudflare/worker/scripts/restore-d1-via-cloudflare-api.mjs
       - infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
+      - infra/cloudflare/worker/scripts/test-verify-d1-backup-offline.sh
       - infra/cloudflare/worker/scripts/prepare-d1-import.sh
       - infra/cloudflare/worker/scripts/test-d1-import-sanitizer.sh
       - infra/cloudflare/D1_RESTORE_ATTESTATION.txt
@@ -206,6 +207,14 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y age sqlite3
+
+      - name: Test offline verifier with typed synthetic D1 fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh
+          bash -n infra/cloudflare/worker/scripts/test-verify-d1-backup-offline.sh
+          bash infra/cloudflare/worker/scripts/test-verify-d1-backup-offline.sh
 
       - name: Test D1 SQL sanitizer with transaction wrappers and reserved table
         shell: bash

@@ -332,9 +332,14 @@ class NeoAndroidClient(
             }
         }
         val amk = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val recovery = NeoMemoryRecovery.create(amk, accountId, 1)
-        pendingMemoryKeySetup = amk to recovery
-        return recovery.recoveryKey
+        try {
+            val recovery = NeoMemoryRecovery.create(amk, accountId, 1)
+            pendingMemoryKeySetup = amk to recovery
+            return recovery.recoveryKey
+        } catch (error: Exception) {
+            amk.fill(0)
+            throw error
+        }
     }
 
     private fun verifySavedRecoveryKey(
@@ -405,10 +410,15 @@ class NeoAndroidClient(
             }
         }
         val newKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val recovery = NeoMemoryRecovery.create(newKey, accountId, oldVersion + 1)
-        pendingMemoryKeyRotation = PendingMemoryKeyRotation(oldVersion, oldVersion + 1, newKey, recovery)
-        return JSONObject().put("from_key_version", oldVersion).put("key_version", oldVersion + 1)
-            .put("recovery_key", recovery.recoveryKey)
+        try {
+            val recovery = NeoMemoryRecovery.create(newKey, accountId, oldVersion + 1)
+            pendingMemoryKeyRotation = PendingMemoryKeyRotation(oldVersion, oldVersion + 1, newKey, recovery)
+            return JSONObject().put("from_key_version", oldVersion).put("key_version", oldVersion + 1)
+                .put("recovery_key", recovery.recoveryKey)
+        } catch (error: Exception) {
+            newKey.fill(0)
+            throw error
+        }
     }
 
     suspend fun confirmMemoryKeyRotationRecoverySaved(savedRecoveryKey: String): JSONObject {

@@ -830,6 +830,10 @@ describe("D1-backed Access and device proof", () => {
       expect.objectContaining({ device_id: pending.id, status: "pending" }),
     ]) });
 
+    const missingQr = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    expect(missingQr.status).toBe(409);
+    await expect(missingQr.json()).resolves.toMatchObject({ error: { code: "pairing_challenge_required" } });
+
     const approved = await call(trusted, "/v1/devices/" + pending.id + "/approve", {
       method: "POST",
       body: JSON.stringify({ pairing_challenge_id: pending.pairingChallengeId, pairing_challenge: pending.pairingChallenge }),

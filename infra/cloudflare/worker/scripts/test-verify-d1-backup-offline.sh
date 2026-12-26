@@ -61,7 +61,7 @@ Created UTC: 2026-12-26T00:00:00Z
 EOF
 }
 make_artifact valid
-OUTPUT="$("$VERIFY" "$TMP/valid-artifact" "$TMP/test-identity.txt")"
+OUTPUT="$(bash "$VERIFY" "$TMP/valid-artifact" "$TMP/test-identity.txt")"
 grep -Fqx 'OFFLINE_BACKUP_VERIFICATION=PASS' <<<"$OUTPUT"
 grep -Fqx 'USER_TABLE_COUNT=3' <<<"$OUTPUT"
 grep -Fqx 'TOTAL_ROW_COUNT=18' <<<"$OUTPUT"
@@ -71,14 +71,14 @@ grep -Fq 'SCHEMA_SHA256=' <<<"$OUTPUT"
 grep -Fq 'DATA_SHA256=' <<<"$OUTPUT"
 # A self-consistent encrypted artifact with an unapproved migration must fail.
 make_artifact bad-ledger
-if "$VERIFY" "$TMP/bad-ledger-artifact" "$TMP/test-identity.txt" >"$TMP/bad-ledger.out" 2>&1; then
+if bash "$VERIFY" "$TMP/bad-ledger-artifact" "$TMP/test-identity.txt" >"$TMP/bad-ledger.out" 2>&1; then
   echo "FAIL: verifier accepted an unapproved migration ledger." >&2; exit 1
 fi
 grep -Fq 'migration ledger is not exactly' "$TMP/bad-ledger.out"
 # A ciphertext altered after checksum generation must fail before decryption.
 cp -R "$TMP/valid-artifact" "$TMP/tampered-artifact"
 printf 'tamper' >> "$TMP/tampered-artifact/neo-staging-db.sql.age"
-if "$VERIFY" "$TMP/tampered-artifact" "$TMP/test-identity.txt" >"$TMP/tampered.out" 2>&1; then
+if bash "$VERIFY" "$TMP/tampered-artifact" "$TMP/test-identity.txt" >"$TMP/tampered.out" 2>&1; then
   echo "FAIL: verifier accepted tampered ciphertext." >&2; exit 1
 fi
 grep -Fq 'checksum failed' "$TMP/tampered.out"

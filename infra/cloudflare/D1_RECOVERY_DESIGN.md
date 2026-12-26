@@ -20,6 +20,8 @@ Cloudflare's newer Developer Platform permission model also describes **Content 
 
 If any condition is unavailable or ambiguous, stop. Do not create the token or substitute the broad token. The D1 Read permission's ability to run SELECT queries is documented; its ability to be restricted to a single D1 database is the remaining permission-scope question.
 
+The current Account API token documentation lists resource scopes such as Specified Workers, Specified Namespaces, R2 Buckets and AI Gateway resources, but does not list a Specified D1 Database scope. D1 appears as a product/account permission instead. That makes single-database token scoping **unlikely based on the published scope matrix**, though the owner should confirm the current dashboard UI before concluding it is impossible. A D1 Read token scoped to the whole old account would still expose every D1 database in that account; do not create it under the current no-risk instruction.
+
 ## Candidate extraction method, only after permission proof
 
 If Cloudflare confirms a database-scoped read-only query credential, prefer a local owner-run extractor against the D1 query API over a public export Worker:

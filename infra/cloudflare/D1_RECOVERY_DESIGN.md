@@ -95,3 +95,33 @@ The restore attestation must bind all of the following to the same source captur
 - No source or recovery D1 queried, exported, written, or restored.
 - No Worker route deployed.
 - No cloud memory initialization/write enabled.
+
+
+## Cross-check against the repository's existing backup and restore scripts (2026-12-26)
+
+The existing workflow and scripts were inspected directly on the PR #12 head. They do not satisfy the read-only recovery decision above and must not be treated as an approved recovery path yet.
+
+### Existing encrypted export workflow
+
+`.github/workflows/neo-encrypted-d1-backup.yml`:
+- Is restricted to `neo/foundation-architecture`; a manual dispatch requires `confirm_backup=true`. Its push path additionally requires the exact commit message `NEO: EXECUTE ONE-TIME STAGING BACKUP` and `D1_BACKUP_EXECUTION_APPROVAL.txt` to contain exactly `YES`.
+- The current approval file contains `NO`. No dispatch or push was performed.
+- Uses `CLOUDFLARE_D1_BACKUP_TOKEN` for Wrangler remote export. The workflow itself documents that this is account-wide D1 Write and that export may temporarily lock the source. This is precisely the permission/risk the current owner boundary rejects.
+- Encrypts the SQL with the age public recipient before uploading and uploads only ciphertext, checksum and metadata. This is a useful confidentiality control, but it does not reduce the Cloudflare token's privileges or prove the export is a consistent point-in-time snapshot.
+- The comment asks for a short-lived token and immediate revocation, but there is no revocation step or automated expiry enforcement in the workflow. Revocation would be a separate owner action; do not assume it happens automatically.
+- The workflow's manual-dispatch gate does not check the approval file; the boolean dispatch input is its gate. The push path checks the file. Neither gate overrides the requirement for explicit owner approval and an acceptable credential.
+
+### Existing offline verifier and restore implementation
+
+- `verify-d1-backup-offline.sh` verifies the encrypted artifact checksum, decrypts locally, runs SQLite integrity and foreign-key checks, and requires migration ledger 0001–0013. It does not compare the artifact against a live source baseline, prove all source rows were captured, or independently restore the artifact. A PASS is an offline artifact check only.
+- `restore-d1-backup-to-recovery.sh` is a write operation against the separate recovery D1. It requires a Cloudflare API token and invokes `restore-d1-via-cloudflare-api.mjs`; it is not a read-only operation and must not be run without a separate, explicitly approved target-write credential and target identity checks.
+- The current restore verifier compares normalized schema and per-table row values after import, but it does not yet implement the stronger acceptance record above: bounded/paginated full-table extraction, per-table row counts and canonical row-set hashes, a same-capture source baseline, and independently recorded normalized schema/migration-ledger evidence. The code's current all-rows query path is not demonstrated to scale or preserve every D1 value class (especially BLOBs) under API response limits. Treat it as an unproven prototype, not a verified restore mechanism.
+- The restore script's preflight only allows an empty target or a narrowly recognized empty migration-ledger case; it may drop that empty ledger before import. Any interrupted/failed import therefore needs explicit target reinspection before retry. Never assume a failed restore left the target unchanged.
+
+### Corrected operational decision
+
+The runbook's former instruction to start the existing backup workflow is conditional, not current authorization. With approval file `NO`, an account-wide D1 Write export credential, no automated revocation, and an unproven full-fidelity restore verifier, **do not dispatch the workflow and do not run the restore script**. No existing token may be substituted.
+
+The existing workflow can remain as a future, separately approved backup option only if the owner knowingly accepts its account-wide D1 Write scope and temporary source lock, explicitly authorizes one capture, and separately plans immediate token revocation. That is not the currently selected read-only design. The preferred next step remains proving a genuinely source-database-scoped read-only extraction permission; if Cloudflare cannot provide it, stop for an explicit owner decision rather than weakening the boundary.
+
+The PR #12 Android CI pass and synthetic backup-artifact rehearsal are not D1 backup or restore evidence. No source database was queried/exported, no recovery database was written, and cloud memory writes remain disabled.

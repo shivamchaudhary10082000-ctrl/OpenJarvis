@@ -26,6 +26,7 @@ export interface Env {
   MODEL_BACKUP_OUTPUT_USD_MICROS_PER_1M?: string;
   VOICE_TRANSCRIBE_MAX_COST_USD_MICROS?: string;
   VOICE_SYNTHESIS_MAX_COST_USD_MICROS?: string;
+  MEMORY_PROVIDER_OPT_IN?: string;
 }
 type Claims = { sub: string; iss: string; aud: string | string[]; exp: number; nbf?: number; email?: string; nonce?: string };
 type Device = { device_id: string; account_id: string; public_key_jwk: string; revoked_at: number | null; approval_status: "pending" | "approved" | "rejected" };
@@ -439,6 +440,29 @@ export function isValidCapabilityList(value: unknown): value is string[] {
     value.every((item: unknown) => typeof item === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(item)) &&
     new Set(value).size === value.length;
 }
+function canonicalBase64Url(value: unknown, expectedBytes: number): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  try { const bytes = b64u(value); return bytes.byteLength === expectedBytes && encodeBytesBase64Url(bytes) === value; } catch { return false; }
+}
+function validEcdhPublicJwk(value: any): boolean {
+  return Boolean(value && value.kty === "EC" && value.crv === "P-256" &&
+    typeof value.x === "string" && /^[A-Za-z0-9_-]{43}$/.test(value.x) &&
+    typeof value.y === "string" && /^[A-Za-z0-9_-]{43}$/.test(value.y) &&
+    !Object.prototype.hasOwnProperty.call(value, "d"));
+}
+function validMemoryKeyEnvelope(value: any, account: string, recipientDeviceId: string, keyVersion: number): boolean {
+  return Boolean(value && value.protocol === "neo-memory-envelope/v1" &&
+    value.algorithm === "ECDH-P256/HKDF-SHA256/AES-256-GCM" &&
+    value.account_id === account && value.recipient_device_id === recipientDeviceId &&
+    value.key_version === keyVersion && validEcdhPublicJwk(value.ephemeral_public_key_jwk) &&
+    canonicalBase64Url(value.hkdf_salt, 32) && canonicalBase64Url(value.nonce, 12) &&
+    canonicalBase64Url(value.ciphertext, 48));
+}
+function validMemoryRecoveryEnvelope(value: any, account: string, keyVersion: number): boolean {
+  return Boolean(value && value.protocol === "neo-memory-recovery/v1" && value.algorithm === "AES-256-GCM" &&
+    value.account_id === account && value.key_version === keyVersion &&
+    canonicalBase64Url(value.nonce, 12) && canonicalBase64Url(value.ciphertext, 48));
+}
 function validCipher(x: any): boolean {
   // Encrypted payloads are opaque base64url bytes. Reject malformed encodings and
   // oversized fields before conversion or persistence to avoid decoder ambiguity.
@@ -514,7 +538,22 @@ async function route(req: Request, env: Env): Promise<Response> {
           !["android","ios","windows","macos","linux","browser","other"].includes(x.platform) ||
           !x.public_key_jwk || x.public_key_jwk.kty !== "EC" || x.public_key_jwk.crv !== "P-256" ||
           typeof x.public_key_jwk.x !== "string" || typeof x.public_key_jwk.y !== "string" ||
-          !isValidCapabilityList(x.capabilities)) return fail(400, "invalid_device", "Invalid device registration");
+          !isValidCapabilityList(x.capabilities) ||
+          (x.key_agreement_public_key_jwk !== undefined && (!validEcdhPublicJwk(x.key_agreement_public_key_jwk) ||
+            typeof x.key_agreement_proof !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(x.key_agreement_proof))) ||
+          (x.pairing_challenge !== undefined && !canonicalBase64Url(x.pairing_challenge,32)))
+        return fail(400, "invalid_device", "Invalid device registration");
+      if (x.key_agreement_public_key_jwk) {
+        try {
+          const signingKey = await crypto.subtle.importKey("jwk", x.public_key_jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+          const agreementJwk = { kty: "EC", crv: "P-256", x: x.key_agreement_public_key_jwk.x, y: x.key_agreement_public_key_jwk.y };
+          const proofMessage = ["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",claims.sub,deviceId,JSON.stringify(agreementJwk)].join("\\n");
+          const proofValid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, signingKey, b64u(x.key_agreement_proof).buffer, enc.encode(proofMessage));
+          if (!proofValid) return fail(401, "key_agreement_proof_invalid", "The ECDH public key was not signed by this enrolled device identity");
+        } catch {
+          return fail(400, "invalid_key_agreement", "The ECDH enrollment proof is malformed");
+        }
+      }
       await env.DB.prepare("INSERT OR IGNORE INTO accounts(account_id, created_at, status) VALUES(?, ?, 'active')").bind(claims.sub, now()).run();
       const accountRow = await env.DB.prepare("SELECT status FROM accounts WHERE account_id = ?")
         .bind(claims.sub).first<{ status: string }>();
@@ -546,7 +585,30 @@ async function route(req: Request, env: Env): Promise<Response> {
         if (existingDevice.revoked_at !== null) {
           return fail(409, "device_revoked", "This device identity was revoked; create a new local device identity to enrol again");
         }
-        if (existingDevice.approval_status !== "approved") return json({ device_id: deviceId, account_id: claims.sub, status: existingDevice.approval_status }, 200);
+        if (existingDevice.approval_status !== "approved") {
+          if (existingDevice.approval_status === "rejected") return json({ device_id: deviceId, account_id: claims.sub, status: "rejected" }, 200);
+          const challengeId = x.pairing_challenge ? id().replace(/-/g,"") : null;
+          const challengeHash = x.pairing_challenge ? await sha256Hex(x.pairing_challenge) : null;
+          const statements = [];
+          if (x.key_agreement_public_key_jwk) {
+            const canonical = JSON.stringify({ kty:"EC", crv:"P-256", x:x.key_agreement_public_key_jwk.x, y:x.key_agreement_public_key_jwk.y });
+            const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(canonical)));
+            const fingerprint = "ecdh.p256." + Array.from(digest.slice(0,24), byte => byte.toString(16).padStart(2,"0")).join("");
+            statements.push(env.DB.prepare("INSERT INTO device_key_agreement_public_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id,device_id) DO UPDATE SET public_key_jwk=excluded.public_key_jwk,fingerprint=excluded.fingerprint,created_at=excluded.created_at WHERE device_key_agreement_public_keys.fingerprint=excluded.fingerprint")
+              .bind(claims.sub,deviceId,"neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",canonical,fingerprint,now()));
+          }
+          if (challengeId && challengeHash) statements.push(
+            env.DB.prepare("INSERT INTO device_pairing_challenges(challenge_id,account_id,requester_device_id,challenge_hash,expires_at,consumed_at,approved_by_device_id,created_at) VALUES(?,?,?,?,?,NULL,NULL,?)")
+              .bind(challengeId,claims.sub,deviceId,challengeHash,now()+300,now()),
+          );
+          if (statements.length) {
+            const result = await env.DB.batch(statements).catch(() => null);
+            if (!result || result.some((item,index) => item.meta.changes !== 1))
+              return fail(409,"device_pairing_refresh_failed","A fresh device pairing challenge could not be issued safely");
+          }
+          return json({ device_id: deviceId, account_id: claims.sub, status: "pending",
+            ...(challengeId ? { pairing_challenge_id: challengeId, pairing_expires_at: now()+300 } : {}) }, 200);
+        }
         if (x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
           const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
           return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 200, {
@@ -557,24 +619,41 @@ async function route(req: Request, env: Env): Promise<Response> {
       }
       const createdAt = now();
       const enrollmentAuditId = id();
-      const enrollmentResults = await env.DB.batch([
+      const pairingChallengeId = x.pairing_challenge ? id().replace(/-/g,"") : null;
+      const pairingChallengeHash = x.pairing_challenge ? await sha256Hex(x.pairing_challenge) : null;
+      const enrollmentStatements = [
         env.DB.prepare("INSERT INTO devices(device_id, account_id, label, platform, public_key_jwk, capabilities_json, created_at, approval_status, approved_at) SELECT ?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN 'pending' ELSE 'approved' END,CASE WHEN EXISTS(SELECT 1 FROM devices WHERE account_id=? AND approval_status='approved' AND revoked_at IS NULL) THEN NULL ELSE ? END")
           .bind(deviceId, claims.sub, x.label, x.platform, JSON.stringify(x.public_key_jwk), JSON.stringify(x.capabilities.slice(0,32)), createdAt, claims.sub, claims.sub, createdAt),
         env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,CASE WHEN approval_status='approved' THEN 'device.enrolled' ELSE 'device.enrollment.pending' END,? FROM devices WHERE device_id=? AND account_id=? AND changes()=1")
           .bind(enrollmentAuditId, claims.sub, deviceId, createdAt, deviceId, claims.sub),
-      ]).catch(() => null);
+        ...(x.key_agreement_public_key_jwk ? [env.DB.prepare("INSERT INTO device_key_agreement_public_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?)")
+          .bind(claims.sub, deviceId, "neo-device-key-agreement/v1", "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+            JSON.stringify({kty:"EC",crv:"P-256",x:x.key_agreement_public_key_jwk.x,y:x.key_agreement_public_key_jwk.y}),
+            "ecdh.p256."+Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(JSON.stringify({kty:"EC",crv:"P-256",x:x.key_agreement_public_key_jwk.x,y:x.key_agreement_public_key_jwk.y}))))).slice(0,24).map(byte=>byte.toString(16).padStart(2,"0")).join(""),
+            createdAt)] : []),
+      ];
+      if (pairingChallengeId && pairingChallengeHash) enrollmentStatements.push(
+        env.DB.prepare("INSERT INTO device_pairing_challenges(challenge_id,account_id,requester_device_id,challenge_hash,expires_at,consumed_at,approved_by_device_id,created_at) SELECT ?,?,?,?,?,NULL,NULL,? FROM devices WHERE device_id=? AND account_id=? AND approval_status='pending'")
+          .bind(pairingChallengeId,claims.sub,deviceId,pairingChallengeHash,createdAt+300,createdAt,deviceId,claims.sub),
+      );
+      const enrollmentResults = await env.DB.batch(enrollmentStatements).catch(() => null);
       if (!enrollmentResults) return fail(500, "device_enrollment_failed", "Device enrollment could not be committed safely");
       if (enrollmentResults[0].meta.changes !== 1) return fail(409, "device_enrolment_conflict", "Device could not be enrolled safely; retry sign-in");
       if (enrollmentResults[1].meta.changes !== 1) return fail(500, "device_enrollment_audit_failed", "Device enrollment audit could not be committed safely");
       const created = await env.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?").bind(deviceId, claims.sub).first<{approval_status:"pending"|"approved"|"rejected"}>();
       const approvalStatus = created?.approval_status || "pending";
+      if (x.key_agreement_public_key_jwk && enrollmentResults[2]?.meta.changes !== 1)
+        return fail(500,"device_key_agreement_enrollment_failed","The pending device ECDH public key could not be stored safely");
+      if (approvalStatus === "pending" && pairingChallengeId && enrollmentResults[enrollmentResults.length-1]?.meta.changes !== 1)
+        return fail(500,"device_pairing_challenge_failed","The one-use pairing challenge could not be stored safely");
       if (approvalStatus === "approved" && x.platform === "browser" && (claims.iss === "https://accounts.google.com" || claims.iss === "accounts.google.com")) {
         const session = await issueBrowserSession(env, claims.sub, deviceId, x.public_key_jwk as JsonWebKey);
         return json({ device_id: deviceId, account_id: claims.sub, status: "enrolled", session_type: "browser" }, 201, {
           "set-cookie": browserSessionCookieHeader(session.token, browserSessionAbsoluteSeconds),
         });
       }
-      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus === "approved" ? "enrolled" : approvalStatus, approval_status: approvalStatus }, 201);
+      return json({ device_id: deviceId, account_id: claims.sub, status: approvalStatus === "approved" ? "enrolled" : approvalStatus, approval_status: approvalStatus,
+        ...(approvalStatus === "pending" && pairingChallengeId ? { pairing_challenge_id: pairingChallengeId, pairing_expires_at: createdAt+300 } : {}) }, 201);
     } catch (e) {
       if (e instanceof RateLimitExceeded) return fail(429, "rate_limited", "Account request rate limit exceeded; retry after the current minute");
       return fail(401, "enrolment_failed", e instanceof Error ? e.message : "Device enrolment failed");
@@ -630,20 +709,78 @@ async function route(req: Request, env: Env): Promise<Response> {
       const targetId = approval[1];
       if (targetId === device.device_id) return fail(409, "self_approval_forbidden", "A device cannot approve or reject itself");
       const action = approval[2];
+      const x = await bodyJson<any>(req, env);
       const timestamp = now();
       const auditEventId = id();
-      const updateStatement = action === "approve"
-        ? env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account)
-        : env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'").bind(timestamp,device.device_id,targetId,account);
-      const transitionResults = await env.DB.batch([
-        updateStatement,
-        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
-          .bind(auditEventId,account,targetId,action === "approve" ? "device.approved" : "device.rejected",timestamp),
-      ]).catch(() => null);
-      if (!transitionResults) return fail(500, "device_approval_failed", "Device approval transition could not be committed safely");
-      if (transitionResults[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
-      if (transitionResults[1].meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device approval audit could not be committed safely");
-      return json({ device_id: targetId, status: action === "approve" ? "approved" : "rejected", reviewed_by_device_id: device.device_id });
+      if (action === "reject") {
+        const rejected = await env.DB.batch([
+          env.DB.prepare("UPDATE devices SET approval_status='rejected',rejected_at=?,rejected_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'")
+            .bind(timestamp,device.device_id,targetId,account),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
+            .bind(auditEventId,account,targetId,"device.rejected",timestamp),
+        ]).catch(() => null);
+        if (!rejected) return fail(500, "device_approval_failed", "Device rejection could not be committed safely");
+        if (rejected[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or is no longer available");
+        if (rejected[1].meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device rejection audit could not be committed safely");
+        return json({ device_id: targetId, status: "rejected", reviewed_by_device_id: device.device_id });
+      }
+      const currentKey = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (currentKey?.state === "rotating") return fail(423,"memory_key_rotation_required","Finish account memory-key rotation before approving another device");
+      const hasChallenge = x?.pairing_challenge_id !== undefined || x?.pairing_challenge !== undefined;
+      if (hasChallenge && (!/^[A-Za-z0-9_-]{16,128}$/.test(x.pairing_challenge_id || "") ||
+          !canonicalBase64Url(x.pairing_challenge,32))) return fail(400,"invalid_pairing_challenge","A valid one-use device pairing challenge is required");
+      if (currentKey?.state === "active" && !hasChallenge)
+        return fail(409,"pairing_challenge_required","Scan the pending device's one-use pairing QR before approving it");
+      let challengeHash: string | null = null;
+      if (hasChallenge) {
+        challengeHash = await sha256Hex(x.pairing_challenge);
+        const challenge = await env.DB.prepare("SELECT challenge_id FROM device_pairing_challenges WHERE challenge_id=? AND account_id=? AND requester_device_id=? AND challenge_hash=? AND expires_at>? AND consumed_at IS NULL")
+          .bind(x.pairing_challenge_id,account,targetId,challengeHash,timestamp).first<{ challenge_id: string }>();
+        if (!challenge) return fail(409,"pairing_challenge_invalid","The device pairing challenge is expired, already used, or does not match this device");
+      }
+      let envelope: any = null;
+      if (currentKey?.state === "active") {
+        if (x.key_version !== currentKey.key_version ||
+            !validMemoryKeyEnvelope(x.envelope,account,targetId,currentKey.key_version))
+          return fail(400,"invalid_memory_key_envelope","Device approval requires an envelope for the current account memory key");
+        const recipientKey = await env.DB.prepare("SELECT fingerprint FROM device_key_agreement_public_keys WHERE account_id=? AND device_id=? AND revoked_at IS NULL")
+          .bind(account,targetId).first<{ fingerprint: string }>();
+        if (!recipientKey) return fail(409,"recipient_key_missing","Pending device has no authenticated ECDH public key for memory-key pairing");
+        envelope = x.envelope;
+      } else if (x.envelope !== undefined || x.key_version !== undefined) {
+        return fail(400,"unexpected_memory_key_envelope","An account memory key envelope was supplied before memory-key initialization");
+      }
+      const deviceUpdate = hasChallenge
+        ? env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending' AND EXISTS (SELECT 1 FROM device_pairing_challenges WHERE challenge_id=? AND account_id=? AND requester_device_id=? AND challenge_hash=? AND expires_at>? AND consumed_at IS NULL)")
+            .bind(timestamp,device.device_id,targetId,account,x.pairing_challenge_id,account,targetId,challengeHash,timestamp)
+        : env.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=?,approved_by_device_id=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND approval_status='pending'")
+            .bind(timestamp,device.device_id,targetId,account);
+      const statements = [deviceUpdate];
+      if (envelope) statements.push(
+        env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,? FROM devices WHERE device_id=? AND account_id=? AND approval_status='approved' AND approved_by_device_id=? AND changes()=1")
+          .bind(account,targetId,currentKey!.key_version,envelope.protocol,envelope.algorithm,JSON.stringify(envelope.ephemeral_public_key_jwk),envelope.hkdf_salt,b64u(envelope.nonce),b64u(envelope.ciphertext),device.device_id,timestamp,targetId,account,device.device_id),
+      );
+      if (hasChallenge) statements.push(
+        env.DB.prepare("UPDATE device_pairing_challenges SET consumed_at=?,approved_by_device_id=? WHERE challenge_id=? AND account_id=? AND requester_device_id=? AND challenge_hash=? AND expires_at>? AND consumed_at IS NULL AND EXISTS (SELECT 1 FROM devices WHERE device_id=? AND account_id=? AND approval_status='approved' AND approved_by_device_id=?)")
+          .bind(timestamp,device.device_id,x.pairing_challenge_id,account,targetId,challengeHash,timestamp,targetId,account,device.device_id),
+      );
+      statements.push(
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) SELECT ?,?,?,?, ?,? WHERE EXISTS (SELECT 1 FROM devices WHERE device_id=? AND account_id=? AND approval_status='approved' AND approved_by_device_id=?) AND (?=0 OR EXISTS (SELECT 1 FROM device_pairing_challenges WHERE challenge_id=? AND consumed_at=? AND approved_by_device_id=?))")
+          .bind(auditEventId,account,targetId,"device.approved",JSON.stringify({ memory_key_envelope_distributed: Boolean(envelope), key_version: envelope ? currentKey?.key_version : null }),timestamp,targetId,account,device.device_id,hasChallenge?1:0,x.pairing_challenge_id||"",timestamp,device.device_id),
+      );
+      const transitionResults = await env.DB.batch(statements).catch(() => null);
+      if (!transitionResults) return fail(500, "device_approval_failed", "Device approval and pairing could not be committed safely");
+      if (transitionResults[0].meta.changes !== 1) return fail(409, "device_not_pending", "Device is not pending approval or its pairing challenge is no longer valid");
+      let resultIndex = 1;
+      if (envelope) {
+        if (transitionResults[resultIndex++]?.meta.changes !== 1) return fail(500,"memory_key_envelope_failed","Device approval did not commit its memory-key envelope");
+      }
+      if (hasChallenge) {
+        if (transitionResults[resultIndex++]?.meta.changes !== 1) return fail(409,"pairing_challenge_consumed","The one-use device pairing challenge could not be consumed");
+      }
+      if (transitionResults[resultIndex]?.meta.changes !== 1) return fail(500, "device_approval_audit_failed", "Device approval audit could not be committed safely");
+      return json({ device_id: targetId, status: "approved", reviewed_by_device_id: device.device_id, memory_key_envelope_distributed: Boolean(envelope) });
     }
     const revoke = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})$/);
     if (revoke && req.method === "DELETE") {
@@ -656,6 +793,12 @@ async function route(req: Request, env: Env): Promise<Response> {
           .bind(revokeAuditId,account,revoke[1],"device.revoked",revokedAt),
         env.DB.prepare("UPDATE browser_sessions SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM audit_events WHERE event_id=? AND account_id=? AND device_id=? AND event_type='device.revoked')")
           .bind(revokedAt,revoke[1],account,revokeAuditId,account,revoke[1]),
+        env.DB.prepare("UPDATE memory_key_envelopes SET revoked_at=? WHERE account_id=? AND recipient_device_id=? AND revoked_at IS NULL")
+          .bind(revokedAt,account,revoke[1]),
+        env.DB.prepare("UPDATE account_memory_keys SET state='rotating' WHERE account_id=? AND state='active' AND EXISTS (SELECT 1 FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND revoked_at=?)")
+          .bind(account,account,revoke[1],revokedAt),
+        env.DB.prepare("UPDATE device_key_agreement_public_keys SET revoked_at=? WHERE account_id=? AND device_id=? AND revoked_at IS NULL")
+          .bind(revokedAt,account,revoke[1]),
       ]).catch(() => null);
       if (!revokeResults) return fail(500,"device_revocation_failed","Device revocation could not be committed safely");
       if (!revokeResults[0].meta.changes) return fail(404,"not_found","Device not found");
@@ -665,14 +808,12 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/devices/key-agreement" && req.method === "POST") {
       const x = await bodyJson<any>(req, env);
       const jwk = x?.public_key_jwk as JsonWebKey | undefined;
-      if (x?.protocol !== "neo-device-key-agreement/v1" || x?.algorithm !== "ECDH-P256/HKDF-SHA256/AES-256-GCM" ||
-          !jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" ||
-          typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
-          typeof jwk.y !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.y) || typeof jwk.d === "string") {
+      if (!jwk || x?.protocol !== "neo-device-key-agreement/v1" || x?.algorithm !== "ECDH-P256/HKDF-SHA256/AES-256-GCM" ||
+          !validEcdhPublicJwk(jwk)) {
         return fail(400, "invalid_key_agreement", "A public P-256 ECDH key and supported protocol are required");
       }
       let imported: CryptoKey;
-      try { imported = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, { name: "ECDH", namedCurve: "P-256" }, false, []); }
+      try { imported = await crypto.subtle.importKey("jwk", jwk, { name: "ECDH", namedCurve: "P-256" }, false, []); }
       catch { return fail(400, "invalid_key_agreement", "The ECDH public key is not a valid P-256 point"); }
       if (imported.type !== "public") return fail(400, "invalid_key_agreement", "Private key material is not accepted");
       const canonical = JSON.stringify({ kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y });
@@ -694,8 +835,6 @@ async function route(req: Request, env: Env): Promise<Response> {
       if (prior && prior !== fingerprint) return fail(409, "key_agreement_conflict", "This device already has a different ECDH key bound; explicit recovery is required");
       const updated = [...capabilities.filter(item => !item.startsWith("ecdh.p256.")), fingerprint];
       if (!isValidCapabilityList(updated)) return fail(409, "capability_limit", "The device capability list cannot accept the key binding");
-      // Commit the compare-and-swap and its audit record in one D1 transaction.
-      // The conditional INSERT prevents an audit row if the compare-and-swap did not match.
       const timestamp = now();
       let writes: D1Result[];
       try {
@@ -704,14 +843,236 @@ async function route(req: Request, env: Env): Promise<Response> {
             .bind(JSON.stringify(updated), device.device_id, account, rawCapabilities),
           env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,created_at) SELECT ?,?,?,?,? WHERE changes()=1")
             .bind(id(), account, device.device_id, "device.key_agreement.bound", timestamp),
+          env.DB.prepare("INSERT INTO device_key_agreement_public_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(account_id,device_id) DO UPDATE SET protocol=excluded.protocol,algorithm=excluded.algorithm,public_key_jwk=excluded.public_key_jwk,fingerprint=excluded.fingerprint,created_at=excluded.created_at,revoked_at=NULL WHERE device_key_agreement_public_keys.fingerprint=excluded.fingerprint")
+            .bind(account, device.device_id, x.protocol, x.algorithm, canonical, fingerprint, timestamp),
         ]);
       } catch {
-        // D1 batch failures roll back both writes; report the audit boundary as a server error.
-        return fail(500, "key_agreement_audit_failed", "Device key binding could not be audited safely");
+        return fail(500, "key_agreement_audit_failed", "Device key binding could not be stored and audited safely");
       }
       if (writes[0]?.meta.changes !== 1) return fail(409, "key_agreement_conflict", "The device key binding changed concurrently; retry after refreshing device state");
-      if (writes[1]?.meta.changes !== 1) return fail(500, "key_agreement_audit_failed", "Device key binding could not be audited safely");
+      if (writes[1]?.meta.changes !== 1 || writes[2]?.meta.changes !== 1) return fail(500, "key_agreement_audit_failed", "Device key binding could not be stored and audited safely");
       return json({ status: "bound", protocol: x.protocol, fingerprint });
+    }
+    const deviceAgreementRead = path.match(/^\/devices\/([A-Za-z0-9_-]{16,128})\/key-agreement$/);
+    if (deviceAgreementRead && req.method === "GET") {
+      const target = await env.DB.prepare("SELECT d.approval_status,d.revoked_at,k.public_key_jwk,k.fingerprint FROM devices d JOIN device_key_agreement_public_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id WHERE d.device_id=? AND d.account_id=?")
+        .bind(deviceAgreementRead[1], account).first<any>();
+      if (!target || target.revoked_at !== null) return fail(404, "not_found", "Device key agreement is unavailable");
+      if (target.approval_status === "rejected") return fail(409, "device_not_approved", "Rejected devices cannot receive memory keys");
+      return json({ device_id: deviceAgreementRead[1], public_key_jwk: JSON.parse(target.public_key_jwk), fingerprint: target.fingerprint });
+    }
+    if (path === "/memory/keys/initialize" && req.method === "POST") {
+      const x = await bodyJson<any>(req, env);
+      const version = x?.key_version;
+      if (version !== 1 || x?.recovery_confirmed !== true ||
+          !validMemoryKeyEnvelope(x?.envelope, account, device.device_id, version) ||
+          !validMemoryRecoveryEnvelope(x?.recovery_envelope, account, version)) {
+        return fail(400, "invalid_memory_key_setup", "First-device setup requires version 1, a device envelope, a recovery envelope, and explicit recovery confirmation");
+      }
+      const bound = await env.DB.prepare("SELECT fingerprint FROM device_key_agreement_public_keys WHERE account_id=? AND device_id=? AND revoked_at IS NULL")
+        .bind(account, device.device_id).first<{ fingerprint: string }>();
+      if (!bound) return fail(409, "device_key_agreement_required", "Bind this device's ECDH public key before initializing account memory");
+      const existing = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (existing) return fail(409, "memory_key_already_initialized", "Account memory key is already initialized; use the recovery or rotation flow");
+      const timestamp = now(), auditId = id();
+      let writes: D1Result[];
+      try {
+        writes = await env.DB.batch([
+          env.DB.prepare("INSERT INTO account_memory_keys(account_id,key_version,state,created_by_device_id,created_at,activated_at) VALUES(?,1,'active',?,?,?)")
+            .bind(account, device.device_id, timestamp, timestamp),
+          env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,1,?,?,?,?,?,?,?,?)")
+            .bind(account, device.device_id, x.envelope.protocol, x.envelope.algorithm, JSON.stringify(x.envelope.ephemeral_public_key_jwk), x.envelope.hkdf_salt, b64u(x.envelope.nonce), b64u(x.envelope.ciphertext), device.device_id, timestamp),
+          env.DB.prepare("INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,user_confirmed_at,created_at) VALUES(?,1,?,?,?,?,?,?)")
+            .bind(account, x.recovery_envelope.protocol, x.recovery_envelope.algorithm, b64u(x.recovery_envelope.nonce), b64u(x.recovery_envelope.ciphertext), timestamp, timestamp),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)")
+            .bind(auditId, account, device.device_id, "memory.key.initialized", JSON.stringify({ key_version: 1, recovery_confirmed: true }), timestamp),
+        ]);
+      } catch {
+        return fail(409, "memory_key_initialization_conflict", "Account memory key setup could not be committed; refresh state before retrying");
+      }
+      if (writes.some(result => result.meta.changes !== 1)) return fail(500, "memory_key_initialization_failed", "Account memory key setup was not fully committed");
+      return json({ status: "initialized", key_version: 1, recovery_confirmed: true }, 201);
+    }
+    if (path === "/memory/keys" && req.method === "GET") {
+      const requestedVersion = new URL(req.url).searchParams.get("version");
+      const active = requestedVersion && /^\d+$/.test(requestedVersion)
+        ? await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=? AND state IN ('active','rotating')")
+            .bind(account, Number(requestedVersion)).first<{ key_version: number; state: string }>()
+        : await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND state IN ('active','rotating') ORDER BY key_version DESC LIMIT 1")
+            .bind(account).first<{ key_version: number; state: string }>();
+      if (!active) return requestedVersion
+        ? fail(404,"memory_key_version_unavailable","The requested memory-key version is retired or unavailable")
+        : json({ initialized: false, key_version: null, state: "uninitialized", envelope: null });
+      const envelope = await env.DB.prepare("SELECT protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=? AND revoked_at IS NULL")
+        .bind(account, device.device_id, active.key_version).first<any>();
+      if (!envelope) return fail(404, "memory_key_envelope_missing", "No memory key envelope is available for this device and version");
+      return json({ initialized: true, key_version: active.key_version, state: active.state, envelope: {
+        protocol: envelope.protocol, algorithm: envelope.algorithm, account_id: account,
+        recipient_device_id: device.device_id, key_version: active.key_version,
+        ephemeral_public_key_jwk: JSON.parse(envelope.ephemeral_public_key_jwk),
+        hkdf_salt: envelope.hkdf_salt, nonce: encodeBytesBase64Url(new Uint8Array(envelope.nonce)),
+        ciphertext: encodeBytesBase64Url(new Uint8Array(envelope.ciphertext)),
+      }});
+    }
+    if (path === "/memory/keys/recovery" && req.method === "GET") {
+      const recovery = await env.DB.prepare("SELECT r.protocol,r.algorithm,r.nonce,r.ciphertext,r.key_version FROM memory_key_recovery_envelopes r JOIN account_memory_keys k ON k.account_id=r.account_id AND k.key_version=r.key_version WHERE r.account_id=? AND k.state IN ('active','rotating') ORDER BY r.key_version DESC LIMIT 1")
+        .bind(account).first<any>();
+      if (!recovery) return fail(404, "memory_recovery_unavailable", "No active memory recovery package is available");
+      return json({ protocol: recovery.protocol, algorithm: recovery.algorithm, account_id: account, key_version: recovery.key_version,
+        nonce: encodeBytesBase64Url(new Uint8Array(recovery.nonce)), ciphertext: encodeBytesBase64Url(new Uint8Array(recovery.ciphertext)) });
+    }
+    if (path === "/memory/keys/rotation/start" && req.method === "POST") {
+      const x = await bodyJson<any>(req, env);
+      const latestKey = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (!latestKey || latestKey.state !== "rotating") return fail(409,"memory_rotation_not_required","A revoked-device rotation is not pending");
+      const priorRotation = latestKey.key_version > 1
+        ? await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+            .bind(account,latestKey.key_version-1).first<{ key_version: number; state: string }>()
+        : null;
+      const existingRotation = priorRotation?.state === "rotating";
+      const oldVersion = existingRotation ? latestKey.key_version-1 : latestKey.key_version;
+      const newVersion = existingRotation ? latestKey.key_version : latestKey.key_version+1;
+      if (x?.key_version !== newVersion || x?.recovery_confirmed !== true ||
+          !validMemoryRecoveryEnvelope(x?.recovery_envelope,account,newVersion) ||
+          !Array.isArray(x?.envelopes) || x.envelopes.length < 1 || x.envelopes.length > 32) {
+        return fail(400,"invalid_memory_rotation_setup","Rotation requires the next key version, a confirmed recovery envelope, and envelopes for all trusted devices");
+      }
+      const pending = await env.DB.prepare("SELECT COUNT(*) AS count FROM memory_records m WHERE m.account_id=? AND m.revision=(SELECT MAX(h.revision) FROM memory_records h WHERE h.account_id=m.account_id AND h.memory_id=m.memory_id) AND m.trust_state='pending'")
+        .bind(account).first<{ count: number }>();
+      if ((pending?.count || 0) > 0) return fail(409,"pending_memories_must_be_resolved","Approve or reject all pending memory revisions before rotating the account key");
+      const trusted = await env.DB.prepare("SELECT d.device_id,k.fingerprint FROM devices d LEFT JOIN device_key_agreement_public_keys k ON k.account_id=d.account_id AND k.device_id=d.device_id AND k.revoked_at IS NULL WHERE d.account_id=? AND d.approval_status='approved' AND d.revoked_at IS NULL")
+        .bind(account).all<{ device_id: string; fingerprint: string | null }>();
+      const trustedIds = trusted.results.map(row=>row.device_id).sort();
+      const suppliedIds = x.envelopes.map((item:any)=>item?.recipient_device_id).sort();
+      if (trusted.results.some(row=>!row.fingerprint) || trustedIds.length !== suppliedIds.length ||
+          trustedIds.some((id:string,index:number)=>id!==suppliedIds[index]) || !trustedIds.includes(device.device_id)) {
+        return fail(409,"rotation_device_set_changed","Rotation envelopes must cover every active approved device exactly once");
+      }
+      for (const item of x.envelopes) {
+        if (!validMemoryKeyEnvelope(item?.envelope,account,item.recipient_device_id,newVersion))
+          return fail(400,"invalid_memory_key_envelope","A rotation envelope is malformed or bound to the wrong device");
+      }
+      const timestamp=now();
+      const statements = [
+        env.DB.prepare("INSERT INTO account_memory_keys(account_id,key_version,state,created_by_device_id,created_at) VALUES(?,?,'rotating',?,?) ON CONFLICT(account_id,key_version) DO NOTHING")
+          .bind(account,newVersion,device.device_id,timestamp),
+      ];
+      for (const item of x.envelopes) statements.push(
+        env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,recipient_device_id,key_version) DO UPDATE SET protocol=excluded.protocol,algorithm=excluded.algorithm,ephemeral_public_key_jwk=excluded.ephemeral_public_key_jwk,hkdf_salt=excluded.hkdf_salt,nonce=excluded.nonce,ciphertext=excluded.ciphertext,created_by_device_id=excluded.created_by_device_id,created_at=excluded.created_at,revoked_at=NULL")
+          .bind(account,item.recipient_device_id,newVersion,item.envelope.protocol,item.envelope.algorithm,JSON.stringify(item.envelope.ephemeral_public_key_jwk),item.envelope.hkdf_salt,b64u(item.envelope.nonce),b64u(item.envelope.ciphertext),device.device_id,timestamp),
+      );
+      statements.push(
+        env.DB.prepare("INSERT INTO memory_key_recovery_envelopes(account_id,key_version,protocol,algorithm,nonce,ciphertext,user_confirmed_at,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(account_id,key_version) DO UPDATE SET protocol=excluded.protocol,algorithm=excluded.algorithm,nonce=excluded.nonce,ciphertext=excluded.ciphertext,user_confirmed_at=excluded.user_confirmed_at,created_at=excluded.created_at")
+          .bind(account,newVersion,x.recovery_envelope.protocol,x.recovery_envelope.algorithm,b64u(x.recovery_envelope.nonce),b64u(x.recovery_envelope.ciphertext),timestamp,timestamp),
+        env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)")
+          .bind(id(),account,device.device_id,"memory.key.rotation.started",JSON.stringify({from_key_version:oldVersion,to_key_version:newVersion,trusted_device_count:trustedIds.length}),timestamp),
+      );
+      try { await env.DB.batch(statements); }
+      catch { return fail(409,"memory_rotation_setup_conflict","Rotation setup could not be committed; refresh key and device state before retrying"); }
+      return json({status:"rotating",from_key_version:oldVersion,key_version:newVersion,trusted_device_count:trustedIds.length},202);
+    }
+    if (path === "/memory/keys/rotation/item" && req.method === "POST") {
+      const x = await bodyJson<any>(req,env);
+      if (typeof x?.memory_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(x.memory_id) ||
+          !Number.isSafeInteger(x.expected_revision) || x.expected_revision < 1 ||
+          !Number.isSafeInteger(x.key_version) || x.key_version < 2 ||
+          !validCipher({memory_id:x.memory_id,payload_ciphertext:x.payload_ciphertext,payload_nonce:x.payload_nonce,key_version:x.key_version})) {
+        return fail(400,"invalid_rotation_memory","A valid approved-memory ciphertext and expected revision are required");
+      }
+      const current = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{key_version:number;state:string}>();
+      const old = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+        .bind(account,x.key_version-1).first<{key_version:number;state:string}>();
+      if (!current || current.key_version!==x.key_version || current.state!=="rotating" || old?.state!=="rotating")
+        return fail(409,"memory_rotation_not_active","The requested key version is not the active rotation target");
+      const latest = await env.DB.prepare("SELECT revision,trust_state,key_version FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision DESC LIMIT 1")
+        .bind(account,x.memory_id).first<{revision:number;trust_state:string;key_version:number}>();
+      if (latest?.trust_state==="approved" && latest.key_version===x.key_version)
+        return json({status:"already_rotated",memory_id:x.memory_id,revision:latest.revision,key_version:x.key_version});
+      if (!latest || latest.trust_state!=="approved" || latest.key_version!==x.key_version-1)
+        return fail(409,"memory_rotation_source_changed","Only the latest approved revision encrypted with the previous key can be rotated");
+      if (latest.revision!==x.expected_revision)
+        return fail(409,"revision_conflict","Memory changed during key rotation; refresh the latest revision and retry");
+      const timestamp=now();
+      let writes:D1Result[];
+      try {
+        writes=await env.DB.batch([
+          env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?,?,?,'approved',?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memory_records WHERE account_id=? AND memory_id=? AND revision=? AND trust_state='approved' AND key_version=?)")
+            .bind(x.memory_id,latest.revision+1,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,"key_rotation",timestamp,timestamp,account,x.memory_id,latest.revision,x.key_version-1),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1")
+            .bind(id(),account,device.device_id,"memory.key.rotation.item",JSON.stringify({memory_id:x.memory_id,revision:latest.revision+1,key_version:x.key_version}),timestamp),
+        ]);
+      } catch { return fail(409,"memory_rotation_item_conflict","Memory rotation item conflicted; refresh and retry"); }
+      if (writes[0]?.meta.changes!==1 || writes[1]?.meta.changes!==1)
+        return fail(409,"memory_rotation_item_conflict","Memory changed during rotation; refresh and retry");
+      return json({status:"rotated",memory_id:x.memory_id,revision:latest.revision+1,key_version:x.key_version},201);
+    }
+    if (path === "/memory/keys/rotation/finalize" && req.method === "POST") {
+      const x = await bodyJson<any>(req,env);
+      if (!Number.isSafeInteger(x?.key_version) || x.key_version<2)
+        return fail(400,"invalid_memory_rotation","A valid rotation key version is required");
+      const newKey=await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+        .bind(account,x.key_version).first<{key_version:number;state:string}>();
+      const oldKey=await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? AND key_version=?")
+        .bind(account,x.key_version-1).first<{key_version:number;state:string}>();
+      if (!newKey || newKey.state!=="rotating" || oldKey?.state!=="rotating")
+        return fail(409,"memory_rotation_not_active","The requested key version is not awaiting finalization");
+      const pending=await env.DB.prepare("SELECT COUNT(*) AS count FROM memory_records m WHERE m.account_id=? AND m.revision=(SELECT MAX(h.revision) FROM memory_records h WHERE h.account_id=m.account_id AND h.memory_id=m.memory_id) AND m.trust_state='pending'")
+        .bind(account).first<{count:number}>();
+      if ((pending?.count||0)>0) return fail(409,"pending_memories_must_be_resolved","Pending memory revisions must be resolved before rotation finalization");
+      const remaining=await env.DB.prepare("SELECT COUNT(*) AS count FROM memory_records m WHERE m.account_id=? AND m.revision=(SELECT MAX(h.revision) FROM memory_records h WHERE h.account_id=m.account_id AND h.memory_id=m.memory_id) AND m.trust_state='approved' AND m.key_version<>?")
+        .bind(account,x.key_version).first<{count:number}>();
+      if ((remaining?.count||0)>0) return json({status:"rotating",key_version:x.key_version,remaining:remaining?.count||0},202);
+      const timestamp=now();
+      let writes:D1Result[];
+      try {
+        writes=await env.DB.batch([
+          env.DB.prepare("UPDATE account_memory_keys SET state='retired',retired_at=? WHERE account_id=? AND key_version=? AND state='rotating'")
+            .bind(timestamp,account,x.key_version-1),
+          env.DB.prepare("UPDATE account_memory_keys SET state='active',activated_at=? WHERE account_id=? AND key_version=? AND state='rotating'")
+            .bind(timestamp,account,x.key_version),
+          env.DB.prepare("UPDATE memory_key_envelopes SET revoked_at=? WHERE account_id=? AND key_version=? AND revoked_at IS NULL")
+            .bind(timestamp,account,x.key_version-1),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) VALUES(?,?,?,?,?,?)")
+            .bind(id(),account,device.device_id,"memory.key.rotation.completed",JSON.stringify({from_key_version:x.key_version-1,to_key_version:x.key_version}),timestamp),
+        ]);
+      } catch { return fail(500,"memory_rotation_finalize_failed","Memory-key rotation could not be finalized safely"); }
+      if (writes.some(result=>result.meta.changes!==1)) return fail(500,"memory_rotation_finalize_failed","Memory-key rotation finalization was incomplete");
+      return json({status:"active",key_version:x.key_version});
+    }
+    if (path === "/memory/keys/envelopes" && req.method === "POST") {
+      const x = await bodyJson<any>(req, env);
+      const targetId = x?.recipient_device_id;
+      const version = x?.key_version;
+      if (typeof targetId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(targetId) ||
+          !Number.isSafeInteger(version) || version < 1 ||
+          !validMemoryKeyEnvelope(x?.envelope, account, targetId, version)) {
+        return fail(400, "invalid_memory_key_envelope", "A valid recipient-bound account memory key envelope is required");
+      }
+      const active = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (!active || active.state !== "active" || active.key_version !== version) return fail(409, "memory_key_rotation_required", "Only the current active memory key version can be distributed");
+      const recipient = await env.DB.prepare("SELECT approval_status,revoked_at FROM devices WHERE account_id=? AND device_id=?")
+        .bind(account, targetId).first<{ approval_status: string; revoked_at: number | null }>();
+      if (!recipient || recipient.revoked_at !== null || recipient.approval_status !== "approved") return fail(403, "recipient_not_trusted", "Memory keys can only be distributed to an approved, active device");
+      const recipientKey = await env.DB.prepare("SELECT fingerprint FROM device_key_agreement_public_keys WHERE account_id=? AND device_id=? AND revoked_at IS NULL")
+        .bind(account, targetId).first<{ fingerprint: string }>();
+      if (!recipientKey) return fail(409, "recipient_key_missing", "The recipient device has no active ECDH key binding");
+      const timestamp = now();
+      try {
+        const writes = await env.DB.batch([
+          env.DB.prepare("INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,recipient_device_id,key_version) DO UPDATE SET protocol=excluded.protocol,algorithm=excluded.algorithm,ephemeral_public_key_jwk=excluded.ephemeral_public_key_jwk,hkdf_salt=excluded.hkdf_salt,nonce=excluded.nonce,ciphertext=excluded.ciphertext,created_by_device_id=excluded.created_by_device_id,created_at=excluded.created_at,revoked_at=NULL")
+            .bind(account, targetId, version, x.envelope.protocol, x.envelope.algorithm, JSON.stringify(x.envelope.ephemeral_public_key_jwk), x.envelope.hkdf_salt, b64u(x.envelope.nonce), b64u(x.envelope.ciphertext), device.device_id, timestamp),
+          env.DB.prepare("INSERT INTO audit_events(event_id,account_id,device_id,event_type,event_metadata_json,created_at) SELECT ?,?,?,?,?,? WHERE changes()=1")
+            .bind(id(), account, device.device_id, "memory.key.envelope_distributed", JSON.stringify({ recipient_device_id: targetId, key_version: version }), timestamp),
+        ]);
+        if (writes[0]?.meta.changes !== 1 || writes[1]?.meta.changes !== 1) return fail(409, "memory_key_envelope_conflict", "Envelope distribution was not committed and audited");
+      } catch {
+        return fail(409, "memory_key_envelope_conflict", "Envelope distribution conflicted; refresh device and key state");
+      }
+      return json({ status: "distributed", recipient_device_id: targetId, key_version: version }, 201);
     }
     if (path === "/memory" && req.method === "GET") {
       const token = url.searchParams.get("cursor");
@@ -732,24 +1093,42 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/memory" && req.method === "POST") {
       const x = await bodyJson<any>(req,env);
       if (!validCipher(x) || typeof x.memory_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(x.memory_id)) return fail(400,"invalid_memory","Invalid encrypted memory payload");
+      const activeMemoryKey = await env.DB.prepare("SELECT key_version,state FROM account_memory_keys WHERE account_id=? ORDER BY key_version DESC LIMIT 1")
+        .bind(account).first<{ key_version: number; state: string }>();
+      if (activeMemoryKey && (activeMemoryKey.state !== "active" || activeMemoryKey.key_version !== x.key_version))
+        return fail(423, "memory_key_rotation_required", "Account memory key is rotating or the payload uses a stale key version");
       const t=now();
       const sourceKind=String(x.source_kind || "user").slice(0,40);
+      const expectedRevision=x.expected_revision;
+      if(expectedRevision!==undefined&&(!Number.isSafeInteger(expectedRevision)||expectedRevision<0))
+        return fail(400,"invalid_revision","expected_revision must be a non-negative safe integer");
       const idempotencyKey=req.headers.get("idempotency-key")||"";
       if(idempotencyKey){
         if(!/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey))return fail(400,"idempotency_required","A valid Idempotency-Key is required");
-        const requestHash=await sha256Hex(JSON.stringify({memory_id:x.memory_id,payload_ciphertext:x.payload_ciphertext,payload_nonce:x.payload_nonce,key_version:x.key_version,source_kind:sourceKind}));
+        const requestHash=await sha256Hex(JSON.stringify({memory_id:x.memory_id,payload_ciphertext:x.payload_ciphertext,payload_nonce:x.payload_nonce,key_version:x.key_version,source_kind:sourceKind,expected_revision:expectedRevision??null}));
         const findPrior=async()=>env.DB.prepare("SELECT i.memory_id,i.revision,i.request_hash,m.trust_state,m.created_at,m.updated_at FROM memory_write_idempotency i JOIN memory_records m ON m.account_id=i.account_id AND m.memory_id=i.memory_id AND m.revision=i.revision WHERE i.account_id=? AND i.idempotency_key=?").bind(account,idempotencyKey).first<any>();
         const prior=await findPrior();
         if(prior){
           if(prior.memory_id!==x.memory_id||prior.request_hash!==requestHash)return fail(409,"idempotency_conflict","Idempotency-Key was already used for a different memory payload");
           return json({memory_id:prior.memory_id,revision:prior.revision,trust_state:prior.trust_state,created_at:prior.created_at,updated_at:prior.updated_at},200);
         }
+        const latestMemory=await env.DB.prepare("SELECT trust_state FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision DESC LIMIT 1")
+          .bind(account,x.memory_id).first<{trust_state:string}>();
+        if(latestMemory?.trust_state==="deleted")return fail(409,"memory_deleted","A deleted memory ID cannot be reused; create a new memory ID");
         try{
           await env.DB.batch([
-            env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?, COALESCE(MAX(revision),0)+1, ?, 'pending', ?, ?, ?, ?, ?, ?, ? FROM memory_records WHERE account_id=? AND memory_id=?")
-              .bind(x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id),
-            env.DB.prepare("INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=?")
-              .bind(account,idempotencyKey,x.memory_id,requestHash,t,account,x.memory_id),
+            env.DB.prepare(expectedRevision===undefined
+              ? "INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?, COALESCE(MAX(revision),0)+1, ?, 'pending', ?, ?, ?, ?, ?, ?, ? FROM memory_records WHERE account_id=? AND memory_id=?"
+              : "INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?, COALESCE(MAX(revision),0)+1, ?, 'pending', ?, ?, ?, ?, ?, ?, ? FROM memory_records WHERE account_id=? AND memory_id=? HAVING COALESCE(MAX(revision),0)=?")
+              .bind(...(expectedRevision===undefined
+                ? [x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id]
+                : [x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id,expectedRevision])),
+            env.DB.prepare(expectedRevision===undefined
+              ? "INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=? AND changes()=1"
+              : "INSERT INTO memory_write_idempotency(account_id,idempotency_key,memory_id,revision,request_hash,created_at) SELECT ?,?,?,MAX(revision),?,? FROM memory_records WHERE account_id=? AND memory_id=? AND changes()=1 HAVING MAX(revision)=?")
+              .bind(...(expectedRevision===undefined
+                ? [account,idempotencyKey,x.memory_id,requestHash,t,account,x.memory_id]
+                : [account,idempotencyKey,x.memory_id,requestHash,t,account,x.memory_id,expectedRevision+1])),
           ]);
         }catch{
           const raced=await findPrior();
@@ -762,15 +1141,22 @@ async function route(req: Request, env: Env): Promise<Response> {
         if(!saved)return fail(409,"revision_conflict","Memory revision could not be allocated; retry the request");
         return json({memory_id:saved.memory_id,revision:saved.revision,trust_state:saved.trust_state,created_at:saved.created_at,updated_at:saved.updated_at},201);
       }
-      const inserted=await env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?, COALESCE(MAX(revision),0)+1, ?, 'pending', ?, ?, ?, ?, ?, ?, ? FROM memory_records WHERE account_id=? AND memory_id=? RETURNING revision")
-        .bind(x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id).first<{revision:number}>();
-      const first=inserted || await env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,1,?,'pending',?,?,?,?,?,?,?) RETURNING revision")
-        .bind(x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t).first<{revision:number}>();
+      const inserted=await env.DB.prepare(expectedRevision===undefined
+        ? "INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?, COALESCE(MAX(revision),0)+1, ?, 'pending', ?, ?, ?, ?, ?, ?, ? FROM memory_records WHERE account_id=? AND memory_id=? RETURNING revision"
+        : "INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) SELECT ?, COALESCE(MAX(revision),0)+1, ?, 'pending', ?, ?, ?, ?, ?, ?, ? FROM memory_records WHERE account_id=? AND memory_id=? HAVING COALESCE(MAX(revision),0)=? RETURNING revision")
+        .bind(...(expectedRevision===undefined
+          ? [x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id]
+          : [x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t,account,x.memory_id,expectedRevision])).first<{revision:number}>();
+      const first=expectedRevision===undefined ? (inserted || await env.DB.prepare("INSERT INTO memory_records(memory_id,revision,account_id,trust_state,payload_ciphertext,payload_nonce,key_version,source_device_id,source_kind,created_at,updated_at) VALUES(?,1,?,'pending',?,?,?,?,?,?,?) RETURNING revision")
+        .bind(x.memory_id,account,b64u(x.payload_ciphertext),b64u(x.payload_nonce),x.key_version,device.device_id,sourceKind,t,t).first<{revision:number}>()) : inserted;
       if (!first) return fail(409,"revision_conflict","Memory revision could not be allocated; retry the request");
       return json({memory_id:x.memory_id,revision:first.revision,trust_state:"pending",created_at:t,updated_at:t},201);
     }
     const approve = path.match(/^\/memory\/([A-Za-z0-9_-]{1,128})\/approve$/);
     if (approve && req.method === "POST") {
+      const rotationKeys=await env.DB.prepare("SELECT COUNT(*) AS count FROM account_memory_keys WHERE account_id=? AND state='rotating'")
+        .bind(account).first<{count:number}>();
+      if ((rotationKeys?.count||0)>1) return fail(423,"memory_key_rotation_in_progress","Memory review is paused while account key rotation is running");
       const expected=Number((req.headers.get("if-match")||"").replaceAll('"',""));
       if (!Number.isInteger(expected) || expected < 1) return fail(428,"precondition_required","If-Match revision is required");
       const t=now();
@@ -781,6 +1167,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     const reject = path.match(/^\/memory\/([A-Za-z0-9_-]{1,128})\/reject$/);
     if (reject && req.method === "POST") {
+      const rotationKeys=await env.DB.prepare("SELECT COUNT(*) AS count FROM account_memory_keys WHERE account_id=? AND state='rotating'")
+        .bind(account).first<{count:number}>();
+      if ((rotationKeys?.count||0)>1) return fail(423,"memory_key_rotation_in_progress","Memory review is paused while account key rotation is running");
       const expected=Number((req.headers.get("if-match")||"").replaceAll('"',""));
       if (!Number.isInteger(expected) || expected < 1) return fail(428,"precondition_required","If-Match revision is required");
       const t=now();
@@ -791,6 +1180,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     const remove = path.match(/^\/memory\/([A-Za-z0-9_-]{1,128})$/);
     if (remove && req.method === "DELETE") {
+      const rotationKeys=await env.DB.prepare("SELECT COUNT(*) AS count FROM account_memory_keys WHERE account_id=? AND state='rotating'")
+        .bind(account).first<{count:number}>();
+      if ((rotationKeys?.count||0)>1) return fail(423,"memory_key_rotation_in_progress","Memory deletion is paused while account key rotation is running");
       const expected=Number((req.headers.get("if-match")||"").replaceAll('"',""));
       if (!Number.isInteger(expected) || expected < 1) return fail(428,"precondition_required","If-Match revision is required");
       const latest=await env.DB.prepare("SELECT MAX(revision) AS revision FROM memory_records WHERE account_id=? AND memory_id=?").bind(account,remove[1]).first<{revision:number}>();
@@ -971,6 +1363,9 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
   if (!Array.isArray(x.messages) || x.messages.length<1 || x.messages.length>100) return fail(400,"invalid_messages","messages must contain 1–100 entries");
   if (x.model !== undefined && typeof x.model !== "string") return fail(400,"invalid_model","model must be a string");
   if (x.allow_fallback !== undefined && typeof x.allow_fallback !== "boolean") return fail(400,"invalid_fallback_policy","allow_fallback must be a boolean");
+  if (x.neo_memory_opt_in !== undefined && typeof x.neo_memory_opt_in !== "boolean") return fail(400,"invalid_memory_opt_in","neo_memory_opt_in must be a boolean");
+  if (x.neo_memory_opt_in === true && env.MEMORY_PROVIDER_OPT_IN !== "true")
+    return fail(403,"memory_provider_opt_in_required","Approved memory cannot be forwarded to a model provider until the owner enables the reviewed provider privacy policy");
   const geminiFreeTier = env.MODEL_PROVIDER_MODE === "gemini-free-tier";
   if (geminiFreeTier) {
     const configurationError = geminiFreeTierConfigurationError(env);
@@ -1014,6 +1409,7 @@ async function modelRoute(req:Request,env:Env,account:string):Promise<Response>{
       const started=Date.now();
       const forwarded:Record<string,unknown>={...x,model:p.name,stream:false};
       delete forwarded.allow_fallback;
+      delete forwarded.neo_memory_opt_in;
       if(Object.prototype.hasOwnProperty.call(x,"max_completion_tokens")){
         forwarded.max_completion_tokens=requestedOutput;
         delete forwarded.max_tokens;

@@ -1,9 +1,12 @@
 package com.neo.client
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.view.Gravity
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -35,6 +38,8 @@ class NeoTestActivity : Activity() {
     private lateinit var output: TextView
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val googleIdTokenStore = NeoGoogleIdTokenStore()
+    private val recoveryFlow = NeoAndroidRecoveryFlow()
+    private var localRecoveryPreview: NeoAndroidRecoveryFlow.RecoveryPreview? = null
     private val credentialManager by lazy { CredentialManager.create(this) }
     private var session: NeoSessionController? = null
     private var connectedClient: NeoAndroidClient? = null
@@ -49,7 +54,7 @@ class NeoTestActivity : Activity() {
             text = "NEO Android device checks"; textSize = 24f
         })
         content.addView(TextView(this).apply {
-            text = "Local diagnostics use synthetic ciphertext. Google sign-in tests disposable staging; it does not enable paid AI inference."
+            text = "Local diagnostics use synthetic ciphertext. Recovery and pairing exercises below are offline-only. Google sign-in tests disposable staging; no cloud memory writes are enabled."
             textSize = 14f; setPadding(0, 12, 0, 20)
         })
         output = TextView(this).apply { text = "Ready. Run the checks below."; textSize = 14f; setTextIsSelectable(true); setPadding(0, 16, 0, 16) }
@@ -60,6 +65,10 @@ class NeoTestActivity : Activity() {
         content.addView(actionButton("5. Sign in with Google and enrol this device") { signInAndConnect() })
         content.addView(actionButton("6. Refresh approval status") { refreshApproval() })
         content.addView(actionButton("7. Sign out and clear in-memory session") { signOut() })
+        content.addView(actionButton("8. Prepare local recovery key (offline)") { prepareLocalRecovery() })
+        content.addView(actionButton("9. Verify saved recovery key (offline)") { verifyLocalRecovery() })
+        content.addView(actionButton("10. Validate browser pairing payload (offline)") { validatePairingPayload() })
+        content.addView(actionButton("11. Show pending pairing payload") { showPendingPairingPayload() })
         content.addView(output)
         setContentView(ScrollView(this).apply { addView(content) })
     }
@@ -152,6 +161,134 @@ class NeoTestActivity : Activity() {
             try { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
             catch (_: Exception) { /* Local sign-out remains complete; next sign-in is explicit. */ }
         }
+    }
+
+
+    /**
+     * Local-only recovery rehearsal. It deliberately does not call the Worker,
+     * persist the recovery key, initialize AMK remotely, or write cloud memory.
+     */
+    private fun prepareLocalRecovery() {
+        val preview = recoveryFlow.prepare("google:neo-android-local-recovery-test", 1)
+        localRecoveryPreview = preview
+        val keyView = TextView(this).apply {
+            text = preview.recoveryKeyForDisplay()
+            textSize = 16f
+            setTextIsSelectable(true)
+            setPadding(24, 24, 24, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Save your recovery key")
+            .setMessage("Synthetic offline test only. Write this key down and keep it private. It is not uploaded or stored by this app.")
+            .setView(keyView)
+            .setPositiveButton("I saved it") { _, _ ->
+                confirmSavedRecoveryKey(preview)
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                localRecoveryPreview = null
+                output.text = "Local recovery rehearsal cancelled. No key was stored or uploaded."
+            }
+            .show()
+    }
+
+    private fun confirmSavedRecoveryKey(preview: NeoAndroidRecoveryFlow.RecoveryPreview) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(true)
+            hint = "Re-enter the recovery key you saved"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Confirm saved recovery key")
+            .setMessage("Re-enter the key from your saved copy. NEO will compare it locally; the key is never uploaded.")
+            .setView(input)
+            .setPositiveButton("Confirm saved key") { _, _ ->
+                try {
+                    recoveryFlow.verifySavedKey(preview, input.text.toString().trim())
+                    output.text = "PASS — the key you re-entered decrypts the local test envelope. No network request or cloud write occurred."
+                } catch (_: Exception) {
+                    output.text = "FAIL — the re-entered key did not authenticate this local test envelope."
+                } finally {
+                    input.text?.clear()
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                input.text?.clear()
+                output.text = "Recovery-key confirmation cancelled. No cloud write occurred."
+            }
+            .show()
+    }
+
+    private fun verifyLocalRecovery() {
+        val preview = localRecoveryPreview
+        if (preview == null) {
+            output.text = "Prepare a local recovery key first. This exercise uses synthetic data only."
+            return
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(true)
+            hint = "Paste the saved recovery key"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Verify recovery key")
+            .setMessage("The key is checked locally against the synthetic encrypted envelope. It is never sent to NEO.")
+            .setView(input)
+            .setPositiveButton("Verify") { _, _ ->
+                try {
+                    recoveryFlow.verifySavedKey(preview, input.text.toString().trim())
+                    output.text = "PASS — recovery key decrypted the matching local test envelope. No network request or cloud write occurred."
+                } catch (_: Exception) {
+                    output.text = "FAIL — recovery key did not authenticate this local test envelope."
+                } finally {
+                    input.text?.clear()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showPendingPairingPayload() {
+        val payload = connectedClient?.pendingPairingPayload()
+        if (payload == null) {
+            output.text = "No pending one-use pairing payload is available. Enrol or refresh a pending device first."
+            return
+        }
+        val payloadView = TextView(this).apply {
+            text = payload.toString()
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(24, 24, 24, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("One-use device pairing payload")
+            .setMessage("Transfer this payload only to the trusted device you intend to approve. The challenge expires after five minutes and can be consumed once. Do not send it in chat or save it in logs.")
+            .setView(payloadView)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun validatePairingPayload() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            hint = "Paste the browser pairing payload JSON"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Validate browser pairing payload")
+            .setMessage("Offline format check only. This does not approve a device or contact the Worker. The server still enforces expiry and one-use challenge consumption.")
+            .setView(input)
+            .setPositiveButton("Validate") { _, _ ->
+                try {
+                    val payload = recoveryFlow.parsePairingPayload(input.text.toString())
+                    output.text = "PASS — pairing payload format is valid.\\nPending device: ${payload.deviceId}\\nChallenge ID: ${payload.challengeId}\\nChallenge secret: not displayed or logged.\\nNo device approval request was sent."
+                } catch (_: Exception) {
+                    output.text = "FAIL — malformed pairing payload. Nothing was sent to the Worker."
+                } finally {
+                    input.text?.clear()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun checkIdentity() {

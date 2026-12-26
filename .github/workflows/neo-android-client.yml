@@ -1,7 +1,7 @@
 name: NEO Android client harness
 on:
   pull_request:
-    branches: [main]
+    branches: [main, neo/gemini-free-tier-staging]
     paths:
       - "infra/cloudflare/clients/android/**"
       - "infra/cloudflare/clients/android-test-harness/**"

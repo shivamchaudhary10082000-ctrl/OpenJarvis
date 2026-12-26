@@ -1,63 +1,77 @@
 # NEO disposable D1 backup and recovery runbook
 
-Status as of 2026-11-29: **real staging backup and restore are blocked; no NEO migrations have been applied to the remote database.**
+## Current verified state — 2026-12-25
 
-## Scope and protected resources
+- Source D1: `neo-staging-db`, UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
+- Recovery D1: `neo-staging-recovery-test`, UUID `a426343d-7c85-4441-a46a-7b7cead38ceb`.
+- Remote application schema baseline: migrations 0001–0013 are applied; migration 0014 is code-only and has not been applied.
+- The prior encrypted backup run `50512473025` and restore were verified against older baseline `46281250413`. They are preserved as historical evidence but are NOT current migration authorization.
+- Current attestation is deliberately `RESTORE_VERIFIED=NO`, with required baseline run `50567111870`. A fresh backup and independent restore are required.
+- `D1_BACKUP_EXECUTION_APPROVAL.txt` remains `NO`; `D1_MIGRATION_APPROVAL.txt` remains `PREFLIGHT_ONLY`.
+- No remote D1 write, migration, deployment, or merge has been performed by this recovery work.
 
-- Source: disposable Cloudflare D1 database `neo-staging-db`, UUID `dd4c03d6-a286-4ac9-abbc-8f162b692acc`.
-- Recovery must use a separate disposable D1 database and a separate credential. Never restore over the source database.
-- The repository is public. Never place plaintext SQL, database rows, credentials, signed URLs, private keys, or unencrypted backups in repository files, commits, issues, pull requests, logs, or public Actions artifacts.
-- The age private key remains owner-held/offline. Only its public age recipient may be stored as a GitHub Actions variable. Never put the private key in GitHub secrets, the repository, a runner, an artifact, or chat. The backup/recovery path uses encrypted GitHub Actions artifacts and an owner-local restore script; it has no R2 dependency.
+## Security boundary
 
-## Latest read-only preflight evidence
+The repository is public. Never put plaintext SQL, database rows, credentials, signed URLs, private keys, or unencrypted backups in repository files, commits, issues, pull requests, logs, public artifacts, or chat.
 
-Workflow run [#45910522233](https://github.com/shivamchaudhary10082000-ctrl/OpenJarvis/actions/runs/45910522233), job `140217498701`, completed successfully:
+The age private identity must remain on the owner's device. The backup workflow encrypts SQL using only the public age recipient before artifact upload. The private identity is never required by GitHub Actions.
 
-1. Confirmed the D1 UUID matches the hard-coded disposable target.
-2. Retrieved a D1 Time Travel bookmark.
-3. Exported SQL to the ephemeral runner; Wrangler output was redirected so its short-lived signed download URL was not written to public logs.
-4. Inspected the remote migration list at that time: **migrations 0001–0011 were pending**.
-5. Skipped encrypted artifact backup and all schema writes. No remote migration was applied.
-6. `infra/cloudflare/D1_MIGRATION_APPROVAL.txt` was `NO`.
+**Important credential limitation:** the available Cloudflare D1 API token model for this account has been observed to grant account-wide D1 permissions rather than a single-database scope. Do not describe such a token as database-scoped. Do not create or use a broad account-wide D1 Write token merely to make this workflow pass. The owner-local restore script needs remote write access to the separate recovery D1; until an appropriately isolated Cloudflare account or genuinely restricted credential is available, stop before remote restore. Offline decryption and SQLite checks may be performed locally, but they do not count as an independent remote restore.
 
-Migration 0012 was added after that preflight. The remote migration list has not been rechecked against the current 12-file chain; do not assume a current pending count until a fresh read-only preflight. The export was temporary runner data, not a durable backup. A Time Travel bookmark is not a substitute for the required encrypted, independently recoverable backup.
+## Fresh encrypted backup
 
-## Migration gate behavior
+Workflow: `.github/workflows/neo-encrypted-d1-backup.yml`.
 
-The current `.github/workflows/neo-disposable-staging.yml` keeps migration apply separate from backup and restore:
+The workflow is backup-only. It verifies the exact source UUID, exports SQL on an ephemeral runner, encrypts with the owner's public age recipient, then uploads ciphertext, checksum and non-sensitive manifest only. It does not apply migrations.
 
-- `PREFLIGHT_ONLY` verifies the source UUID, records a Time Travel bookmark, exports SQL only to ephemeral runner storage, and lists migration state. It does not change schema.
-- `APPLY_0001_0012` is rejected unless `D1_RESTORE_ATTESTATION.txt` explicitly records `RESTORE_VERIFIED=YES` with the exact source and recovery UUIDs.
-- Before applying, the workflow checks the attested backup run is a successful manual run of the exact backup workflow on `neo/foundation-architecture`, downloads the referenced encrypted artifact, and verifies its checksum, source UUID and run ID against the attestation.
-- The owner-held age private identity is never placed in GitHub. The local restore script must have completed schema and record comparison, integrity checks and foreign-key validation before the owner records the attestation.
-- Both `D1_MIGRATION_APPROVAL.txt` and `D1_RESTORE_ATTESTATION.txt` remain `NO` by default. No migration is authorized by a successful backup alone.
+1. In GitHub Actions, select **NEO encrypted disposable D1 backup**.
+2. Select branch `neo/foundation-architecture`.
+3. Select **Run workflow** and set `confirm_backup=true`. This is a read/export operation and may temporarily lock D1 during export.
+4. The workflow requires the configured `CLOUDFLARE_D1_BACKUP_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `NEO_BACKUP_AGE_RECIPIENT`. If the required secret/variables are absent, stop; do not substitute a Worker token or migration token.
+5. After a successful run, download artifact `neo-staging-d1-encrypted-backup-<run-id>` and extract it on the owner's device. Keep the private age identity outside the repository.
 
-Do not set `APPLY_0001_0012` merely to obtain a backup. Use the separate encrypted backup-only workflow and owner-local restore process first.
+The backup token is currently not known to be available. No workflow dispatch is performed automatically by this assistant; the owner must start the backup from GitHub Actions.
 
-## Credentials and artifact storage status
+## Owner-local offline verification
 
-- The last successful preflight used the existing D1 migration credential for read/export. The previously inspected token had account-wide D1 Write scope. That is not acceptable as a least-privilege recovery credential. Do not reuse it as a workaround or broaden permissions.
-- No R2 bucket is part of this design. Encrypted GitHub Actions artifacts are used instead; only ciphertext, checksum and non-sensitive metadata are uploaded.
-- Cloudflare's custom API-token UI (verified 2026-11-29) provides no D1-specific resource selector. D1 permissions are account-wide. Do not describe D1 credentials as database-scoped. The backup workflow therefore requires a separate, short-lived D1 export credential with account-wide D1 Write permission plus the public age recipient; create it immediately before the backup and revoke it immediately after the run, including after a failed run. Limit its lifetime and exposure; never reuse the existing broad migration credential.
-- Restore also requires D1 Write. Given the same account-wide limitation, create a separate short-lived restore credential immediately before the owner-local restore and revoke it immediately afterward. This does not make the token least-privilege; it is a compensating-risk procedure, not equivalent to database-scoping. Never reuse the backup or migration credential for recovery.
-- The owner-local restore script requires a separate D1 write credential scoped only to the newly created recovery database. The private age identity stays on the owner's device and is never added to GitHub.
-- Do not reuse the Worker deployment token for D1. Do not use the broad D1 Write token for backup or restore.
+Script: `infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh`.
 
-## Required recovery sequence
+This checks the source UUID, manifest fields, ciphertext checksum, decryption with the owner-held identity, SQLite integrity, foreign keys, and the exact applied migration ledger 0001–0013. It performs no network calls and touches no remote database.
 
-1. Use the backup-only workflow to export the exact staging D1 UUID. It must never apply migrations.
-2. Encrypt the SQL on the ephemeral runner with the owner's public age recipient before upload to the time-limited GitHub Actions artifact.
-3. Download the same artifact to the owner's device and verify the ciphertext SHA-256.
-4. Decrypt locally with the owner-held private key. Never transmit that key to the runner, GitHub, repository, artifact, or chat.
-5. Run `infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh` locally. The script checks the source UUID, local SQLite integrity, exact recovery D1 UUID and empty-target precondition; it restores only to the recovery database; then compares schema definitions and all table row contents with the decrypted source and checks remote integrity and foreign keys.
-6. Retain the exact backup run ID, SHA-256 and successful restore output as evidence.
-7. Only after restore evidence is reviewed may the already-authorized disposable-source migration sequence be considered. The current apply workflow now requires a restore attestation tied to the exact backup run ID, ciphertext SHA-256 and source/recovery UUIDs, and revalidates the referenced artifact before applying.
-8. Verify all 12 migration-history entries; all expected tables, indexes and triggers; expected foreign-key relationships; and zero foreign-key violations. Do not enable scheduled maintenance until verification is complete.
+Run it only on the owner's device with the extracted artifact and private identity path. Never paste the identity, recovery phrase, token, or decrypted SQL into chat.
 
-## Synthetic artifact rehearsal is not staging recovery
+A passing offline check proves the encrypted artifact is readable and internally consistent. It does NOT prove remote restore equivalence.
 
-`.github/workflows/neo-d1-artifact-recovery-rehearsal.yml` creates a synthetic local SQLite fixture, encrypts it with an ephemeral throwaway key, uploads ciphertext and checksum as a one-day GitHub Actions artifact, downloads it, verifies the checksum, decrypts it, and restores the fixture to another local SQLite file. It has no Cloudflare credentials and does not read or write remote D1. Its ephemeral key is not the owner's recovery key. This only exercises a pipeline pattern; it is not a backup or restore of `neo-staging-db`.
+## Independent recovery restore
 
-## Approval boundary
+Script: `infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh`.
 
-Keep `D1_MIGRATION_APPROVAL.txt` at `NO` until the backup and isolated restore are independently proven. No remote schema write, migration, production deployment, billing change, paid model-provider activation, or change to the separate Supabase physiotherapy project is authorized by this runbook.
+The script:
+- verifies the exact source and recovery database UUIDs;
+- decrypts only on the owner's device;
+- validates local SQLite integrity and foreign keys;
+- sanitizes the SQL import;
+- refuses to overwrite a recovery database containing unexpected application tables or a non-empty migration ledger;
+- imports only into `neo-staging-recovery-test`;
+- compares restored schema and every table's row content against the local decrypted backup.
+
+It requires `AGE_IDENTITY_FILE`, `CLOUDFLARE_ACCOUNT_ID`, and a Cloudflare D1 write credential for the recovery database. Because the available token model may be account-wide, do not run this step until the credential risk is resolved by using a separate isolated Cloudflare account or an actually restricted credential. Never use the application staging or production database as the restore target.
+
+After a successful independent restore, record the exact backup run ID, attempt, commit, creation time and ciphertext SHA-256 in `D1_RESTORE_ATTESTATION.txt`; set `RESTORE_VERIFIED=YES` only after the script's remote schema/data comparison succeeds. Keep the attestation tied to latest baseline run `50567111870`. The private identity remains local.
+
+## Migration 0014 gate
+
+Migration 0014 is authorised in-chat only for `neo-staging-db`, conditional on all recovery checks. This does not authorise production, the recovery D1, or any other database.
+
+The current PR #12 staging workflow is intentionally fail-closed and contains no remote migration path. The CI rehearsal verifies:
+- 0001–0013 are the applied baseline;
+- 0014 exists as a pending code-only migration;
+- the migration approval file remains `PREFLIGHT_ONLY`;
+- the restore attestation remains invalidated until a fresh independent restore exists;
+- deployment is separate from D1 migration.
+
+Do not change approval markers, add a remote migration command, or bypass the owner-held recovery step. A dedicated reviewed 0014-only workflow must be implemented and verified after fresh recovery evidence exists. The user's prior approval is conditional and does not waive these gates.
+
+## Synthetic rehearsal is not real recovery
+
+`.github/workflows/neo-d1-artifact-recovery-rehearsal.yml` creates an artificial SQLite fixture, encrypts it with a throwaway test key, uploads/downloads ciphertext, detects tampering, decrypts, and restores into a local SQLite file. It has no Cloudflare credentials and no remote D1 access. Passing it proves only the pipeline pattern; it is not a backup or restore of staging data.

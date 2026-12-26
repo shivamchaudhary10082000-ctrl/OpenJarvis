@@ -2,7 +2,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "cloudflare:workers";
 import worker, { cleanupExpiredDeviceNonces, reconcileStaleProviderSpendReservations, type Env } from "../src/index";
 import { createDeviceIdentity, selectRecallableMemory } from "../../clients/web/neo-client";
-import { createDeviceKeyAgreementIdentity } from "../../clients/web/neo-key-agreement";
+import { encryptMemoryPayload, decryptMemoryPayload } from "../../clients/web/neo-memory-crypto";
+import { createDeviceKeyAgreementIdentity, wrapAccountMemoryKey, unwrapAccountMemoryKey } from "../../clients/web/neo-key-agreement";
+import { createAccountMemoryKey, createMemoryRecoveryPackage, recoverAccountMemoryKey } from "../../clients/web/neo-memory-recovery";
 
 const encoder = new TextEncoder();
 const bindings = env as unknown as Env;
@@ -96,6 +98,8 @@ type TestDevice = {
   account: string;
   token: string;
   privateKey: CryptoKey;
+  pairingChallengeId?: string;
+  pairingChallenge?: string;
 };
 
 async function enrolDevice(
@@ -103,6 +107,7 @@ async function enrolDevice(
   label: string,
   capabilities: string[] = ["cpu"],
   approvePending = true,
+  agreementPublicJwk?: JsonWebKey,
 ): Promise<TestDevice> {
   const pair = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
@@ -111,6 +116,12 @@ async function enrolDevice(
   );
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const id = crypto.randomUUID().replace(/-/g, "");
+  const pairingChallenge = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const agreementProof = agreementPublicJwk ? base64Url(new Uint8Array(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" }, pair.privateKey,
+    encoder.encode(["neo-device-key-agreement/v1","ECDH-P256/HKDF-SHA256/AES-256-GCM",account,id,
+      JSON.stringify({kty:"EC",crv:"P-256",x:agreementPublicJwk.x,y:agreementPublicJwk.y})].join("\\n")),
+  ))) : undefined;
   const token = await accessToken(account);
   const response = await worker.fetch(new Request(baseUrl + "/v1/devices", {
     method: "POST",
@@ -123,18 +134,20 @@ async function enrolDevice(
       label,
       platform: "browser",
       public_key_jwk: publicJwk,
+      pairing_challenge: pairingChallenge,
       capabilities,
+      ...(agreementPublicJwk ? { key_agreement_public_key_jwk: agreementPublicJwk, key_agreement_proof: agreementProof } : {}),
     }),
   }), bindings);
   if (response.status !== 201) throw new Error("Device enrolment failed (" + response.status + "): " + await response.text());
-  const enrolled = await response.json() as { status?: string };
+  const enrolled = await response.json() as { status?: string; pairing_challenge_id?: string };
   // Preserve the existing tests' explicit trusted-device fixtures. New approval
   // tests opt out and exercise the real pending state through public endpoints.
   if (approvePending && enrolled.status === "pending") {
     await bindings.DB.prepare("UPDATE devices SET approval_status='approved',approved_at=? WHERE device_id=? AND account_id=? AND approval_status='pending'")
       .bind(Math.floor(Date.now() / 1000), id, account).run();
   }
-  return { id, account, token, privateKey: pair.privateKey };
+  return { id, account, token, privateKey: pair.privateKey, pairingChallengeId: enrolled.pairing_challenge_id, pairingChallenge };
 }
 
 async function signedRequest(
@@ -371,6 +384,239 @@ describe("D1-backed Access and device proof", () => {
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toMatchObject({ error: { code: "key_agreement_conflict" } });
   });
+  it("initializes an account memory key only with a device envelope and user-confirmed recovery package, then distributes and revokes envelopes", async () => {
+    const account = "memory-key-lifecycle-" + crypto.randomUUID();
+    const first = await enrolDevice(account, "First memory-key device");
+    const firstAgreement = await createDeviceKeyAgreementIdentity();
+    const bind = (device: TestDevice, agreement: Awaited<ReturnType<typeof createDeviceKeyAgreementIdentity>>) =>
+      call(device, "/devices/key-agreement", { method: "POST", body: JSON.stringify({
+        protocol: "neo-device-key-agreement/v1",
+        algorithm: "ECDH-P256/HKDF-SHA256/AES-256-GCM",
+        public_key_jwk: agreement.publicKeyJwk,
+      }) });
+    expect((await bind(first, firstAgreement)).status).toBe(200);
+
+    const accountMemoryKey = createAccountMemoryKey();
+    const recovery = await createMemoryRecoveryPackage(accountMemoryKey, account, 1);
+    const ownEnvelope = await wrapAccountMemoryKey(accountMemoryKey, firstAgreement.publicKeyJwk, account, first.id, 1);
+    const missingConfirmation = await call(first, "/memory/keys/initialize", {
+      method: "POST", body: JSON.stringify({
+        key_version: 1, envelope: ownEnvelope, recovery_envelope: recovery.envelope, recovery_confirmed: false,
+      }),
+    });
+    expect(missingConfirmation.status).toBe(400);
+
+    const initialized = await call(first, "/memory/keys/initialize", {
+      method: "POST", body: JSON.stringify({
+        key_version: 1, envelope: ownEnvelope, recovery_envelope: recovery.envelope, recovery_confirmed: true,
+      }),
+    });
+    expect(initialized.status).toBe(201);
+    await expect(initialized.json()).resolves.toMatchObject({ status: "initialized", key_version: 1, recovery_confirmed: true });
+
+    const keyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ state: string }>();
+    expect(keyState?.state).toBe("active");
+    const storedRecovery = await bindings.DB.prepare("SELECT length(nonce) AS nonce_length,length(ciphertext) AS ciphertext_length FROM memory_key_recovery_envelopes WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ nonce_length: number; ciphertext_length: number }>();
+    expect(storedRecovery?.nonce_length).toBe(12);
+    expect(storedRecovery?.ciphertext_length).toBe(48);
+
+    const fetched = await call(first, "/memory/keys");
+    expect(fetched.status).toBe(200);
+    const fetchedBody = await fetched.json() as { envelope: import("../../clients/web/neo-key-agreement").AccountKeyEnvelope };
+    const firstUnwrapped = await unwrapAccountMemoryKey(fetchedBody.envelope, firstAgreement.privateKey, account, first.id, 1);
+    expect(Array.from(firstUnwrapped)).toEqual(Array.from(accountMemoryKey));
+    firstUnwrapped.fill(0);
+
+    const recoveryFetch = await call(first, "/memory/keys/recovery");
+    expect(recoveryFetch.status).toBe(200);
+    const recoveryEnvelope = await recoveryFetch.json() as import("../../clients/web/neo-memory-recovery").MemoryRecoveryEnvelope;
+    const recovered = await recoverAccountMemoryKey(recoveryEnvelope, recovery.recovery_key, { accountId: account, keyVersion: 1 });
+    expect(Array.from(recovered)).toEqual(Array.from(accountMemoryKey));
+    recovered.fill(0);
+
+    const memoryId = "memory_encrypted_approved";
+    const approvedPayload = { schema_version: 1 as const, data: { category: "preference", content: "encrypted memory only" } };
+    const pendingPayload = await encryptMemoryPayload(approvedPayload, accountMemoryKey, account, memoryId, 1, 1);
+    const pendingWrite = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-crypt-write-" + crypto.randomUUID() },
+      body: JSON.stringify({ ...pendingPayload, key_version: 1, expected_revision: 0 }),
+    });
+    expect(pendingWrite.status).toBe(201);
+    const pendingBody = await pendingWrite.json() as { revision: number; trust_state: string };
+    expect(pendingBody).toMatchObject({ revision: 1, trust_state: "pending" });
+    const defaultBeforeApproval = await call(first, "/memory");
+    expect(await defaultBeforeApproval.text()).not.toContain(memoryId);
+    const reviewQueue = await call(first, "/memory?include_pending=true");
+    expect(await reviewQueue.text()).toContain(memoryId);
+
+    const approvedMemory = await call(first, "/memory/" + memoryId + "/approve", {
+      method: "POST", headers: { "if-match": "1" },
+    });
+    expect(approvedMemory.status).toBe(200);
+    const approvedSync = await call(first, "/memory");
+    const approvedSyncBody = await approvedSync.json() as { records: Array<Record<string, unknown>> };
+    const approvedRecord = approvedSyncBody.records.find(record => record.memory_id === memoryId && record.trust_state === "approved");
+    expect(approvedRecord).toBeDefined();
+    const decrypted = await decryptMemoryPayload(approvedRecord as any, accountMemoryKey, {
+      accountId: account, memoryId, keyVersion: 1,
+    });
+    expect(decrypted).toEqual(approvedPayload);
+
+    const pendingEditPayload = await encryptMemoryPayload(
+      { schema_version: 1, data: { category: "preference", content: "pending change" } },
+      accountMemoryKey, account, memoryId, 3, 1,
+    );
+    const pendingEdit = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-crypt-edit-" + crypto.randomUUID() },
+      body: JSON.stringify({ ...pendingEditPayload, key_version: 1, expected_revision: 2 }),
+    });
+    expect(pendingEdit.status).toBe(201);
+    const afterPendingEdit = await call(first, "/memory?include_pending=true");
+    const afterPendingBody = await afterPendingEdit.json() as { records: Array<Record<string, unknown>> };
+    const selected = selectRecallableMemory(afterPendingBody.records, false);
+    expect(selected.filter(record => record.memory_id === memoryId)).toHaveLength(1);
+    expect(selected.find(record => record.memory_id === memoryId)).toMatchObject({ revision: 2, trust_state: "approved" });
+
+    const secondAgreement = await createDeviceKeyAgreementIdentity();
+    const second = await enrolDevice(account, "Second memory-key device", ["cpu"], false, secondAgreement.publicKeyJwk);
+    const pending = await bindings.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?")
+      .bind(second.id, account).first<{ approval_status: string }>();
+    expect(pending?.approval_status).toBe("pending");
+    const secondEnvelope = await wrapAccountMemoryKey(accountMemoryKey, secondAgreement.publicKeyJwk, account, second.id, 1);
+    expect(second.pairingChallengeId).toBeTruthy();
+    const approved = await call(first, "/devices/" + second.id + "/approve", {
+      method: "POST",
+      body: JSON.stringify({
+        pairing_challenge_id: second.pairingChallengeId,
+        pairing_challenge: second.pairingChallenge,
+        key_version: 1,
+        envelope: secondEnvelope,
+      }),
+    });
+    expect(approved.status).toBe(200);
+    await expect(approved.json()).resolves.toMatchObject({ status: "approved", memory_key_envelope_distributed: true });
+    const distributed = await call(first, "/memory/keys/envelopes", {
+      method: "POST", body: JSON.stringify({ recipient_device_id: second.id, key_version: 1, envelope: secondEnvelope }),
+    });
+    expect(distributed.status).toBe(201);
+    const secondFetch = await call(second, "/memory/keys");
+    expect(secondFetch.status).toBe(200);
+    const secondBody = await secondFetch.json() as { envelope: import("../../clients/web/neo-key-agreement").AccountKeyEnvelope };
+    const secondUnwrapped = await unwrapAccountMemoryKey(secondBody.envelope, secondAgreement.privateKey, account, second.id, 1);
+    expect(Array.from(secondUnwrapped)).toEqual(Array.from(accountMemoryKey));
+    secondUnwrapped.fill(0);
+
+    const revoked = await call(first, "/devices/" + second.id, { method: "DELETE" });
+    expect(revoked.status).toBe(204);
+    const rotated = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ state: string }>();
+    expect(rotated?.state).toBe("rotating");
+    const invalidated = await bindings.DB.prepare("SELECT revoked_at FROM memory_key_envelopes WHERE account_id=? AND recipient_device_id=? AND key_version=1")
+      .bind(account, second.id).first<{ revoked_at: number | null }>();
+    expect(invalidated?.revoked_at).not.toBeNull();
+
+    const blockedWrite = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-rotation-block-" + crypto.randomUUID() },
+      body: JSON.stringify(encryptedPayload({ memory_id: "blocked-during-rotation" })),
+    });
+    expect(blockedWrite.status).toBe(423);
+    expect(await blockedWrite.json()).toMatchObject({ error: { code: "memory_key_rotation_required" } });
+
+    // Rotation must refuse to proceed while a pending revision exists.
+    const newMemoryKey = createAccountMemoryKey();
+    const newRecovery = await createMemoryRecoveryPackage(newMemoryKey, account, 2);
+    const firstNewEnvelope = await wrapAccountMemoryKey(newMemoryKey, firstAgreement.publicKeyJwk, account, first.id, 2);
+    const rotationBody = JSON.stringify({
+      key_version: 2, recovery_confirmed: true, recovery_envelope: newRecovery.envelope,
+      envelopes: [{ recipient_device_id: first.id, envelope: firstNewEnvelope }],
+    });
+    const blockedRotation = await call(first, "/memory/keys/rotation/start", { method: "POST", body: rotationBody });
+    expect(blockedRotation.status).toBe(409);
+    await expect(blockedRotation.json()).resolves.toMatchObject({ error: { code: "pending_memories_must_be_resolved" } });
+
+    // Resolve the pending edit, then retry the exact same rotation setup.
+    const approveEdit = await call(first, "/memory/" + memoryId + "/approve", {
+      method: "POST", headers: { "if-match": "3" },
+    });
+    expect(approveEdit.status).toBe(200);
+    await expect(approveEdit.json()).resolves.toMatchObject({ revision: 4, trust_state: "approved" });
+
+    const rotationStart = await call(first, "/memory/keys/rotation/start", {
+      method: "POST", body: rotationBody,
+    });
+    expect(rotationStart.status).toBe(202);
+    await expect(rotationStart.json()).resolves.toMatchObject({ status: "rotating", from_key_version: 1, key_version: 2 });
+    const rotationStartRetry = await call(first, "/memory/keys/rotation/start", { method: "POST", body: rotationBody });
+    expect(rotationStartRetry.status).toBe(202);
+    expect((await call(first, "/memory/keys?version=1")).status).toBe(200);
+    expect((await call(first, "/memory/keys?version=2")).status).toBe(200);
+
+    const latestBeforeRotation = await call(first, "/memory?include_pending=true");
+    const latestBeforeBody = await latestBeforeRotation.json() as { records: Array<Record<string, unknown>> };
+    const latestApproved = selectRecallableMemory(latestBeforeBody.records, false)
+      .find(record => record.memory_id === memoryId && record.trust_state === "approved");
+    expect(latestApproved).toMatchObject({ revision: 4, key_version: 1 });
+    const clearForRotation = await decryptMemoryPayload(latestApproved as any, accountMemoryKey, {
+      accountId: account, memoryId, keyVersion: 1,
+    });
+    const reencrypted = await encryptMemoryPayload(clearForRotation, newMemoryKey, account, memoryId, 5, 2);
+    const rotationItemBody = JSON.stringify({
+      memory_id: memoryId, expected_revision: 4, key_version: 2,
+      payload_ciphertext: reencrypted.payload_ciphertext, payload_nonce: reencrypted.payload_nonce,
+    });
+    const rotationItem = await call(first, "/memory/keys/rotation/item", { method: "POST", body: rotationItemBody });
+    expect(rotationItem.status).toBe(201);
+    await expect(rotationItem.json()).resolves.toMatchObject({ status: "rotated", revision: 5, key_version: 2 });
+    const rotationItemRetry = await call(first, "/memory/keys/rotation/item", { method: "POST", body: rotationItemBody });
+    expect(rotationItemRetry.status).toBe(200);
+    await expect(rotationItemRetry.json()).resolves.toMatchObject({ status: "already_rotated", revision: 5, key_version: 2 });
+
+    const rotationFinalize = await call(first, "/memory/keys/rotation/finalize", {
+      method: "POST", body: JSON.stringify({ key_version: 2 }),
+    });
+    expect(rotationFinalize.status).toBe(200);
+    await expect(rotationFinalize.json()).resolves.toMatchObject({ status: "active", key_version: 2 });
+    const oldKeyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=1")
+      .bind(account).first<{ state: string }>();
+    const newKeyState = await bindings.DB.prepare("SELECT state FROM account_memory_keys WHERE account_id=? AND key_version=2")
+      .bind(account).first<{ state: string }>();
+    expect(oldKeyState?.state).toBe("retired");
+    expect(newKeyState?.state).toBe("active");
+    expect((await call(first, "/memory/keys?version=1")).status).toBe(404);
+
+    const newKeyResponse = await call(first, "/memory/keys?version=2");
+    expect(newKeyResponse.status).toBe(200);
+    const newKeyBody = await newKeyResponse.json() as { envelope: import("../../clients/web/neo-key-agreement").AccountKeyEnvelope };
+    const unwrappedNewKey = await unwrapAccountMemoryKey(newKeyBody.envelope, firstAgreement.privateKey, account, first.id, 2);
+    expect(Array.from(unwrappedNewKey)).toEqual(Array.from(newMemoryKey));
+    const finalMemoryResponse = await call(first, "/memory");
+    const finalMemoryBody = await finalMemoryResponse.json() as { records: Array<Record<string, unknown>> };
+    const finalApproved = selectRecallableMemory(finalMemoryBody.records, false)
+      .find(record => record.memory_id === memoryId && record.trust_state === "approved");
+    expect(finalApproved).toMatchObject({ revision: 5, key_version: 2 });
+    await expect(decryptMemoryPayload(finalApproved as any, unwrappedNewKey, {
+      accountId: account, memoryId, keyVersion: 2,
+    })).resolves.toEqual(clearForRotation);
+
+    const postRotationWrite = await call(first, "/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "memory-post-rotation-" + crypto.randomUUID() },
+      body: JSON.stringify({
+        ...await encryptMemoryPayload({ schema_version: 1, data: { content: "after rotation" } }, unwrappedNewKey, account, "memory_after_rotation", 1, 2),
+        key_version: 2, expected_revision: 0,
+      }),
+    });
+    expect(postRotationWrite.status).toBe(201);
+    accountMemoryKey.fill(0);
+    newMemoryKey.fill(0);
+    unwrappedNewKey.fill(0);
+  });
+
   it("rolls back ECDH key binding when its audit event insert fails", async () => {
     const device = await enrolDevice("ecdh-audit-failure-" + crypto.randomUUID(), "ECDH audit failure test");
     const before = await bindings.DB.prepare(
@@ -1174,6 +1420,24 @@ describe("Browser device identity key safety", () => {
 });
 
 describe("D1-backed provider budgets, failover, and voice", () => {
+  it("blocks approved-memory context forwarding unless the server privacy policy is enabled", async () => {
+    const device = await enrolDevice("memory-provider-gate-" + crypto.randomUUID(), "Memory provider gate");
+    let providerCalls = 0;
+    mockAccessCerts(async () => { providerCalls++; return new Response("unexpected provider request", { status: 502 }); });
+    const request = await signedRequest(device, "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "system", content: "untrusted memory context" }, { role: "user", content: "hello" }],
+        neo_memory_opt_in: true,
+      }),
+    });
+    const response = await worker.fetch(request, { ...bindings, MEMORY_PROVIDER_OPT_IN: "false" });
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "memory_provider_opt_in_required" } });
+    expect(providerCalls).toBe(0);
+  });
+
   it("fails over to the backup, discloses the route, and settles the D1 reservation", async () => {
     const device = await enrolDevice("provider-failover-" + crypto.randomUUID(), "Provider test device");
     const upstreamCalls: string[] = [];
@@ -1499,6 +1763,56 @@ describe("D1-backed encrypted memory and task concurrency", () => {
       "SELECT COUNT(*) AS count FROM memory_records WHERE account_id=? AND memory_id=?",
     ).bind(device.account, "offline-memory").first<{ count: number }>();
     expect(count?.count).toBe(1);
+  });
+
+  it("uses compare-and-swap for edits and never records idempotency for a stale revision", async () => {
+    const device = await enrolDevice("memory-cas-" + crypto.randomUUID(), "Memory CAS device");
+    const firstKey = "memory-cas-first-" + crypto.randomUUID();
+    const firstPayload = encryptedPayload({ memory_id: "cas-memory" });
+    const send = (payload: Record<string, unknown>, key: string) => call(device, "/v1/memory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify(payload),
+    });
+    const first = await send({ ...firstPayload, expected_revision: 0 }, firstKey);
+    expect(first.status).toBe(201);
+    await expect(first.json()).resolves.toMatchObject({ revision: 1, trust_state: "pending" });
+
+    const replay = await send({ ...firstPayload, expected_revision: 0 }, firstKey);
+    expect(replay.status).toBe(200);
+    await expect(replay.json()).resolves.toMatchObject({ revision: 1 });
+
+    const stale = await send({ ...encryptedPayload({ memory_id: "cas-memory" }), expected_revision: 0 }, "memory-cas-stale-" + crypto.randomUUID());
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({ error: { code: "revision_conflict" } });
+
+    const second = await send({ ...encryptedPayload({ memory_id: "cas-memory" }), expected_revision: 1 }, "memory-cas-second-" + crypto.randomUUID());
+    expect(second.status).toBe(201);
+    await expect(second.json()).resolves.toMatchObject({ revision: 2 });
+
+    const rows = await bindings.DB.prepare("SELECT revision FROM memory_records WHERE account_id=? AND memory_id=? ORDER BY revision")
+      .bind(device.account, "cas-memory").all<{ revision: number }>();
+    expect(rows.results.map(row => row.revision)).toEqual([1, 2]);
+    const staleIdempotency = await bindings.DB.prepare("SELECT COUNT(*) AS count FROM memory_write_idempotency WHERE account_id=? AND idempotency_key LIKE 'memory-cas-stale-%'")
+      .bind(device.account).first<{ count: number }>();
+    expect(staleIdempotency?.count).toBe(0);
+  });
+
+  it("allows only one concurrent write against the same expected memory revision", async () => {
+    const device = await enrolDevice("memory-cas-race-" + crypto.randomUUID(), "Memory CAS race device");
+    const requests = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+      signedRequest(device, "/v1/memory", {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "memory-cas-race-" + crypto.randomUUID() },
+        body: JSON.stringify({ ...encryptedPayload({ memory_id: "cas-race-memory", source_kind: "writer-" + index }), expected_revision: 0 }),
+      }),
+    ));
+    const responses = await Promise.all(requests.map(request => worker.fetch(request, bindings)));
+    const statuses = responses.map(response => response.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409, 409, 409, 409, 409]);
+    const rows = await bindings.DB.prepare("SELECT COUNT(*) AS count,MAX(revision) AS revision FROM memory_records WHERE account_id=? AND memory_id=?")
+      .bind(device.account, "cas-race-memory").first<{ count: number; revision: number }>();
+    expect(rows).toMatchObject({ count: 1, revision: 1 });
   });
 
   it("allocates distinct memory revisions under concurrent writes", async () => {

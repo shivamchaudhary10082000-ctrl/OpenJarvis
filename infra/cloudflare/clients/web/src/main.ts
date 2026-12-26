@@ -1,4 +1,5 @@
 import { NeoDeviceClient } from "../neo-client";
+import * as QRCode from "qrcode";
 import "./style.css";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -34,6 +35,28 @@ const notificationsCloseButton = $("notifications-close") as HTMLButtonElement;
 const notificationCenter = $("notification-center");
 const notificationList = $("notification-list");
 const notificationCount = $("notification-count");
+const memoryKeyStatus = $("memory-key-status");
+const memoryKeyRefresh = $("memory-key-refresh") as HTMLButtonElement;
+const memoryKeyCreate = $("memory-key-create") as HTMLButtonElement;
+const memoryKeySetup = $("memory-key-setup");
+const recoveryDisplay = $("memory-recovery-display");
+const recoveryKeyText = $("memory-recovery-key") as HTMLTextAreaElement;
+const recoveryCopy = $("memory-recovery-copy") as HTMLButtonElement;
+const recoveryConfirm = $("memory-recovery-confirm") as HTMLInputElement;
+const recoveryFinish = $("memory-recovery-finish") as HTMLButtonElement;
+const recoveryRestore = $("memory-recovery-restore");
+const recoveryInput = $("memory-recovery-input") as HTMLInputElement;
+const recoveryRestoreButton = $("memory-recovery-restore-button") as HTMLButtonElement;
+const pendingPairing = $("pending-pairing");
+const pendingPairingQr = $("pending-pairing-qr") as HTMLCanvasElement;
+const pendingPairingPayload = $("pending-pairing-payload") as HTMLTextAreaElement;
+const pairingScanStart = $("pairing-scan-start") as HTMLButtonElement;
+const pairingCamera = $("pairing-camera") as HTMLVideoElement;
+const pairingPayload = $("pairing-payload") as HTMLTextAreaElement;
+const pairingApprove = $("pairing-approve") as HTMLButtonElement;
+const pairingStatus = $("pairing-status");
+let pairingStream: MediaStream | null = null;
+let pairingScanTimer = 0;
 let notificationTotal = 0;
 let client: NeoDeviceClient | null = null;
 let history: ChatMessage[] = [];
@@ -195,6 +218,85 @@ async function refreshMemoryManagement() {
 }
 memoryRefreshButton.addEventListener("click", () => void refreshMemoryManagement());
 
+async function refreshMemoryKeyStatus() {
+  if (!client) return;
+  memoryKeyRefresh.disabled = true;
+  memoryKeyStatus.textContent = "Checking encrypted memory-key status…";
+  try {
+    const status = await client.getMemoryKeyStatus();
+    if (status.initialized) {
+      memoryKeyStatus.textContent = "Encrypted memory key is active (version " + (status.key_version || "unknown") + "). Recovery key is never stored by NEO.";
+      memoryKeySetup.hidden = true;
+    } else {
+      memoryKeyStatus.textContent = "Encrypted memory is not initialized. Create a key and save its recovery key before enabling cloud memory.";
+      memoryKeySetup.hidden = false;
+    }
+    recoveryRestore.hidden = false;
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Could not check memory-key status";
+    memoryKeySetup.hidden = true;
+    recoveryRestore.hidden = false;
+  } finally {
+    memoryKeyRefresh.disabled = false;
+  }
+}
+memoryKeyRefresh.addEventListener("click", () => void refreshMemoryKeyStatus());
+memoryKeyCreate.addEventListener("click", async () => {
+  if (!client) return;
+  memoryKeyCreate.disabled = true;
+  try {
+    const setup = await client.prepareMemoryKeySetup();
+    recoveryKeyText.value = setup.recovery_key;
+    recoveryDisplay.hidden = false;
+    recoveryConfirm.checked = false;
+    recoveryFinish.disabled = true;
+    memoryKeyStatus.textContent = "Recovery key generated locally. Save it before confirming; this is the only time it will be displayed.";
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Could not prepare encrypted memory";
+    memoryKeyCreate.disabled = false;
+  }
+});
+recoveryCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(recoveryKeyText.value);
+    recoveryCopy.textContent = "Copied";
+  } catch {
+    recoveryKeyText.focus();
+    recoveryKeyText.select();
+    memoryKeyStatus.textContent = "Clipboard access was blocked. Select and copy the recovery key manually.";
+  }
+});
+recoveryConfirm.addEventListener("change", () => { recoveryFinish.disabled = !recoveryConfirm.checked; });
+recoveryFinish.addEventListener("click", async () => {
+  if (!client || !recoveryConfirm.checked) return;
+  recoveryFinish.disabled = true;
+  try {
+    await client.confirmMemoryRecoverySaved();
+    recoveryDisplay.hidden = true;
+    recoveryKeyText.value = "";
+    memoryKeySetup.hidden = true;
+    memoryKeyStatus.textContent = "Encrypted memory initialized. The recovery key was not sent to NEO and cannot be displayed again.";
+    await refreshMemoryKeyStatus();
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Memory-key initialization failed";
+    recoveryFinish.disabled = false;
+  }
+});
+recoveryRestoreButton.addEventListener("click", async () => {
+  if (!client || !recoveryInput.value.trim()) return;
+  recoveryRestoreButton.disabled = true;
+  try {
+    const result = await client.restoreMemoryKeyFromRecovery(recoveryInput.value.trim());
+    recoveryInput.value = "";
+    memoryKeyStatus.textContent = "Recovery successful. This device now has an encrypted key envelope (version " + result.key_version + ").";
+    await refreshMemoryManagement();
+  } catch (error) {
+    memoryKeyStatus.textContent = error instanceof Error ? error.message : "Memory recovery failed";
+  } finally {
+    recoveryRestoreButton.disabled = false;
+  }
+});
+
 async function refreshDeviceManagement() {
   if (!client) return;
   deviceRefreshButton.disabled = true;
@@ -221,15 +323,9 @@ async function refreshDeviceManagement() {
       const actions = document.createElement("div");
       actions.className = "memory-actions";
       if (device.status === "pending") {
-        const approve = document.createElement("button");
-        approve.type = "button";
-        approve.className = "button button-outline";
-        approve.textContent = "Approve";
-        approve.addEventListener("click", async () => {
-          approve.disabled = true;
-          try { await client!.approveDevice(device.device_id); await refreshDeviceManagement(); }
-          catch (error) { deviceStatus.textContent = error instanceof Error ? error.message : "Device approval failed"; approve.disabled = false; }
-        });
+        const waiting = document.createElement("span");
+        waiting.textContent = "Scan this device's one-time QR to approve";
+        actions.append(waiting);
         const reject = document.createElement("button");
         reject.type = "button";
         reject.className = "button button-danger";
@@ -240,7 +336,7 @@ async function refreshDeviceManagement() {
           try { await client!.rejectDevice(device.device_id); await refreshDeviceManagement(); }
           catch (error) { deviceStatus.textContent = error instanceof Error ? error.message : "Device rejection failed"; reject.disabled = false; }
         });
-        actions.append(approve, reject);
+        actions.append(reject);
       } else if (device.status === "active" || device.status === "approved") {
         const revoke = document.createElement("button");
         revoke.type = "button";
@@ -288,6 +384,79 @@ async function refreshDeviceManagement() {
 }
 deviceRefreshButton.addEventListener("click", () => void refreshDeviceManagement());
 
+type PairingPayload = { protocol: "neo-device-pairing/v1"; device_id: string; challenge_id: string; challenge: string };
+function parsePairingPayload(raw: string): PairingPayload {
+  const value = JSON.parse(raw) as Partial<PairingPayload>;
+  if (value.protocol !== "neo-device-pairing/v1" ||
+      typeof value.device_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(value.device_id) ||
+      typeof value.challenge_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(value.challenge_id) ||
+      typeof value.challenge !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.challenge)) {
+    throw new Error("Invalid or expired NEO pairing QR payload");
+  }
+  return value as PairingPayload;
+}
+async function approveFromPairingPayload(raw: string) {
+  if (!client) throw new Error("An already-authorised device session is required");
+  const pairing = parsePairingPayload(raw);
+  const listed = await client.listDevices();
+  if (!(listed.devices || []).some(device => device.device_id === pairing.device_id && device.status === "pending")) {
+    throw new Error("This device is not currently pending approval. Refresh the device list and scan its latest QR.");
+  }
+  await client.approveDevice(pairing.device_id, { challenge_id: pairing.challenge_id, challenge: pairing.challenge });
+  pairingStatus.textContent = "Device approved. Its encrypted memory-key envelope was shared through the trusted-device flow.";
+  pairingPayload.value = "";
+  await refreshDeviceManagement();
+}
+function stopPairingCamera() {
+  if (pairingScanTimer) window.clearInterval(pairingScanTimer);
+  pairingScanTimer = 0;
+  pairingStream?.getTracks().forEach(track => track.stop());
+  pairingStream = null;
+  pairingCamera.srcObject = null;
+  pairingCamera.hidden = true;
+}
+pairingScanStart.addEventListener("click", async () => {
+  type BarcodeDetectorLike = { detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
+  type BarcodeDetectorConstructor = new (options?: { formats: string[] }) => BarcodeDetectorLike;
+  const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
+  if (!Detector) {
+    pairingStatus.textContent = "QR camera scanning is not supported by this browser. Paste the scanned QR contents below.";
+    return;
+  }
+  try {
+    stopPairingCamera();
+    pairingStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    pairingCamera.srcObject = pairingStream;
+    pairingCamera.hidden = false;
+    await pairingCamera.play();
+    const detector = new Detector({ formats: ["qr_code"] });
+    pairingStatus.textContent = "Camera active. Hold the new device's QR inside the frame.";
+    pairingScanTimer = window.setInterval(async () => {
+      if (!pairingStream || pairingCamera.readyState < 2) return;
+      try {
+        const codes = await detector.detect(pairingCamera);
+        if (codes[0]?.rawValue) {
+          stopPairingCamera();
+          pairingPayload.value = codes[0].rawValue;
+          await approveFromPairingPayload(codes[0].rawValue);
+        }
+      } catch (error) {
+        stopPairingCamera();
+        pairingStatus.textContent = error instanceof Error ? error.message : "Could not read pairing QR";
+      }
+    }, 450);
+  } catch (error) {
+    stopPairingCamera();
+    pairingStatus.textContent = error instanceof Error ? error.message : "Camera access failed";
+  }
+});
+pairingApprove.addEventListener("click", async () => {
+  pairingApprove.disabled = true;
+  try { await approveFromPairingPayload(pairingPayload.value.trim()); }
+  catch (error) { pairingStatus.textContent = error instanceof Error ? error.message : "Pairing approval failed"; }
+  finally { pairingApprove.disabled = false; }
+});
+
 async function refreshModelDiagnostics() {
   if (!client) return;
   modelRefreshButton.disabled = true;
@@ -327,7 +496,19 @@ async function connect() {
       googleIdToken = null;
       connectionState.textContent = "Approval pending";
       connectionState.className = "state state-idle";
-      showError("This browser is enrolled but not trusted yet. Open NEO on an already-approved device and approve this request under Authorised devices. This browser cannot access NEO until approved.");
+      const pending = enrollment as { status: string; pairing_challenge_id?: string; pairing_challenge?: string };
+      if (!pending.pairing_challenge_id || !pending.pairing_challenge) throw new Error("NEO did not return a valid one-time pairing challenge. Refresh and enrol again.");
+      const qrPayload: PairingPayload = {
+        protocol: "neo-device-pairing/v1",
+        device_id: device.deviceId,
+        challenge_id: pending.pairing_challenge_id,
+        challenge: pending.pairing_challenge,
+      };
+      const encoded = JSON.stringify(qrPayload);
+      pendingPairingPayload.value = encoded;
+      await QRCode.toCanvas(pendingPairingQr, encoded, { errorCorrectionLevel: "M", margin: 2, width: 260 });
+      pendingPairing.hidden = false;
+      showError("This device is waiting for approval. Keep this page open and scan its one-time QR from an already-authorised NEO device. The challenge expires after five minutes.");
       return;
     }
     if (enrollment.status === "rejected") {
@@ -337,6 +518,7 @@ async function connect() {
       showError("This device enrollment was rejected by an authorised device. Create a new device identity before requesting access again.");
       return;
     }
+    pendingPairing.hidden = true;
     if (enrollment.session_type !== "browser") throw new Error("NEO did not establish a secure browser session. Please sign in again.");
     googleIdToken = null;
     await device.heartbeat();
@@ -359,6 +541,7 @@ async function restoreBrowserSession(): Promise<boolean> {
     }
     await restored.heartbeat();
     client = restored;
+    pendingPairing.hidden = true;
     setConnected("Browser device · " + restored.deviceId.slice(0, 8));
     return true;
   } catch {

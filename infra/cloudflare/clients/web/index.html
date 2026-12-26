@@ -19,11 +19,39 @@
           <h1>A clearer way<br />to think and do.</h1>
           <p>One assistant. Your authorised devices. Your control.</p>
           <div id="google-signin" aria-label="Sign in with Google"></div>
+          <section id="pending-pairing" class="pending-pairing" hidden>
+            <h2>Approve this device</h2>
+            <p>This device is waiting for approval. Open NEO on an already-authorised device and scan this one-time QR.</p>
+            <canvas id="pending-pairing-qr"></canvas>
+            <label for="pending-pairing-payload">Pairing data (fallback)</label>
+            <textarea id="pending-pairing-payload" rows="3" readonly spellcheck="false"></textarea>
+            <p id="pending-pairing-status" role="status"></p>
+          </section>
           <p class="hint">Sign in securely with Google. NEO will enrol this browser as an authorised device.</p>
         </section>
         <section id="chat-panel" class="chat-panel" hidden>
           <div class="chat-heading"><div><div class="eyebrow">PRIVATE WORKSPACE</div><h2>Your conversation</h2></div><div class="chat-heading-actions"><button id="notifications-button" class="button button-outline" type="button" aria-expanded="false" aria-controls="notification-center">Notifications <span id="notification-count" class="notification-count" hidden>0</span></button><button id="clear-button" class="button button-quiet">New chat</button><button id="logout-button" class="button button-quiet" type="button">Sign out</button></div></div><aside id="notification-center" class="notification-center" aria-label="Notifications" hidden><div class="notification-heading"><div><strong>Notifications</strong><span>Errors and system messages appear here, not over your conversation.</span></div><button id="notifications-close" class="button button-quiet" type="button">Close</button></div><div id="notification-list" class="notification-list"><p class="notification-empty">You’re all caught up.</p></div></aside>
           <details class="workspace-controls"><summary>Workspace controls · memory, devices and model</summary>
+          <section class="memory-manager" aria-labelledby="memory-key-title">
+            <div class="memory-manager-heading"><div><h3 id="memory-key-title">Memory encryption & recovery</h3><p>Your recovery key stays with you. NEO never receives it.</p></div><button id="memory-key-refresh" class="button button-outline" type="button">Refresh</button></div>
+            <div id="memory-key-status" class="memory-status" role="status">Checking account memory-key status…</div>
+            <div id="memory-key-setup" class="memory-key-panel" hidden>
+              <p>First-time setup creates a separate recovery key. Save it in a password manager or offline safe place. It cannot be shown again.</p>
+              <button id="memory-key-create" class="button button-primary" type="button">Create encrypted memory key</button>
+              <div id="memory-recovery-display" hidden>
+                <label for="memory-recovery-key">Your one-time recovery key</label>
+                <textarea id="memory-recovery-key" rows="3" readonly spellcheck="false"></textarea>
+                <button id="memory-recovery-copy" class="button button-outline" type="button">Copy recovery key</button>
+                <label class="recovery-confirm"><input id="memory-recovery-confirm" type="checkbox" /> I saved this recovery key somewhere safe. I understand NEO cannot recover it for me.</label>
+                <button id="memory-recovery-finish" class="button button-primary" type="button" disabled>Confirm and enable encrypted memory</button>
+              </div>
+            </div>
+            <div id="memory-recovery-restore" class="memory-key-panel" hidden>
+              <label for="memory-recovery-input">Restore using your saved recovery key</label>
+              <input id="memory-recovery-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your 256-bit recovery key" />
+              <button id="memory-recovery-restore-button" class="button button-outline" type="button">Restore this device</button>
+            </div>
+          </section>
           <section class="memory-manager" aria-labelledby="memory-title">
             <div class="memory-manager-heading"><div><h3 id="memory-title">Memory review</h3><p>Encrypted records only · pending items need your approval</p></div><button id="memory-refresh" class="button button-outline" type="button">Refresh</button></div>
             <div id="memory-status" class="memory-status" role="status">Memory has not been loaded.</div>
@@ -33,6 +61,16 @@
             <div class="memory-manager-heading"><div><h3 id="device-manager-title">Authorised devices</h3><p>Review active devices and revoke access you no longer trust</p></div><button id="device-refresh" class="button button-outline" type="button">Refresh</button></div>
             <div id="device-status" class="memory-status" role="status">Devices have not been loaded.</div>
             <div id="device-records" class="memory-records"></div>
+            <div class="pairing-tools">
+              <strong>Pair a new device</strong>
+              <p>On the new device, sign in and show its one-time QR. Scan it here from an already-authorised device.</p>
+              <button id="pairing-scan-start" class="button button-outline" type="button">Scan pairing QR</button>
+              <video id="pairing-camera" playsinline muted hidden></video>
+              <label for="pairing-payload">Or paste the QR contents</label>
+              <textarea id="pairing-payload" rows="3" spellcheck="false" placeholder="Pairing QR data"></textarea>
+              <button id="pairing-approve" class="button button-primary" type="button">Verify and approve device</button>
+              <div id="pairing-status" class="memory-status" role="status"></div>
+            </div>
           </section>
           <section class="memory-manager" aria-labelledby="model-diagnostics-title">
             <div class="memory-manager-heading"><div><h3 id="model-diagnostics-title">Model diagnostics</h3><p>Authenticated configuration and upstream-reported model identity</p></div><button id="model-refresh" class="button button-outline" type="button">Refresh</button></div>

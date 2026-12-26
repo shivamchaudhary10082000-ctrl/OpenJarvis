@@ -3,7 +3,7 @@ name: NEO encrypted D1 backup artifact rehearsal
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, neo/foundation-architecture]
+    branches: [main, neo/foundation-architecture, neo/gemini-free-tier-staging]
     paths:
       - .github/workflows/neo-d1-artifact-recovery-rehearsal.yml
       - .github/workflows/neo-encrypted-d1-backup.yml
@@ -60,7 +60,8 @@ jobs:
           bash -n infra/cloudflare/worker/scripts/prepare-d1-import.sh
           bash -n "$offline"
 
-          grep -Fq 'EXPECTED_RUN_ID="46057674341"' "$offline"
+          grep -Fq 'EXPECTED_SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"' "$offline"
+          grep -Fq 'APPLIED_MIGRATIONS=0001-0013' "$offline"
           grep -Fq 'EXPECTED_SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"' "$offline"
           if grep -Eq 'CLOUDFLARE_API_TOKEN|wrangler|d1 execute|d1 migrations apply' "$offline"; then
             echo "::error::Offline backup verifier must not access Cloudflare or mutate remote D1."
@@ -105,8 +106,9 @@ jobs:
           restore_status="$(sed -n 's/^RESTORE_VERIFIED=//p' "$attestation")"
           case "$restore_status" in
             NO)
-              grep -Fqx 'INVALIDATED_BACKUP_RUN_ID=46057674341' "$attestation"
-              grep -Fqx 'SOURCE_SCHEMA_BASELINE_RUN_ID=46281250413' "$attestation"
+              grep -Fqx 'INVALIDATED_BACKUP_RUN_ID=50512473025' "$attestation"
+              grep -Fqx 'SOURCE_SCHEMA_BASELINE_RUN_ID=50567111870' "$attestation"
+              grep -Fqx 'HISTORICAL_RESTORE_VERIFIED=YES' "$attestation"
               if grep -Eq '^(BACKUP_RUN_ID=[0-9]+|BACKUP_SHA256=[0-9a-f]{64}|BACKUP_ATTEMPT=[1-9][0-9]*|BACKUP_COMMIT=[0-9a-f]{40})$' "$attestation"; then
                 echo "::error::An invalidated restore attestation must not retain an active backup identity."
                 exit 1
@@ -141,8 +143,16 @@ jobs:
           const deployStepEnd = deployJob.indexOf("\n      - name:", deployStepStart + 1);
           if (deployStepStart < 0 || deployStepEnd < 0) throw new Error("Could not isolate the exact Cloudflare deploy step");
           const deployStep = deployJob.slice(deployStepStart, deployStepEnd);
-          const deployTokenScoped = /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(deployStep) &&
-            !deployJob.slice(0, deployStepStart).includes("CLOUDFLARE_API_TOKEN:");
+          const stepsStart = deployJob.indexOf("    steps:");
+          const jobHeader = deployJob.slice(0, stepsStart);
+          const secretCheckStart = deployJob.indexOf("      - name: Verify Gemini secret presence");
+          const secretCheckEnd = deployJob.indexOf("\n      - name:", secretCheckStart + 1);
+          const secretCheckStep = deployJob.slice(secretCheckStart, secretCheckEnd);
+          const tokenRefs = (deployJob.match(/CLOUDFLARE_API_TOKEN:/g) || []).length;
+          const deployTokenScoped = stepsStart > 0 && !jobHeader.includes("CLOUDFLARE_API_TOKEN:") &&
+            tokenRefs === 2 &&
+            /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(secretCheckStep) &&
+            /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/.test(deployStep);
           const checks = [
             ["deployment job contains the D1-independent guard", deployJob.includes("Assert deployment path is D1-independent")],
             ["deployment job deploys only the disposable Worker", deployJob.includes("npx wrangler deploy --config ../wrangler.disposable.toml")],
@@ -152,10 +162,11 @@ jobs:
             ["deployment is assigned to the protected staging environment", deployJob.includes("name: neo-disposable-staging")],
             ["no automatic push-triggered deployment remains", !workflow.slice(0, workflow.indexOf("\npermissions:")).includes("\n  push:")],
             ["D1 baseline job is local-only", !baselineJob.includes(["wrangler", "d1", "migrations", "apply"].join(" ")) && !baselineJob.includes(["CLOUDFLARE", "D1", "MIGRATION", "TOKEN"].join("_")) && !baselineJob.includes("APPLY_0001_" + "0013")],
-            ["D1 baseline requires the exact 13-migration chain", baselineJob.includes("0013_trusted_device_approval.sql")],
+            ["D1 baseline requires the exact 13-migration applied chain", baselineJob.includes("0013_trusted_device_approval.sql")],
+            ["D1 baseline recognises 0014 as pending code only", baselineJob.includes("0014_memory_key_lifecycle.sql")],
             ["D1 baseline requires the closed PREFLIGHT_ONLY approval file", baselineJob.includes("PREFLIGHT_ONLY")],
             ["D1 baseline records that 0013 is already applied", baselineJob.includes("Applied migrations:** 0001–0013 are applied")],
-            ["Cloudflare deploy token is scoped only to the deploy step", deployTokenScoped],
+            ["Cloudflare token is exposed only to the explicit secret-check and deploy steps", deployTokenScoped],
           ];
           const failed = checks.filter(([, ok]) => !ok);
           for (const [name, ok] of checks) console.log((ok ? "PASS " : "FAIL ") + name);
@@ -181,9 +192,12 @@ jobs:
           0011_browser_sessions.sql
           0012_immutable_terminal_provider_reservations.sql
           0013_trusted_device_approval.sql
+          0014_memory_key_lifecycle.sql
           EOF
           )"
           test "$actual" = "$expected"
+          grep -Fq '0014_memory_key_lifecycle.sql' infra/cloudflare/D1_MIGRATION_BASELINE.md
+          grep -Fq 'exists on the PR #12 engineering branch as code only' infra/cloudflare/D1_MIGRATION_BASELINE.md
           grep -Fqx 'PREFLIGHT_ONLY' infra/cloudflare/D1_MIGRATION_APPROVAL.txt
           echo "Restore script syntax, backup-only workflow, migration gate and fail-closed attestation checks passed."
 

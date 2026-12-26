@@ -153,6 +153,16 @@ class NeoOfflineStore(context: Context, accountScope: String) :
         }
     }
 
+    fun latestMemoryRevision(memoryId: String): Int? {
+        readableDatabase.rawQuery(
+            "SELECT MAX(revision) FROM neo_memory_cache WHERE memory_id = ?",
+            arrayOf(memoryId)
+        ).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) return null
+            return cursor.getInt(0)
+        }
+    }
+
     fun cachedApprovedMemory(): JSONArray {
         val result = JSONArray()
         readableDatabase.rawQuery(
@@ -163,7 +173,7 @@ class NeoOfflineStore(context: Context, accountScope: String) :
                    SELECT MAX(history.revision)
                    FROM neo_memory_cache history
                    WHERE history.memory_id = current.memory_id
-                     AND history.trust_state IN ('approved', 'deleted')
+                     AND history.trust_state IN ('approved', 'rejected', 'quarantined', 'deleted')
                  )
                ORDER BY current.updated_at ASC""".trimIndent(),
             null

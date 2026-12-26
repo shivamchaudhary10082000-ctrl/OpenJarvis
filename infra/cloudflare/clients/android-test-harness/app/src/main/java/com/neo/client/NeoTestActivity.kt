@@ -204,7 +204,7 @@ class NeoTestActivity : Activity() {
         }
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            singleLine = true
+            setSingleLine(true)
             hint = "Paste the saved recovery key"
         }
         AlertDialog.Builder(this)

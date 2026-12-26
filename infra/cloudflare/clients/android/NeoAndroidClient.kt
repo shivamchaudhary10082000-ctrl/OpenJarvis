@@ -198,7 +198,7 @@ class NeoAndroidClient(
     fun pairingChallengeForQr(challengeId: String): JSONObject? {
         val challenge = pairingChallengeToken ?: return null
         require(challengeId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid pairing challenge id" }
-        return JSONObject().put("device_id", deviceId).put("challenge_id", challengeId).put("challenge", challenge)
+        return JSONObject().put("protocol", "neo-device-pairing/v1").put("device_id", deviceId).put("challenge_id", challengeId).put("challenge", challenge)
     }
 
     suspend fun enrolForPairing(label: String, capabilities: List<String> = emptyList()): JSONObject {

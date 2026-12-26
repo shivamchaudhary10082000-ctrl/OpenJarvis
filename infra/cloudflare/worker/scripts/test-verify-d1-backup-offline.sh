@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-VERIFY="$ROOT/worker/scripts/verify-d1-backup-offline.sh"
+VERIFY="$(cd "$(dirname "$0")" && pwd)/verify-d1-backup-offline.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 for cmd in age age-keygen sqlite3 python3 sha256sum; do command -v "$cmd" >/dev/null 2>&1 || { echo "Missing test dependency: $cmd" >&2; exit 1; }; done

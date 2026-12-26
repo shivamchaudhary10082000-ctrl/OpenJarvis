@@ -59,6 +59,15 @@ No restore begins until the owner has an encrypted, locally verified source arti
 
 Keep `D1_RESTORE_ATTESTATION.txt` at `RESTORE_VERIFIED=NO` until all comparisons pass independently. Migration 0014 remains code-only; recovery does not apply it. A separate explicit approval is required before any remote migration.
 
+## Two independent recovery planes
+
+Do not conflate these two mechanisms:
+
+1. **Account Memory Key (AMK) recovery** restores the cryptographic key needed to decrypt encrypted memory payloads. The recovery envelope and user-held recovery key do not contain the D1 rows or restore a deleted database.
+2. **D1 database recovery** restores the encrypted memory rows, key envelopes, device state, schema and migration ledger after database loss or corruption. A valid SQLite restore without the matching AMK recovery material may leave ciphertext undecryptable.
+
+Both planes need separate evidence. The Android offline rehearsal currently proves only local AMK-envelope cryptography against synthetic data. It proves neither live Worker recovery nor D1 database recovery. Cloud memory writes remain blocked until the actual source D1 backup can be captured safely, restored independently into the recovery D1, and verified against the same baseline; AMK recovery must also be tested end-to-end across two real devices before enabling account memory.
+
 ## Recovery decision gate — do not confuse a candidate with a working backup
 
 The current repository does **not** yet contain a usable source-to-recovery backup path under the owner's approved permissions:

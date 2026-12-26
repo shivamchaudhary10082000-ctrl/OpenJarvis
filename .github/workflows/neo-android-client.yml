@@ -91,8 +91,20 @@ jobs:
             exit 1
           fi
       - run: gradle connectedDebugAndroidTest
-      - name: Build installable instrumentation APKs
-        run: gradle assembleDebug assembleDebugAndroidTest
+      - name: Build staging-configured Android APKs for physical-device acceptance
+        env:
+          NEO_GOOGLE_WEB_CLIENT_ID: ${{ vars.NEO_GOOGLE_WEB_CLIENT_ID }}
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NEO_GOOGLE_WEB_CLIENT_ID" || { echo "::error::NEO_GOOGLE_WEB_CLIENT_ID repository variable is required to build the physical-test APK."; exit 1; }
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::CLOUDFLARE_WORKERS_SUBDOMAIN repository variable is required to build the physical-test APK."; exit 1; }
+          [[ "$NEO_GOOGLE_WEB_CLIENT_ID" == *.apps.googleusercontent.com ]] || { echo "::error::Google Web OAuth client ID format is invalid."; exit 1; }
+          base_url="https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev"
+          gradle assembleDebug assembleDebugAndroidTest \
+            -PgoogleWebClientId="$NEO_GOOGLE_WEB_CLIENT_ID" \
+            -PneoApiBaseUrl="$base_url"
       - name: Upload Android instrumentation APKs
         uses: actions/upload-artifact@v4
         with:

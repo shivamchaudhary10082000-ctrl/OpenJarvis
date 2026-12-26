@@ -24,16 +24,23 @@ class NeoAndroidRecoveryFlowTest {
 
     @Test fun rejectsPairingPayloadWithExtraFieldsOrMalformedChallenge() {
         val challenge = Base64.encodeToString(ByteArray(32) { it.toByte() }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        val valid = """{"device_id":"0123456789abcdef0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge"}"""
+        val valid = """{"protocol":"neo-device-pairing/v1","device_id":"0123456789abcdef0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge"}"""
         val parsed = flow.parsePairingPayload(valid)
+        assertEquals("neo-device-pairing/v1", parsed.protocol)
         assertEquals("0123456789abcdef0123456789abcdef", parsed.deviceId)
         assertEquals("abcdefghijklmnop", parsed.challengeId)
         assertTrue(parsed.toString().contains("challenge=[REDACTED]"))
         assertThrows(IllegalArgumentException::class.java) {
-            flow.parsePairingPayload("""{"device_id":"0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge","extra":"x"}""")
+            flow.parsePairingPayload("""{"protocol":"neo-device-pairing/v1","device_id":"0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge","extra":"x"}""")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            flow.parsePairingPayload("""{"device_id":"0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"short"}""")
+            flow.parsePairingPayload("""{"protocol":"neo-device-pairing/v1","device_id":"0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"short"}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            flow.parsePairingPayload("""{"protocol":"neo-device-pairing/v2","device_id":"0123456789abcdef0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge"}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            flow.parsePairingPayload("""{"device_id":"0123456789abcdef0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge"}""")
         }
     }
 

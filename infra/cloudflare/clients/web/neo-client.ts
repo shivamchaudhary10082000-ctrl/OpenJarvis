@@ -679,6 +679,8 @@ export class NeoDeviceClient {
   }
   async approveDevice(deviceId:string,pairing?:{challenge_id:string;challenge:string}){
     if(!/^[A-Za-z0-9_-]{16,128}$/.test(deviceId))throw new Error("Invalid device id");
+    if(!pairing||!/^[A-Za-z0-9_-]{16,128}$/.test(pairing.challenge_id)||!/^[A-Za-z0-9_-]{43}$/.test(pairing.challenge))
+      throw new Error("Scan the pending device's current pairing QR before approving it");
     const keyStatus=await this.request("/memory/keys");
     const status=keyStatus.ok
       ? await keyStatus.json().catch(()=>({})) as {initialized?:boolean;state?:string}
@@ -687,8 +689,6 @@ export class NeoDeviceClient {
     let keyVersion:number|undefined;
     if(status.initialized===true){
       if(status.state!=="active")throw new Error("Account memory key rotation must finish before pairing another device");
-      if(!pairing||!/^[A-Za-z0-9_-]{16,128}$/.test(pairing.challenge_id)||!/^[A-Za-z0-9_-]{43}$/.test(pairing.challenge))
-        throw new Error("Scan the pending device's current pairing QR before approving it");
       if(!this.identity.agreementPrivateKey)throw new Error("This trusted device has no ECDH key-agreement identity");
       const recipient=await this.request("/devices/"+encodeURIComponent(deviceId)+"/key-agreement");
       const recipientBody=await recipient.json().catch(()=>({})) as {public_key_jwk?:JsonWebKey;error?:{message?:string}};

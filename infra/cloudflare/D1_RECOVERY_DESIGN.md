@@ -8,15 +8,17 @@
 
 Do not use the existing account-wide D1 Edit token and do not invoke the D1 `/export` endpoint. Cloudflare's D1 documentation states that export requires D1 Write permission and blocks other database requests while the export runs. It is not a read-only operation.
 
-Cloudflare's newer Developer Platform permission model introduces **Content Read-Only**, which includes reading D1 database rows without making changes. It describes Platform, Product and Resource scopes; API tokens support product-level and, where available, resource-level scopes. However, the public docs do not explicitly establish that an individual D1 database can be selected as a resource for this permission, nor that this role authorizes the D1 SQL `/query` endpoint.
+Cloudflare's D1 Query API explicitly accepts either **D1 Read** or **D1 Write** for `POST /accounts/{account_id}/d1/database/{database_id}/query`. Cloudflare's D1 release notes also state that read-only UI and `/query` access reject write queries. This means a D1 Read token is a documented read-only route for fixed SQL `SELECT` extraction; it is not the `/export` endpoint and does not create a SQL dump by itself. D1 `/export` still requires D1 Write.
 
-**This is a promising lead, not a proven export path.** Before any token is created, the owner must inspect the old account's token-policy UI and confirm:
-1. Permission is explicitly D1 **Content Read-Only** (or documented D1 Read), never D1 Edit.
+Cloudflare's newer Developer Platform permission model also describes **Content Read-Only** as including D1 database rows, with Platform, Product and Resource scopes; API tokens support product-level and, where available, resource-level scopes. However, the public docs do not explicitly establish that D1 Read can be scoped to one individual D1 database in the token UI, or whether the new Content Read-Only role maps to D1 Read for this API endpoint.
+
+**This is now a concrete read-only API candidate, but the database-level scope is still unproven.** Before any token is created, the owner must inspect the old account's token-policy UI and confirm:
+1. Permission is explicitly **D1 Read** (or a Cloudflare-documented Content Read-Only role that the D1 Query API accepts), never D1 Write/Edit.
 2. Scope can be narrowed to the exact source database UUID, not the whole account or all D1 databases.
-3. Documented permissions include SELECT/query access but exclude D1 write, import, export, migration and database-management operations.
+3. The token cannot perform D1 write, import, export, migration or database-management operations. Cloudflare documents that read-only D1 access rejects write queries; still do not probe this by attempting a write against the real source.
 4. Token expiry can be short; IP restrictions should be used where practical.
 
-If any condition is unavailable or ambiguous, stop. Do not create the token or substitute the broad token.
+If any condition is unavailable or ambiguous, stop. Do not create the token or substitute the broad token. The D1 Read permission's ability to run SELECT queries is documented; its ability to be restricted to a single D1 database is the remaining permission-scope question.
 
 ## Candidate extraction method, only after permission proof
 

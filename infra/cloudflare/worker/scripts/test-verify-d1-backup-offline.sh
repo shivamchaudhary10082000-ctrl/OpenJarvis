@@ -47,7 +47,8 @@ for label, names in (("valid",migrations),("bad-ledger",migrations[:-1]+["0014_u
     db.close()
 PY
 make_artifact() {
-  local label="$1" dir="$TMP/$label-artifact"
+  local label="$1"
+  local dir="$TMP/$label-artifact"
   mkdir -p "$dir"
   age -r "$RECIPIENT" -o "$dir/neo-staging-db.sql.age" "$TMP/$label.sql"
   (cd "$dir" && sha256sum neo-staging-db.sql.age > SHA256SUMS)

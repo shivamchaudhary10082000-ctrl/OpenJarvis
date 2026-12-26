@@ -337,9 +337,25 @@ class NeoAndroidClient(
         return recovery.recoveryKey
     }
 
-    suspend fun confirmMemoryRecoverySaved(): JSONObject {
+    private fun verifySavedRecoveryKey(
+        expectedKey: ByteArray,
+        recovery: NeoMemoryRecoveryPackage,
+        savedRecoveryKey: String,
+        version: Int,
+    ) {
+        val recovered = NeoMemoryRecovery.recover(recovery.envelope, savedRecoveryKey.trim(), accountId, version)
+        try {
+            var difference = 0
+            for (index in expectedKey.indices) difference = difference or (expectedKey[index].toInt() xor recovered[index].toInt())
+            check(difference == 0) { "The re-entered recovery key does not match the key shown above" }
+        } finally { recovered.fill(0) }
+    }
+
+    suspend fun confirmMemoryRecoverySaved(savedRecoveryKey: String): JSONObject {
         requireApproved("Account memory-key initialization")
         val pending = pendingMemoryKeySetup ?: throw IllegalStateException("No memory-key setup is awaiting recovery confirmation")
+        require(savedRecoveryKey.isNotBlank()) { "Re-enter the recovery key you saved" }
+        verifySavedRecoveryKey(pending.first, pending.second, savedRecoveryKey, 1)
         val envelope = NeoDeviceKeyAgreement.wrapWithPublicJwk(pending.first, keyAgreement.publicJwk(), accountId, deviceId, 1)
         val body = JSONObject().put("key_version", 1).put("envelope", envelope)
             .put("recovery_envelope", pending.second.envelope).put("recovery_confirmed", true)
@@ -395,9 +411,11 @@ class NeoAndroidClient(
             .put("recovery_key", recovery.recoveryKey)
     }
 
-    suspend fun confirmMemoryKeyRotationRecoverySaved(): JSONObject {
+    suspend fun confirmMemoryKeyRotationRecoverySaved(savedRecoveryKey: String): JSONObject {
         requireApproved("Memory-key rotation")
         val pending = pendingMemoryKeyRotation ?: throw IllegalStateException("No rotation is awaiting recovery confirmation")
+        require(savedRecoveryKey.isNotBlank()) { "Re-enter the recovery key you saved" }
+        verifySavedRecoveryKey(pending.newKey, pending.recovery, savedRecoveryKey, pending.newVersion)
         val synced = syncMemoryForManagement()
         val latestStates = HashMap<String, JSONObject>()
         for (index in 0 until synced.length()) {

@@ -2,8 +2,8 @@
 # Owner-local, read-only verification of a real encrypted D1 backup artifact.
 # No Cloudflare credentials, network calls, repository writes, or remote D1 access.
 set -euo pipefail
-BACKUP_DIR="\${1:-}"
-AGE_IDENTITY_FILE="\${2:-}"
+BACKUP_DIR="${1:-}"
+AGE_IDENTITY_FILE="${2:-}"
 EXPECTED_SOURCE_ID="dd4c03d6-a286-4ac9-abbc-8f162b692acc"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [[ -d "$BACKUP_DIR" ]] || fail "Pass the extracted backup artifact directory."

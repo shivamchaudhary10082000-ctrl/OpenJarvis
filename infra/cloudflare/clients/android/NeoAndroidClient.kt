@@ -523,6 +523,45 @@ class NeoAndroidClient(
         } finally { recovered.fill(0) }
     }
 
+    suspend fun listDevices(): JSONArray {
+        requireApproved("Trusted-device listing")
+        val response = signedRequest("GET", "/devices")
+        response.use {
+            val payload = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful) throw IllegalStateException(
+                payload.optJSONObject("error")?.optString("message") ?: "Device list failed: HTTP ${it.code}"
+            )
+            return payload.optJSONArray("devices") ?: JSONArray()
+        }
+    }
+
+    suspend fun rejectDevice(targetDeviceId: String): JSONObject {
+        requireApproved("Trusted-device rejection")
+        require(targetDeviceId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid device id" }
+        val response = signedRequest("POST", "/devices/$targetDeviceId/reject", "{}".toByteArray(), "application/json")
+        response.use {
+            val payload = JSONObject(it.body?.string() ?: "{}")
+            if (!it.isSuccessful) throw IllegalStateException(
+                payload.optJSONObject("error")?.optString("message") ?: "Device rejection failed: HTTP ${it.code}"
+            )
+            return payload
+        }
+    }
+
+    suspend fun revokeDevice(targetDeviceId: String) {
+        requireApproved("Trusted-device revocation")
+        require(targetDeviceId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid device id" }
+        val response = signedRequest("DELETE", "/devices/$targetDeviceId")
+        response.use {
+            if (!it.isSuccessful) {
+                val payload = JSONObject(it.body?.string() ?: "{}")
+                throw IllegalStateException(
+                    payload.optJSONObject("error")?.optString("message") ?: "Device revocation failed: HTTP ${it.code}"
+                )
+            }
+        }
+    }
+
     suspend fun approveDevice(
         targetDeviceId: String,
         pairingChallengeId: String,
@@ -532,6 +571,11 @@ class NeoAndroidClient(
         require(targetDeviceId.matches(Regex("^[A-Za-z0-9_-]{16,128}$")) &&
             pairingChallengeId.matches(Regex("^[A-Za-z0-9_-]{16,128}$")) &&
             pairingChallenge.matches(Regex("^[A-Za-z0-9_-]{43}$"))) { "Invalid device pairing challenge" }
+        val pendingDevice = listDevices().let { devices ->
+            (0 until devices.length()).mapNotNull { devices.optJSONObject(it) }
+                .firstOrNull { it.optString("device_id") == targetDeviceId && it.optString("status") == "pending" }
+        }
+        check(pendingDevice != null) { "The QR does not identify a currently pending device in this account" }
         val keyStatus = signedRequest("GET", "/memory/keys")
         val status = keyStatus.use {
             if (!it.isSuccessful) throw IllegalStateException("Memory-key status failed: HTTP ${it.code}")

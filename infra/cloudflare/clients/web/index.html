@@ -42,8 +42,10 @@
                 <label for="memory-recovery-key">Your one-time recovery key</label>
                 <textarea id="memory-recovery-key" rows="3" readonly spellcheck="false"></textarea>
                 <button id="memory-recovery-copy" class="button button-outline" type="button">Copy recovery key</button>
+                <label for="memory-recovery-confirm-input">Re-enter the recovery key you saved</label>
+                <input id="memory-recovery-confirm-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste or type your saved recovery key" />
                 <label class="recovery-confirm"><input id="memory-recovery-confirm" type="checkbox" /> I saved this recovery key somewhere safe. I understand NEO cannot recover it for me.</label>
-                <button id="memory-recovery-finish" class="button button-primary" type="button" disabled>Confirm and enable encrypted memory</button>
+                <button id="memory-recovery-finish" class="button button-primary" type="button" disabled>Verify saved key and enable encrypted memory</button>
               </div>
             </div>
             <div id="memory-recovery-restore" class="memory-key-panel" hidden>

@@ -182,16 +182,38 @@ class NeoTestActivity : Activity() {
             .setMessage("Synthetic offline test only. Write this key down and keep it private. It is not uploaded or stored by this app.")
             .setView(keyView)
             .setPositiveButton("I saved it") { _, _ ->
-                try {
-                    recoveryFlow.verifySavedKey(preview, preview.recoveryKeyForDisplay())
-                    output.text = "PASS — local recovery envelope authenticated. No network request or cloud write occurred."
-                } catch (_: Exception) {
-                    output.text = "Recovery confirmation failed. Prepare a new local test key."
-                }
+                confirmSavedRecoveryKey(preview)
             }
             .setNegativeButton("Cancel") { _, _ ->
                 localRecoveryPreview = null
                 output.text = "Local recovery rehearsal cancelled. No key was stored or uploaded."
+            }
+            .show()
+    }
+
+    private fun confirmSavedRecoveryKey(preview: NeoAndroidRecoveryFlow.RecoveryPreview) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setSingleLine(true)
+            hint = "Re-enter the recovery key you saved"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Confirm saved recovery key")
+            .setMessage("Re-enter the key from your saved copy. NEO will compare it locally; the key is never uploaded.")
+            .setView(input)
+            .setPositiveButton("Confirm saved key") { _, _ ->
+                try {
+                    recoveryFlow.verifySavedKey(preview, input.text.toString().trim())
+                    output.text = "PASS — the key you re-entered decrypts the local test envelope. No network request or cloud write occurred."
+                } catch (_: Exception) {
+                    output.text = "FAIL — the re-entered key did not authenticate this local test envelope."
+                } finally {
+                    input.text?.clear()
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                input.text?.clear()
+                output.text = "Recovery-key confirmation cancelled. No cloud write occurred."
             }
             .show()
     }

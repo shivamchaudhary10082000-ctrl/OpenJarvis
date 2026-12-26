@@ -17,7 +17,7 @@ class NeoRecoveryUiTest {
         ActivityScenario.launch(NeoTestActivity::class.java).use {
             onView(withText("8. Prepare local recovery key (offline)")).perform(click())
             onView(withText("Save your recovery key")).check { view, _ ->
-                assertTrue(view.isDisplayed)
+                assertTrue(view.isShown)
             }
 
             onView(withText("I saved it")).perform(click())

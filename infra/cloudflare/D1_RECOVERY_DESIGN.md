@@ -6,32 +6,49 @@
 
 ## Decision
 
-Do not use the existing account-wide D1 Edit token and do not invoke the D1 `/export` endpoint. Cloudflare's D1 documentation states that export requires D1 Write permission and blocks other database requests while the export runs. It is not a read-only operation.
+**No currently documented token scope meets the required single-database boundary. Do not create a D1 credential yet.**
 
-Cloudflare's D1 Query API explicitly accepts either **D1 Read** or **D1 Write** for `POST /accounts/{account_id}/d1/database/{database_id}/query`. Cloudflare's D1 release notes also state that read-only UI and `/query` access reject write queries. This means a D1 Read token is a documented read-only route for fixed SQL `SELECT` extraction; it is not the `/export` endpoint and does not create a SQL dump by itself. D1 `/export` still requires D1 Write.
+The current Cloudflare permission documentation makes the boundary clearer than the earlier investigation:
 
-Cloudflare's newer Developer Platform permission model also describes **Content Read-Only** as including D1 database rows, with Platform, Product and Resource scopes; API tokens support product-level and, where available, resource-level scopes. However, the public docs do not explicitly establish that D1 Read can be scoped to one individual D1 database in the token UI, or whether the new Content Read-Only role maps to D1 Read for this API endpoint.
+- The legacy **D1 Read** permission is an account permission (com.cloudflare.api.account). It allows read access to D1 in the selected account, not a single database.
+- The D1 Query REST API accepts **D1 Read** or **D1 Write** for the query endpoint. Cloudflare's release notes confirm that read-only UI and query API access reject write queries; a D1 Read token is therefore read-only for query operations.
+- Cloudflare's Developer Platform roles support product scopes, and a D1 product scope covers **all D1 databases** in the account. The current role documentation's resource-scope examples are an individual Worker or R2 bucket, not an individual D1 database.
+- Cloudflare's September 2026 announcement explicitly described resource-level D1 permissions as something they planned to bring later. The published docs do not show that an individual-D1 resource scope has shipped.
+- The current D1 API reference still lists the legacy D1 Read/D1 Write permissions for the query endpoint; it does not document how the newer Content Read-Only role maps to that endpoint.
 
-**This is now a concrete read-only API candidate, but the database-level scope is still unproven.** Before any token is created, the owner must inspect the old account's token-policy UI and confirm:
-1. Permission is explicitly **D1 Read** (or a Cloudflare-documented Content Read-Only role that the D1 Query API accepts), never D1 Write/Edit.
-2. Scope can be narrowed to the exact source database UUID, not the whole account or all D1 databases.
-3. The token cannot perform D1 write, import, export, migration or database-management operations. Cloudflare documents that read-only D1 access rejects write queries; still do not probe this by attempting a write against the real source.
-4. Token expiry can be short; IP restrictions should be used where practical.
+Therefore:
+1. A legacy account-scoped **D1 Read** token is read-only but reaches every D1 database in the selected account.
+2. A newer **Content Read-Only** token scoped to the D1 product would still cover all D1 databases in that account; API compatibility for the query endpoint also needs confirmation.
+3. Neither option is equivalent to access limited to neo-staging-db.
+4. Do not create either token under the current instruction against broad credentials.
 
-If any condition is unavailable or ambiguous, stop. Do not create the token or substitute the broad token. The D1 Read permission's ability to run SELECT queries is documented; its ability to be restricted to a single D1 database is the remaining permission-scope question.
+The existing Wrangler d1 export --remote workflow is a separate, higher-risk path: Cloudflare documents that export requires **Account > D1 > Edit** (legacy D1 Write) and that a running export blocks other requests to that database. It is not an acceptable read-only substitute.
 
-The current Account API token documentation lists resource scopes such as Specified Workers, Specified Namespaces, R2 Buckets and AI Gateway resources, but does not list a Specified D1 Database scope. D1 appears as a product/account permission instead. That makes single-database token scoping **unlikely based on the published scope matrix**, though the owner should confirm the current dashboard UI before concluding it is impossible. A D1 Read token scoped to the whole old account would still expose every D1 database in that account; do not create it under the current no-risk instruction.
+**Priority 3 result: blocked by Cloudflare's current published D1 permission granularity, not by missing code.** No token has been created, no token policy has been changed, and no source query/export has been performed.
 
-## Candidate extraction method, only after permission proof
+## Read-only API option if the owner explicitly accepts broader D1 visibility
 
-If Cloudflare confirms a database-scoped read-only query credential, prefer a local owner-run extractor against the D1 query API over a public export Worker:
-- Issue only fixed, parameterized `SELECT` statements.
-- First read `sqlite_schema` and `d1_migrations`; compare exact schema objects and ordered migration names.
+If the owner decides that read access to *every D1 database in the old Cloudflare account* is acceptable for a short, owner-run extraction, the least-privilege candidate is a D1-only Content Read-Only product policy (or legacy D1 Read permission), restricted to the exact Cloudflare account, with a short expiry and IP restriction where practical. This remains broader than the requested one-database boundary and must not be silently substituted.
+
+Before use, verify in Cloudflare's live token UI/API that:
+- the token has D1 read-only access and no D1 Write/Edit permission;
+- its scope is limited to the one Cloudflare account and D1 product;
+- it cannot create, delete, import, export, migrate, or modify any D1 database;
+- the exact D1 Query REST endpoint accepts the selected read-only role;
+- the token expires promptly and is revoked immediately after the owner-run extraction.
+
+Do not test write denial by sending a write query to the real source. Do not create the token until the owner explicitly approves the all-D1-in-account visibility trade-off.
+
+## Candidate extraction method, only after credential approval
+
+If an approved read-only query credential becomes available, prefer a local owner-run extractor against the D1 Query API over a public export Worker:
+- Issue only fixed, parameterized SELECT statements.
+- First read sqlite_schema and d1_migrations; compare exact schema objects and ordered migration names.
 - Enumerate every application table from the schema; exclude only documented SQLite internal tables.
 - Read every row in deterministic primary-key order, in bounded pages; preserve SQLite storage classes, BLOB bytes, NULLs, and text exactly.
 - Write results directly to an encrypted local staging file; never send row data to GitHub Actions, logs, chat, or third parties.
 - Record per-table row counts and canonical row-set hashes, plus a global manifest hash.
-- Keep the source in maintenance/read-only mode from the first extraction query through final verification. A read-only token prevents accidental writes but does not itself create a point-in-time snapshot.
+- Keep the source quiescent/read-only from the first extraction query through final verification. A read-only token prevents accidental writes but does not itself create a point-in-time snapshot.
 
 A sequence of independent SELECTs is not automatically a transactionally consistent snapshot. Before relying on it, verify D1 Sessions/bookmark semantics for the exact extraction mechanism. If a stable snapshot cannot be proven, do not claim an exact backup; keep the source quiescent and repeat/compare the extraction.
 

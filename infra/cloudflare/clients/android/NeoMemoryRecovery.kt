@@ -18,16 +18,23 @@ object NeoMemoryRecovery {
         val aad = aad(accountId, keyVersion)
         val recoveryKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(recoveryKey, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad)
-        val ciphertext = cipher.doFinal(accountMemoryKey)
-        val recoveryText = encode(recoveryKey)
-        recoveryKey.fill(0)
-        return NeoMemoryRecoveryPackage(recoveryText, JSONObject()
-            .put("protocol", PROTOCOL).put("algorithm", ALGORITHM)
-            .put("account_id", accountId).put("key_version", keyVersion)
-            .put("nonce", encode(nonce)).put("ciphertext", encode(ciphertext)))
+        var ciphertext: ByteArray? = null
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(recoveryKey, "AES"), GCMParameterSpec(128, nonce))
+            cipher.updateAAD(aad)
+            val encrypted = cipher.doFinal(accountMemoryKey)
+            ciphertext = encrypted
+            val recoveryText = encode(recoveryKey)
+            return NeoMemoryRecoveryPackage(recoveryText, JSONObject()
+                .put("protocol", PROTOCOL).put("algorithm", ALGORITHM)
+                .put("account_id", accountId).put("key_version", keyVersion)
+                .put("nonce", encode(nonce)).put("ciphertext", encode(encrypted)))
+        } finally {
+            recoveryKey.fill(0)
+            nonce.fill(0)
+            ciphertext?.fill(0)
+        }
     }
 
     fun recover(envelope: JSONObject, recoveryKeyText: String, expectedAccountId: String, expectedKeyVersion: Int): ByteArray {
@@ -36,18 +43,23 @@ object NeoMemoryRecovery {
             "Memory recovery envelope identity mismatch"
         }
         val recoveryKey = decode(recoveryKeyText, 32)
-        val nonce = decode(envelope.getString("nonce"), 12)
-        val ciphertext = decode(envelope.getString("ciphertext"), 48)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(recoveryKey, "AES"), GCMParameterSpec(128, nonce))
-            cipher.updateAAD(aad(expectedAccountId, expectedKeyVersion))
-            val clear = cipher.doFinal(ciphertext)
-            require(clear.size == 32) { "Recovered Account Memory Key has an invalid length" }
-            return clear
-        } finally {
-            recoveryKey.fill(0); nonce.fill(0); ciphertext.fill(0)
-        }
+            val nonce = decode(envelope.getString("nonce"), 12)
+            try {
+                val ciphertext = decode(envelope.getString("ciphertext"), 48)
+                try {
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(recoveryKey, "AES"), GCMParameterSpec(128, nonce))
+                    cipher.updateAAD(aad(expectedAccountId, expectedKeyVersion))
+                    val clear = cipher.doFinal(ciphertext)
+                    if (clear.size != 32) {
+                        clear.fill(0)
+                        throw IllegalArgumentException("Recovered Account Memory Key has an invalid length")
+                    }
+                    return clear
+                } finally { ciphertext.fill(0) }
+            } finally { nonce.fill(0) }
+        } finally { recoveryKey.fill(0) }
     }
 
     private fun aad(accountId: String, keyVersion: Int): ByteArray {

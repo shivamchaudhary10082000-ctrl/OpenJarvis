@@ -70,13 +70,15 @@ class NeoDeviceKeyAgreement(private val alias: String = "neo-device-ecdh-p256") 
             val ephemeralJwk = jwk(ephemeral.public as ECPublicKey)
             val salt = ByteArray(32).also { SecureRandom().nextBytes(it) }
             val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            val shared = sharedSecret(ephemeral.private, recipient)
-            val wrappingKey = try {
-                hkdf(shared, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion))
-            } finally { shared.fill(0) }
+            var shared: ByteArray? = null
+            var wrappingKey: ByteArray? = null
             try {
+                val secret = sharedSecret(ephemeral.private, recipient)
+                shared = secret
+                val derived = hkdf(secret, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion))
+                wrappingKey = derived
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(wrappingKey, "AES"), GCMParameterSpec(128, nonce))
+                cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derived, "AES"), GCMParameterSpec(128, nonce))
                 cipher.updateAAD(envelopeAad(accountId, recipientDeviceId, keyVersion, ephemeralJwk, encode(salt)))
                 return JSONObject()
                     .put("protocol", KEY_ENVELOPE_PROTOCOL).put("algorithm", ALGORITHM)
@@ -84,7 +86,10 @@ class NeoDeviceKeyAgreement(private val alias: String = "neo-device-ecdh-p256") 
                     .put("ephemeral_public_key_jwk", ephemeralJwk).put("hkdf_salt", encode(salt))
                     .put("nonce", encode(nonce)).put("ciphertext", encode(cipher.doFinal(accountMemoryKey)))
             } finally {
-                wrappingKey.fill(0); salt.fill(0); nonce.fill(0)
+                shared?.fill(0)
+                wrappingKey?.fill(0)
+                salt.fill(0)
+                nonce.fill(0)
             }
         }
 
@@ -93,24 +98,31 @@ class NeoDeviceKeyAgreement(private val alias: String = "neo-device-ecdh-p256") 
                 envelope.optString("account_id") == expectedAccountId && envelope.optString("recipient_device_id") == expectedDeviceId &&
                 envelope.optInt("key_version", -1) == expectedKeyVersion) { "Key envelope identity mismatch" }
             val salt = decode(envelope.getString("hkdf_salt"))
-            val nonce = decode(envelope.getString("nonce"))
-            val ciphertext = decode(envelope.getString("ciphertext"))
-            require(salt.size == 32 && nonce.size == 12 && ciphertext.size == 48) { "Malformed account key envelope" }
-            val ephemeralJwk = envelope.getJSONObject("ephemeral_public_key_jwk")
-            val shared = sharedSecret(recipientPrivateKey, publicKey(ephemeralJwk))
-            val wrappingKey = try {
-                hkdf(shared, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion))
-            } finally { shared.fill(0) }
             try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(wrappingKey, "AES"), GCMParameterSpec(128, nonce))
-                cipher.updateAAD(envelopeAad(expectedAccountId, expectedDeviceId, expectedKeyVersion, ephemeralJwk, envelope.getString("hkdf_salt")))
-                val clear = cipher.doFinal(ciphertext)
-                require(clear.size == 32) { "Unwrapped account key has an invalid length" }
-                return clear
-            } finally {
-                wrappingKey.fill(0); salt.fill(0); nonce.fill(0)
-            }
+                val nonce = decode(envelope.getString("nonce"))
+                try {
+                    val ciphertext = decode(envelope.getString("ciphertext"))
+                    try {
+                        require(salt.size == 32 && nonce.size == 12 && ciphertext.size == 48) { "Malformed account key envelope" }
+                        val ephemeralJwk = envelope.getJSONObject("ephemeral_public_key_jwk")
+                        val shared = sharedSecret(recipientPrivateKey, publicKey(ephemeralJwk))
+                        val wrappingKey = try {
+                            hkdf(shared, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion))
+                        } finally { shared.fill(0) }
+                        try {
+                            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(wrappingKey, "AES"), GCMParameterSpec(128, nonce))
+                            cipher.updateAAD(envelopeAad(expectedAccountId, expectedDeviceId, expectedKeyVersion, ephemeralJwk, envelope.getString("hkdf_salt")))
+                            val clear = cipher.doFinal(ciphertext)
+                            if (clear.size != 32) {
+                                clear.fill(0)
+                                throw IllegalArgumentException("Unwrapped account key has an invalid length")
+                            }
+                            return clear
+                        } finally { wrappingKey.fill(0) }
+                    } finally { ciphertext.fill(0) }
+                } finally { nonce.fill(0) }
+            } finally { salt.fill(0) }
         }
 
         private fun jwk(publicKey: ECPublicKey) = JSONObject()

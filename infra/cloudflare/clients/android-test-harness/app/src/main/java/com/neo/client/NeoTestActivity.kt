@@ -69,6 +69,8 @@ class NeoTestActivity : Activity() {
         content.addView(actionButton("9. Verify saved recovery key (offline)") { verifyLocalRecovery() })
         content.addView(actionButton("10. Validate browser pairing payload (offline)") { validatePairingPayload() })
         content.addView(actionButton("11. Show pending pairing payload") { showPendingPairingPayload() })
+        content.addView(actionButton("12. Approve browser device from pairing QR (online)") { approveBrowserPairing() })
+        content.addView(actionButton("13. Review / reject / revoke devices (online)") { reviewDevices() })
         content.addView(output)
         setContentView(ScrollView(this).apply { addView(content) })
     }
@@ -265,6 +267,110 @@ class NeoTestActivity : Activity() {
             .setView(payloadView)
             .setPositiveButton("Close", null)
             .show()
+    }
+
+    private fun approveBrowserPairing() {
+        val client = connectedClient
+        if (client == null || client.currentApprovalState() != NeoDeviceApprovalState.APPROVED) {
+            output.text = "Sign in on an already-approved Android device first. The same Google account must own the pending browser."
+            return
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            maxLines = 8
+            hint = "Paste the complete NEO pairing QR JSON from the pending browser"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Approve browser device")
+            .setMessage("Only approve a QR displayed by the browser you intend to trust. The Worker verifies the account, pending device, expiry and one-use challenge.")
+            .setView(input)
+            .setPositiveButton("Verify and approve") { _, _ ->
+                val raw = input.text.toString().trim()
+                input.text?.clear()
+                activityScope.launch {
+                    try {
+                        val pairing = recoveryFlow.parsePairingPayload(raw)
+                        val result = client.approveDevice(pairing.deviceId, pairing.challengeId, pairing.challengeForApproval())
+                        output.text = "PASS — browser device approved.\nDevice: ${pairing.deviceId}\nStatus: ${result.optString("status")}\nEncrypted memory-key envelope distributed: ${result.optBoolean("memory_key_envelope_distributed", false)}\nThe browser must refresh its approval status before protected access."
+                    } catch (error: Exception) {
+                        output.text = "FAILED — browser pairing was not approved.\n${error.javaClass.simpleName}: ${error.message}"
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun reviewDevices() {
+        val client = connectedClient
+        if (client == null || client.currentApprovalState() != NeoDeviceApprovalState.APPROVED) {
+            output.text = "Sign in on an approved Android device first."
+            return
+        }
+        activityScope.launch {
+            try {
+                val devices = client.listDevices()
+                if (devices.length() == 0) {
+                    output.text = "No devices are registered to this account."
+                    return@launch
+                }
+                val rows = (0 until devices.length()).mapNotNull { devices.optJSONObject(it) }.toList()
+                val labels = rows.map { item ->
+                    "${item.optString("label", "NEO device")} · ${item.optString("platform")} · ${item.optString("status")} · ${item.optString("device_id")}"
+                }.toTypedArray()
+                runOnUiThread {
+                    AlertDialog.Builder(this@NeoTestActivity)
+                        .setTitle("Account devices — choose one")
+                        .setItems(labels) { _, index ->
+                            val selected = rows[index]
+                            val targetId = selected.optString("device_id")
+                            val state = selected.optString("status")
+                            if (targetId == client.deviceId) {
+                                output.text = "This is the current Android device. Use another approved device to revoke it, so this session can be invalidated and checked."
+                            } else if (state == "pending") {
+                                AlertDialog.Builder(this@NeoTestActivity)
+                                    .setTitle("Reject pending device?")
+                                    .setMessage("Reject ${selected.optString("label")} (${targetId})? It will not receive memory keys.")
+                                    .setPositiveButton("Reject") { _, _ ->
+                                        activityScope.launch {
+                                            try {
+                                                client.rejectDevice(targetId)
+                                                output.text = "PASS — pending device rejected: ${targetId}"
+                                            } catch (error: Exception) {
+                                                output.text = "Device rejection failed: ${error.message}"
+                                            }
+                                        }
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            } else if (state == "approved") {
+                                AlertDialog.Builder(this@NeoTestActivity)
+                                    .setTitle("Revoke trusted device?")
+                                    .setMessage("Revoking ${selected.optString("label")} immediately blocks its server access and starts account memory-key rotation if it held a key. The remaining devices must complete rotation.")
+                                    .setPositiveButton("Revoke") { _, _ ->
+                                        activityScope.launch {
+                                            try {
+                                                client.revokeDevice(targetId)
+                                                output.text = "PASS — device revoked: ${targetId}. If it held a memory-key envelope, account key rotation is now required."
+                                            } catch (error: Exception) {
+                                                output.text = "Device revocation failed: ${error.message}"
+                                            }
+                                        }
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            } else {
+                                output.text = "Selected device is already ${state}; no action is available."
+                            }
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+            } catch (error: Exception) {
+                output.text = "Device review failed: ${error.message}"
+            }
+        }
     }
 
     private fun validatePairingPayload() {

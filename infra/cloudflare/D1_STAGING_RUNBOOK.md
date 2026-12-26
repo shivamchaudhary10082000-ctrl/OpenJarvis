@@ -52,24 +52,24 @@ See [`D1_RECOVERY_DESIGN.md`](./D1_RECOVERY_DESIGN.md) for the current owner-con
 
 ## Required recovery sequence before 0014
 
-1. Use `.github/workflows/neo-encrypted-d1-backup.yml` to create a fresh encrypted backup of the exact source D1. The workflow is backup-only and requires its own configured backup credential and public age recipient.
-2. Download the encrypted artifact from that exact successful run to the owner's device.
-3. Run `infra/cloudflare/worker/scripts/verify-d1-backup-offline.sh` locally with the owner's age private identity. This verifies checksum, decryption, SQLite integrity, foreign keys, and the exact applied migration ledger 0001–0013. The private identity never leaves the device.
-4. Independently restore into the separate recovery D1 using `infra/cloudflare/worker/scripts/restore-d1-backup-to-recovery.sh` only after the D1 credential limitation is resolved. The script compares remote schema and all table rows with the decrypted backup.
-5. Only after the owner-local restore succeeds may the attestation be updated with the exact backup run, checksum, source/recovery UUIDs and latest baseline run. Keep private key material out of GitHub and chat.
-6. Review and implement a dedicated 0014-only migration workflow with exact UUID checks, freshness validation, a separate explicit approval gate, and post-apply verification. Do not use the existing 0013 workflow or generic Wrangler command as a shortcut.
+1. **Currently blocked — do not dispatch the existing backup workflow.** Its Wrangler export requires account-wide D1 Write and may temporarily lock the source. `D1_BACKUP_EXECUTION_APPROVAL.txt` is `NO`; the manual dispatch input is not permission to bypass the owner's credential boundary. See `D1_RECOVERY_DESIGN.md` for the exact workflow/script review.
+2. First obtain an owner-approved source extraction credential whose D1 read scope and database boundary are proven. Do not create or use account-wide D1 Read/Write credentials without a separate informed approval.
+3. Implement and test a bounded, full-fidelity extraction and integrity manifest against synthetic fixtures (including BLOB, NULL, empty text, Unicode, large rows and composite keys). Prove source consistency before calling the artifact a backup.
+4. Only after a real source artifact is safely captured, download it to the owner's device and run `verify-d1-backup-offline.sh` with the owner-held age identity. This is an offline artifact check, not a restore attestation.
+5. Independently restore into the separate recovery D1 only after a separately approved target-write credential and the restore verifier's full-fidelity comparison gaps are closed. Reinspect the target after any failed/interrupted import; never assume it is unchanged.
+6. Only after the same-capture source baseline, offline checks, independent restore, full table/schema/migration comparison and integrity checks all pass may the owner update the attestation. Keep private key material out of GitHub and chat.
+7. Review and implement a dedicated 0014-only migration workflow with exact UUID checks, freshness validation, a separate explicit approval gate, and post-apply verification. Do not use the existing 0013 workflow or generic Wrangler command as a shortcut.
 
 ## Backup workflow
 
-The backup workflow is `.github/workflows/neo-encrypted-d1-backup.yml`. It:
-- verifies the exact source D1 UUID;
-- exports SQL to ephemeral runner storage;
-- encrypts SQL with the owner's public age recipient before upload;
-- uploads only encrypted SQL, checksum and non-sensitive metadata;
-- does not hold the owner's age private key;
-- does not apply migrations or deploy a Worker.
+The backup workflow `.github/workflows/neo-encrypted-d1-backup.yml` verifies the source UUID and encrypts the SQL before artifact upload, but its export uses account-wide D1 Write and may lock the source. The push path additionally requires `D1_BACKUP_EXECUTION_APPROVAL.txt=YES`; the current file is `NO`. The workflow comment recommends short-lived credentials and immediate revocation, but no automated revocation exists. Manual dispatch uses `confirm_backup=true` and does not check the approval file. These gates do not constitute owner authorization. **Do not dispatch it under the current approval and credential constraints.** The workflow requires `CLOUDFLARE_D1_BACKUP_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `NEO_BACKUP_AGE_RECIPIENT`; do not substitute an existing broad token or the Worker deployment credential.
 
-To start it, the owner must manually select **NEO encrypted disposable D1 backup**, choose branch `neo/foundation-architecture`, and set `confirm_backup=true`. The workflow requires `CLOUDFLARE_D1_BACKUP_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `NEO_BACKUP_AGE_RECIPIENT`. If any are absent, stop; do not substitute a broad token or the Worker deployment credential.
+## Recovery status
+
+- Android unit and instrumented CI both pass on PR #12 commit `410d84b`.
+- The backup-artifact rehearsal is synthetic only; it is not a capture of `neo-staging-db`.
+- `D1_RESTORE_ATTESTATION.txt` remains `RESTORE_VERIFIED=NO`.
+- No D1 export, source query, recovery restore, remote migration or cloud memory write has been performed.
 
 ## Deployment separation
 

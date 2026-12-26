@@ -374,9 +374,11 @@ export class NeoDeviceClient {
     if(current.initialized)throw new Error("Account memory key is already initialized");
     await this.bindKeyAgreement();
     const key=createAccountMemoryKey();
-    const recovery=await createMemoryRecoveryPackage(key,this.accountId,1);
-    this.pendingMemoryKeySetup={key,recovery};
-    return {recovery_key:recovery.recovery_key,key_version:1};
+    try{
+      const recovery=await createMemoryRecoveryPackage(key,this.accountId,1);
+      this.pendingMemoryKeySetup={key,recovery};
+      return {recovery_key:recovery.recovery_key,key_version:1};
+    }catch(error){key.fill(0);throw error;}
   }
   /** Verify the user's saved copy locally before any cloud initialization request. */
   async verifyPendingMemoryRecoveryKey(candidate:string):Promise<void>{
@@ -481,10 +483,12 @@ export class NeoDeviceClient {
     }
     const newVersion=oldVersion+1;
     const newKey=createAccountMemoryKey();
-    const recovery=await createMemoryRecoveryPackage(newKey,this.accountId,newVersion);
-    this.pendingMemoryKeyRotation?.newKey.fill(0);
-    this.pendingMemoryKeyRotation={oldVersion,newVersion,newKey,recovery};
-    return {recovery_key:recovery.recovery_key,from_key_version:oldVersion,key_version:newVersion};
+    try{
+      const recovery=await createMemoryRecoveryPackage(newKey,this.accountId,newVersion);
+      this.pendingMemoryKeyRotation?.newKey.fill(0);
+      this.pendingMemoryKeyRotation={oldVersion,newVersion,newKey,recovery};
+      return {recovery_key:recovery.recovery_key,from_key_version:oldVersion,key_version:newVersion};
+    }catch(error){newKey.fill(0);throw error;}
   }
 
   async confirmMemoryKeyRotationRecoverySaved():Promise<{status:string;key_version:number}>{

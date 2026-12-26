@@ -3,7 +3,6 @@ package com.neo.client
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Test
@@ -22,14 +21,14 @@ class NeoRecoveryUiTest {
 
             onView(withText("I saved it")).perform(click())
             onView(withText("Confirm saved recovery key")).check { view, _ ->
-                assertTrue(view.isDisplayed)
+                assertTrue(view.isShown)
             }
 
             // A blank re-entry must fail. The old implementation incorrectly
             // confirmed by checking the key already held in memory.
             onView(withText("Confirm saved key")).perform(click())
             onView(withText("FAIL — the re-entered key did not authenticate this local test envelope."))
-                .check { view, _ -> assertTrue(view.isDisplayed) }
+                .check { view, _ -> assertTrue(view.isShown) }
         }
     }
 }

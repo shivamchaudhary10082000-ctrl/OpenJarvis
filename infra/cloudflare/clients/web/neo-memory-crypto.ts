@@ -74,22 +74,27 @@ export async function encryptMemoryPayload(
 ): Promise<EncryptedMemoryRecord> {
   validateIdentity(accountId, memoryId, revision, keyVersion);
   const plaintext = serializePayload(payload);
-  const key = await importMemoryKey(accountMemoryKey);
   const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad(accountId, memoryId, revision, keyVersion)), tagLength: 128 },
-    key, ownedBuffer(plaintext),
-  ));
-  plaintext.fill(0);
-  // The Worker appends trust-state revisions by copying the original ciphertext.
-  // Keep the cryptographic payload revision inside the opaque ciphertext so approval
-  // does not invalidate its AAD; it is authenticated by the GCM tag below.
-  const wireCiphertext = new Uint8Array(HEADER_BYTES + encrypted.byteLength);
-  wireCiphertext.set(HEADER_MAGIC, 0);
-  new DataView(wireCiphertext.buffer).setUint32(4, revision, false);
-  wireCiphertext.set(encrypted, HEADER_BYTES);
-  encrypted.fill(0);
-  return { memory_id: memoryId, payload_ciphertext: toBase64Url(wireCiphertext), payload_nonce: toBase64Url(nonce), key_version: keyVersion };
+  let encrypted: Uint8Array | null = null;
+  try {
+    const key = await importMemoryKey(accountMemoryKey);
+    encrypted = new Uint8Array(await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad(accountId, memoryId, revision, keyVersion)), tagLength: 128 },
+      key, ownedBuffer(plaintext),
+    ));
+    // The Worker appends trust-state revisions by copying the original ciphertext.
+    // Keep the cryptographic payload revision inside the opaque ciphertext so approval
+    // does not invalidate its AAD; it is authenticated by the GCM tag below.
+    const wireCiphertext = new Uint8Array(HEADER_BYTES + encrypted.byteLength);
+    wireCiphertext.set(HEADER_MAGIC, 0);
+    new DataView(wireCiphertext.buffer).setUint32(4, revision, false);
+    wireCiphertext.set(encrypted, HEADER_BYTES);
+    return { memory_id: memoryId, payload_ciphertext: toBase64Url(wireCiphertext), payload_nonce: toBase64Url(nonce), key_version: keyVersion };
+  } finally {
+    plaintext.fill(0);
+    encrypted?.fill(0);
+    nonce.fill(0);
+  }
 }
 
 export async function decryptMemoryPayload(
@@ -105,30 +110,41 @@ export async function decryptMemoryPayload(
     throw new Error("Invalid encrypted memory identity");
   }
   const nonce = fromBase64Url(record.payload_nonce);
-  const wireCiphertext = fromBase64Url(record.payload_ciphertext);
-  if (nonce.byteLength !== 12 || wireCiphertext.byteLength < HEADER_BYTES + 16 ||
-      wireCiphertext.byteLength > HEADER_BYTES + MAX_MEMORY_PAYLOAD_BYTES + 16 ||
-      !HEADER_MAGIC.every((byte, index) => wireCiphertext[index] === byte)) {
-    throw new Error("Malformed encrypted memory record");
+  let wireCiphertext: Uint8Array | null = null;
+  let encrypted: Uint8Array | null = null;
+  try {
+    wireCiphertext = fromBase64Url(record.payload_ciphertext);
+    if (nonce.byteLength !== 12 || wireCiphertext.byteLength < HEADER_BYTES + 16 ||
+        wireCiphertext.byteLength > HEADER_BYTES + MAX_MEMORY_PAYLOAD_BYTES + 16 ||
+        !HEADER_MAGIC.every((byte, index) => wireCiphertext![index] === byte)) {
+      throw new Error("Malformed encrypted memory record");
+    }
+    const cryptoRevision = new DataView(wireCiphertext.buffer, wireCiphertext.byteOffset, wireCiphertext.byteLength).getUint32(4, false);
+    if (cryptoRevision < 1) throw new Error("Malformed encrypted memory revision");
+    const key = await importMemoryKey(accountMemoryKey);
+    encrypted = wireCiphertext.slice(HEADER_BYTES);
+    const clear = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad(expected.accountId, expected.memoryId, cryptoRevision, expected.keyVersion)), tagLength: 128 },
+      key, ownedBuffer(encrypted),
+    );
+    if (clear.byteLength > MAX_MEMORY_PAYLOAD_BYTES) {
+      new Uint8Array(clear).fill(0);
+      throw new Error("Decrypted memory payload exceeds the 64 KiB limit");
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(decoder.decode(clear)); }
+    catch { throw new Error("Decrypted memory payload is invalid"); }
+    finally { new Uint8Array(clear).fill(0); }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        (parsed as { schema_version?: unknown }).schema_version !== MEMORY_PAYLOAD_SCHEMA_VERSION ||
+        !(parsed as { data?: unknown }).data || typeof (parsed as { data?: unknown }).data !== "object" ||
+        Array.isArray((parsed as { data?: unknown }).data)) {
+      throw new Error("Decrypted memory payload schema is invalid");
+    }
+    return parsed as MemoryPayload;
+  } finally {
+    nonce.fill(0);
+    wireCiphertext?.fill(0);
+    encrypted?.fill(0);
   }
-  const cryptoRevision = new DataView(wireCiphertext.buffer, wireCiphertext.byteOffset, wireCiphertext.byteLength).getUint32(4, false);
-  if (cryptoRevision < 1) throw new Error("Malformed encrypted memory revision");
-  const key = await importMemoryKey(accountMemoryKey);
-  const encrypted = wireCiphertext.slice(HEADER_BYTES);
-  const clear = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad(expected.accountId, expected.memoryId, cryptoRevision, expected.keyVersion)), tagLength: 128 },
-    key, ownedBuffer(encrypted),
-  );
-  if (clear.byteLength > MAX_MEMORY_PAYLOAD_BYTES) throw new Error("Decrypted memory payload exceeds the 64 KiB limit");
-  let parsed: unknown;
-  try { parsed = JSON.parse(decoder.decode(clear)); }
-  catch { throw new Error("Decrypted memory payload is invalid"); }
-  finally { new Uint8Array(clear).fill(0); }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
-      (parsed as { schema_version?: unknown }).schema_version !== MEMORY_PAYLOAD_SCHEMA_VERSION ||
-      !(parsed as { data?: unknown }).data || typeof (parsed as { data?: unknown }).data !== "object" ||
-      Array.isArray((parsed as { data?: unknown }).data)) {
-    throw new Error("Decrypted memory payload schema is invalid");
-  }
-  return parsed as MemoryPayload;
 }

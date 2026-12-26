@@ -9,6 +9,24 @@ import java.security.SecureRandom
  * Performs no network requests and persists no key material.
  */
 class NeoAndroidRecoveryFlow {
+    companion object {
+        const val PAIRING_PROTOCOL = "neo-device-pairing/v1"
+
+        fun createPairingPayload(deviceId: String, challengeId: String, challenge: String): JSONObject {
+            require(deviceId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid pending device ID" }
+            require(challengeId.matches(Regex("^[A-Za-z0-9_-]{16,128}$"))) { "Invalid pairing challenge ID" }
+            require(challenge.matches(Regex("^[A-Za-z0-9_-]{43}$"))) { "Invalid pairing challenge" }
+            val decoded = Base64.decode(challenge, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            try {
+                require(decoded.size == 32 && Base64.encodeToString(decoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) == challenge) {
+                    "Pairing challenge must be canonical 256-bit base64url"
+                }
+            } finally { decoded.fill(0) }
+            return JSONObject().put("protocol", PAIRING_PROTOCOL).put("device_id", deviceId)
+                .put("challenge_id", challengeId).put("challenge", challenge)
+        }
+    }
+
     class RecoveryPreview internal constructor(
         val accountId: String,
         val keyVersion: Int,
@@ -63,7 +81,7 @@ class NeoAndroidRecoveryFlow {
         require(keys == setOf("protocol", "device_id", "challenge_id", "challenge")) {
             "Pairing payload contains missing or unexpected fields"
         }
-        require(json.getString("protocol") == "neo-device-pairing/v1") { "Unsupported device pairing protocol" }
+        require(json.getString("protocol") == PAIRING_PROTOCOL) { "Unsupported device pairing protocol" }
         val deviceId = json.getString("device_id")
         val challengeId = json.getString("challenge_id")
         val challenge = json.getString("challenge")
@@ -78,6 +96,6 @@ class NeoAndroidRecoveryFlow {
         } finally {
             decoded.fill(0)
         }
-        return PairingPayload("neo-device-pairing/v1", deviceId, challengeId, challenge)
+        return PairingPayload(PAIRING_PROTOCOL, deviceId, challengeId, challenge)
     }
 }

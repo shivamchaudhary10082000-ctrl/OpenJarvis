@@ -24,7 +24,7 @@ class NeoAndroidRecoveryFlowTest {
 
     @Test fun rejectsPairingPayloadWithExtraFieldsOrMalformedChallenge() {
         val challenge = Base64.encodeToString(ByteArray(32) { it.toByte() }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        val valid = """{"protocol":"neo-device-pairing/v1","device_id":"0123456789abcdef0123456789abcdef","challenge_id":"abcdefghijklmnop","challenge":"$challenge"}"""
+        val valid = NeoAndroidRecoveryFlow.createPairingPayload("0123456789abcdef0123456789abcdef", "abcdefghijklmnop", challenge).toString()
         val parsed = flow.parsePairingPayload(valid)
         assertEquals("neo-device-pairing/v1", parsed.protocol)
         assertEquals("0123456789abcdef0123456789abcdef", parsed.deviceId)

@@ -26,6 +26,14 @@ The existing Wrangler d1 export --remote workflow is a separate, higher-risk pat
 
 **Priority 3 result: blocked by Cloudflare's current published D1 permission granularity, not by missing code.** No token has been created, no token policy has been changed, and no source query/export has been performed.
 
+### Cloudflare source references checked 2026-12-26
+
+- [Developer Platform roles and scopes](https://developers.cloudflare.com/workers/authorization/) — D1 product scope covers all D1 databases; current resource-scope examples are individual Workers and R2 buckets.
+- [Cloudflare granular authorization announcement, 2026-09-15](https://blog.cloudflare.com/workers-granular-authorization/) — states resource-level controls for D1 were planned as a future expansion.
+- [D1 Query REST API](https://developers.cloudflare.com/api/d1/methods/query/) — accepted legacy token permissions include D1 Read and D1 Write.
+- [D1 release notes](https://developers.cloudflare.com/d1/platform/release-notes/) — read-only query access rejects write queries; D1 Write is required for HTTP API writes.
+- [D1 import/export guidance](https://developers.cloudflare.com/d1/best-practices/import-export-data/) — export uses D1 Edit, and a running export blocks other database requests.
+
 ## Read-only API option if the owner explicitly accepts broader D1 visibility
 
 If the owner decides that read access to *every D1 database in the old Cloudflare account* is acceptable for a short, owner-run extraction, the least-privilege candidate is a D1-only Content Read-Only product policy (or legacy D1 Read permission), restricted to the exact Cloudflare account, with a short expiry and IP restriction where practical. This remains broader than the requested one-database boundary and must not be silently substituted.

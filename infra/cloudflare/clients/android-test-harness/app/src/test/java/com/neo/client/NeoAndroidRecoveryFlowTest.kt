@@ -1,6 +1,7 @@
 package com.neo.client
 
 import android.util.Base64
+import java.security.GeneralSecurityException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
@@ -16,7 +17,7 @@ class NeoAndroidRecoveryFlowTest {
         val preview = flow.prepare("google:android-offline-test", 1)
         assertTrue(preview.toString().contains("recoveryKey=[REDACTED]"))
         assertTrue(flow.verifySavedKey(preview, preview.recoveryKeyForDisplay()))
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(GeneralSecurityException::class.java) {
             flow.verifySavedKey(preview, "A".repeat(43))
         }
     }

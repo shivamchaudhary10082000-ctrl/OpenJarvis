@@ -58,21 +58,27 @@ export async function createMemoryRecoveryPackage(
   const aad = recoveryAad(accountId, keyVersion);
   const recoveryKey = crypto.getRandomValues(new Uint8Array(32));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const key = await crypto.subtle.importKey("raw", ownedBuffer(recoveryKey), { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
-  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad), tagLength: 128 },
-    key, ownedBuffer(accountMemoryKey),
-  ));
-  const recoveryKeyText = toBase64Url(recoveryKey);
-  recoveryKey.fill(0);
-  return {
-    recovery_key: recoveryKeyText,
-    envelope: {
-      protocol: MEMORY_RECOVERY_PROTOCOL, algorithm: MEMORY_RECOVERY_ALGORITHM,
-      account_id: accountId, key_version: keyVersion,
-      nonce: toBase64Url(nonce), ciphertext: toBase64Url(ciphertext),
-    },
-  };
+  try {
+    const key = await crypto.subtle.importKey("raw", ownedBuffer(recoveryKey), { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad), tagLength: 128 },
+      key, ownedBuffer(accountMemoryKey),
+    ));
+    const recoveryKeyText = toBase64Url(recoveryKey);
+    try {
+      return {
+        recovery_key: recoveryKeyText,
+        envelope: {
+          protocol: MEMORY_RECOVERY_PROTOCOL, algorithm: MEMORY_RECOVERY_ALGORITHM,
+          account_id: accountId, key_version: keyVersion,
+          nonce: toBase64Url(nonce), ciphertext: toBase64Url(ciphertext),
+        },
+      };
+    } finally { ciphertext.fill(0); }
+  } finally {
+    recoveryKey.fill(0);
+    nonce.fill(0);
+  }
 }
 export async function recoverAccountMemoryKey(
   envelope: MemoryRecoveryEnvelope, recoveryKeyText: string,
@@ -85,13 +91,11 @@ export async function recoverAccountMemoryKey(
   }
   const aad = recoveryAad(expected.accountId, expected.keyVersion);
   const recoveryKey = fromBase64Url(recoveryKeyText);
-  const nonce = fromBase64Url(envelope.nonce, 12);
-  if (nonce.byteLength !== 12) { recoveryKey.fill(0); throw new Error("Malformed memory recovery nonce"); }
-  const ciphertext = Uint8Array.from(atob(envelope.ciphertext.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - envelope.ciphertext.length % 4) % 4)), c => c.charCodeAt(0));
-  if (ciphertext.byteLength !== 48 || toBase64Url(ciphertext) !== envelope.ciphertext) {
-    recoveryKey.fill(0); throw new Error("Malformed memory recovery ciphertext");
-  }
+  let nonce: Uint8Array | null = null;
+  let ciphertext: Uint8Array | null = null;
   try {
+    nonce = fromBase64Url(envelope.nonce, 12);
+    ciphertext = fromBase64Url(envelope.ciphertext, 48);
     const key = await crypto.subtle.importKey("raw", ownedBuffer(recoveryKey), { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
     const clear = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(aad), tagLength: 128 },
@@ -100,5 +104,9 @@ export async function recoverAccountMemoryKey(
     const result = new Uint8Array(clear);
     if (result.byteLength !== 32) { result.fill(0); throw new Error("Recovered Account Memory Key has an invalid length"); }
     return result;
-  } finally { recoveryKey.fill(0); }
+  } finally {
+    recoveryKey.fill(0);
+    nonce?.fill(0);
+    ciphertext?.fill(0);
+  }
 }

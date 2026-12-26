@@ -728,10 +728,11 @@ async function route(req: Request, env: Env): Promise<Response> {
         .bind(account).first<{ key_version: number; state: string }>();
       if (currentKey?.state === "rotating") return fail(423,"memory_key_rotation_required","Finish account memory-key rotation before approving another device");
       const hasChallenge = x?.pairing_challenge_id !== undefined || x?.pairing_challenge !== undefined;
-      if (hasChallenge && (!/^[A-Za-z0-9_-]{16,128}$/.test(x.pairing_challenge_id || "") ||
-          !canonicalBase64Url(x.pairing_challenge,32))) return fail(400,"invalid_pairing_challenge","A valid one-use device pairing challenge is required");
-      if (currentKey?.state === "active" && !hasChallenge)
+      if (!hasChallenge)
         return fail(409,"pairing_challenge_required","Scan the pending device's one-use pairing QR before approving it");
+      if (!/^[A-Za-z0-9_-]{16,128}$/.test(x.pairing_challenge_id || "") ||
+          !canonicalBase64Url(x.pairing_challenge,32))
+        return fail(400,"invalid_pairing_challenge","A valid one-use device pairing challenge is required");
       let challengeHash: string | null = null;
       if (hasChallenge) {
         challengeHash = await sha256Hex(x.pairing_challenge);

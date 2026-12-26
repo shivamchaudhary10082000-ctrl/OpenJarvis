@@ -43,6 +43,7 @@ const recoveryDisplay = $("memory-recovery-display");
 const recoveryKeyText = $("memory-recovery-key") as HTMLTextAreaElement;
 const recoveryCopy = $("memory-recovery-copy") as HTMLButtonElement;
 const recoveryConfirm = $("memory-recovery-confirm") as HTMLInputElement;
+const recoveryKeyConfirmInput = $("memory-recovery-confirm-input") as HTMLInputElement;
 const recoveryFinish = $("memory-recovery-finish") as HTMLButtonElement;
 const recoveryRestore = $("memory-recovery-restore");
 const recoveryInput = $("memory-recovery-input") as HTMLInputElement;
@@ -266,14 +267,20 @@ recoveryCopy.addEventListener("click", async () => {
     memoryKeyStatus.textContent = "Clipboard access was blocked. Select and copy the recovery key manually.";
   }
 });
-recoveryConfirm.addEventListener("change", () => { recoveryFinish.disabled = !recoveryConfirm.checked; });
+function updateRecoveryConfirmationState() {
+  recoveryFinish.disabled = !recoveryConfirm.checked || !recoveryKeyConfirmInput.value.trim();
+}
+recoveryConfirm.addEventListener("change", updateRecoveryConfirmationState);
+recoveryKeyConfirmInput.addEventListener("input", updateRecoveryConfirmationState);
 recoveryFinish.addEventListener("click", async () => {
   if (!client || !recoveryConfirm.checked) return;
   recoveryFinish.disabled = true;
   try {
-    await client.confirmMemoryRecoverySaved();
+    await client.confirmMemoryRecoverySaved(recoveryKeyConfirmInput.value.trim());
     recoveryDisplay.hidden = true;
     recoveryKeyText.value = "";
+    recoveryKeyConfirmInput.value = "";
+    recoveryConfirm.checked = false;
     memoryKeySetup.hidden = true;
     memoryKeyStatus.textContent = "Encrypted memory initialized. The recovery key was not sent to NEO and cannot be displayed again.";
     await refreshMemoryKeyStatus();

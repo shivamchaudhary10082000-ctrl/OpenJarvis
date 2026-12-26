@@ -35,6 +35,20 @@ class NeoMemoryRecoveryTest {
         restored.fill(0)
     }
 
+    @Test fun rejectsMalformedNonceAndCiphertextBeforeAttemptingRecovery() {
+        val key = ByteArray(32) { (it * 5).toByte() }
+        val recovery = NeoMemoryRecovery.create(key, "google:android-recovery", 7)
+        val malformedNonce = org.json.JSONObject(recovery.envelope.toString()).put("nonce", "not-base64url!")
+        val malformedCiphertext = org.json.JSONObject(recovery.envelope.toString()).put("ciphertext", "not-base64url!")
+        assertThrows(IllegalArgumentException::class.java) {
+            NeoMemoryRecovery.recover(malformedNonce, recovery.recoveryKey, "google:android-recovery", 7)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            NeoMemoryRecovery.recover(malformedCiphertext, recovery.recoveryKey, "google:android-recovery", 7)
+        }
+        key.fill(0)
+    }
+
     @Test fun rejectsWrongAccountVersionAndRecoverySecret() {
         val key = ByteArray(32) { (it * 3).toByte() }
         val recovery = NeoMemoryRecovery.create(key, "google:android-recovery", 2)

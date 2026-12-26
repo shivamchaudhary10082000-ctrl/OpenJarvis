@@ -691,9 +691,12 @@ describe("D1-backed Access and device proof", () => {
       expect(response.status).toBe(200);
       return (await response.json() as { nonce: string }).nonce;
     };
+    const pairingChallenges = new Map<string, string>();
     const enroll = async (deviceId: string, publicKey: JsonWebKey, label: string) => {
       const nonce = await issueChallenge();
       const token = await googleIdToken(subject, nonce, kid);
+      const pairingChallenge = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+      pairingChallenges.set(deviceId, pairingChallenge);
       return worker.fetch(new Request(baseUrl + "/v1/devices", {
         method: "POST",
         headers: {
@@ -703,7 +706,7 @@ describe("D1-backed Access and device proof", () => {
           origin: baseUrl,
           "sec-fetch-site": "same-origin",
         },
-        body: JSON.stringify({ label, platform: "browser", public_key_jwk: publicKey, capabilities: ["chat"] }),
+        body: JSON.stringify({ label, platform: "browser", public_key_jwk: publicKey, pairing_challenge: pairingChallenge, capabilities: ["chat"] }),
       }), googleBindings);
     };
 
@@ -717,12 +720,17 @@ describe("D1-backed Access and device proof", () => {
 
     const secondEnrollment = await enroll(secondId, secondPublicJwk, "Second browser awaiting approval");
     expect(secondEnrollment.status).toBe(201);
-    expect(await secondEnrollment.json()).toMatchObject({ account_id: account, status: "pending", approval_status: "pending" });
+    const secondEnrollmentBody = await secondEnrollment.json() as { account_id: string; status: string; approval_status: string; pairing_challenge_id?: string };
+    expect(secondEnrollmentBody).toMatchObject({ account_id: account, status: "pending", approval_status: "pending" });
     expect(secondEnrollment.headers.get("set-cookie")).toBeNull();
+    expect(secondEnrollmentBody.pairing_challenge_id).toBeTruthy();
     const approval = await worker.fetch(await signedRequest(firstDevice, "/v1/devices/" + secondId + "/approve", {
       method: "POST",
       headers: { cookie: "__Host-neo_session=" + firstSession, origin: baseUrl, "sec-fetch-site": "same-origin" },
-      body: "{}",
+      body: JSON.stringify({
+        pairing_challenge_id: secondEnrollmentBody.pairing_challenge_id,
+        pairing_challenge: pairingChallenges.get(secondId),
+      }),
     }), googleBindings);
     expect(approval.status).toBe(200);
     expect(await approval.json()).toMatchObject({ device_id: secondId, status: "approved", reviewed_by_device_id: firstId });
@@ -822,7 +830,10 @@ describe("D1-backed Access and device proof", () => {
       expect.objectContaining({ device_id: pending.id, status: "pending" }),
     ]) });
 
-    const approved = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    const approved = await call(trusted, "/v1/devices/" + pending.id + "/approve", {
+      method: "POST",
+      body: JSON.stringify({ pairing_challenge_id: pending.pairingChallengeId, pairing_challenge: pending.pairingChallenge }),
+    });
     expect(approved.status).toBe(200);
     expect(await approved.json()).toMatchObject({ device_id: pending.id, status: "approved", reviewed_by_device_id: trusted.id });
     expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(200);
@@ -837,13 +848,19 @@ describe("D1-backed Access and device proof", () => {
     const trusted = await enrolDevice(account, "Trusted owner");
     const pending = await enrolDevice(account, "Rejected device", ["cpu"], false);
     const outsider = await enrolDevice("device-outsider-" + crypto.randomUUID(), "Other account");
-    const crossAccount = await call(outsider, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    const crossAccount = await call(outsider, "/v1/devices/" + pending.id + "/approve", {
+      method: "POST",
+      body: JSON.stringify({ pairing_challenge_id: pending.pairingChallengeId, pairing_challenge: pending.pairingChallenge }),
+    });
     expect(crossAccount.status).toBe(409);
     const rejected = await call(trusted, "/v1/devices/" + pending.id + "/reject", { method: "POST", body: "{}" });
     expect(rejected.status).toBe(200);
     expect(await rejected.json()).toMatchObject({ device_id: pending.id, status: "rejected" });
     expect((await call(pending, "/v1/devices/heartbeat", { method: "POST", body: "{}" })).status).toBe(403);
-    const repeated = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+    const repeated = await call(trusted, "/v1/devices/" + pending.id + "/approve", {
+      method: "POST",
+      body: JSON.stringify({ pairing_challenge_id: pending.pairingChallengeId, pairing_challenge: pending.pairingChallenge }),
+    });
     expect(repeated.status).toBe(409);
   });
 
@@ -954,7 +971,10 @@ describe("D1-backed Access and device proof", () => {
        BEGIN SELECT RAISE(ABORT, 'injected device audit failure'); END`,
     ).run();
     try {
-      const response = await call(trusted, "/v1/devices/" + pending.id + "/approve", { method: "POST", body: "{}" });
+      const response = await call(trusted, "/v1/devices/" + pending.id + "/approve", {
+        method: "POST",
+        body: JSON.stringify({ pairing_challenge_id: pending.pairingChallengeId, pairing_challenge: pending.pairingChallenge }),
+      });
       expect(response.status).toBe(500);
       const stored = await bindings.DB.prepare("SELECT approval_status FROM devices WHERE device_id=? AND account_id=?")
         .bind(pending.id, account).first<{approval_status:string}>();

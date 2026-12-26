@@ -59,6 +59,25 @@ No restore begins until the owner has an encrypted, locally verified source arti
 
 Keep `D1_RESTORE_ATTESTATION.txt` at `RESTORE_VERIFIED=NO` until all comparisons pass independently. Migration 0014 remains code-only; recovery does not apply it. A separate explicit approval is required before any remote migration.
 
+## Recovery decision gate — do not confuse a candidate with a working backup
+
+The current repository does **not** yet contain a usable source-to-recovery backup path under the owner's approved permissions:
+
+- The existing Wrangler backup workflow calls remote D1 export. That endpoint requires D1 Write and can lock the source database; its account-wide credential is not approved. Do not dispatch that workflow as a workaround.
+- D1 Read on the Query API is a read-only SQL route, but the published token-scope matrix does not establish a single-database D1 resource selector. A token that can read every D1 database in the source account is still broader data access than approved. Do not create it without the owner's explicit informed approval.
+- A read-only API extractor has not been implemented or validated. A sequence of SELECT calls is not a point-in-time snapshot by default, and the exact D1 REST query response, pagination, BLOB handling and consistency semantics must be tested before it can be accepted as a backup source.
+- The synthetic artifact workflow and offline age/SQLite verifier are useful component tests only. Neither reads the real source database nor restores to the real recovery D1.
+
+### Go/no-go rule
+
+**NO-GO** while no acceptable source-read credential exists. Do not deploy a data-export Worker, use an account-wide D1 Read token, use account-wide D1 Write, or claim recovery readiness. The next permissible step is an owner-reviewed permission decision: either the Cloudflare dashboard proves a genuinely source-database-scoped read-only permission, or the owner explicitly approves the wider read exposure after understanding that it can expose every D1 database in the account. If neither is acceptable, recovery remains blocked and cloud memory writes remain disabled.
+
+After an approved read path exists, implementation must first prove extraction against a disposable fixture that includes NULL, BLOB, empty text, Unicode, large rows and composite keys. Then prove deterministic full-table extraction, completeness and repeatability while the source is quiescent. Only then create the encrypted artifact and independently restore it into the separate recovery database. A successful artifact decrypt or SQLite integrity check alone is not enough.
+
+### Independent restore acceptance record
+
+The restore attestation must bind all of the following to the same source capture: source database UUID; recovery database UUID; backup run and attempt; source baseline/migration ledger; ciphertext SHA-256; decrypted SQLite integrity and foreign-key results; every application table's row count and canonical row-set hash; every non-internal schema object's normalized definition; and the exact restore tool commit. Any mismatch, missing table, unsupported SQLite value, or source mutation during capture invalidates the attestation. The restore target must be empty or explicitly reset through a separately approved operation; never overwrite it silently.
+
 ## Current safe state
 
 - No new token created or used.

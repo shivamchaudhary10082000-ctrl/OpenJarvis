@@ -24,8 +24,10 @@ export async function createDeviceKeyAgreementIdentity(): Promise<DeviceKeyAgree
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
   const publicKeyJwk = canonicalEcdhPublicJwk(await crypto.subtle.exportKey("jwk", pair.publicKey));
   const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const privateKey = await crypto.subtle.importKey("jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-  delete (privateJwk as Record<string, unknown>).d;
+  let privateKey: CryptoKey;
+  try {
+    privateKey = await crypto.subtle.importKey("jwk", privateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  } finally { delete (privateJwk as Record<string, unknown>).d; }
   if (privateKey.extractable) throw new Error("ECDH device private key must be non-exportable");
   return { privateKey, publicKeyJwk };
 }
@@ -51,22 +53,46 @@ export async function wrapAccountMemoryKey(accountMemoryKey: Uint8Array, recipie
   const ephemeralPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
   const ephemeralPublic = canonicalEcdhPublicJwk(await crypto.subtle.exportKey("jwk", ephemeralPair.publicKey));
   const ephemeralPrivateJwk = await crypto.subtle.exportKey("jwk", ephemeralPair.privateKey);
-  const ephemeralPrivate = await crypto.subtle.importKey("jwk", ephemeralPrivateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-  delete (ephemeralPrivateJwk as Record<string, unknown>).d;
+  let ephemeralPrivate: CryptoKey;
+  try {
+    ephemeralPrivate = await crypto.subtle.importKey("jwk", ephemeralPrivateJwk, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  } finally { delete (ephemeralPrivateJwk as Record<string, unknown>).d; }
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const saltText = toB64u(salt);
-  const wrappingKey = await deriveWrappingKey(ephemeralPrivate, recipient, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(envelopeAad(accountId, recipientDeviceId, keyVersion, ephemeralPublic, saltText)), tagLength: 128 }, wrappingKey, ownedBuffer(accountMemoryKey));
-  return { protocol: "neo-memory-envelope/v1", algorithm: KEY_AGREEMENT_ALGORITHM, account_id: accountId, recipient_device_id: recipientDeviceId, key_version: keyVersion, ephemeral_public_key_jwk: ephemeralPublic, hkdf_salt: saltText, nonce: toB64u(nonce), ciphertext: toB64u(new Uint8Array(ciphertext)) };
+  const plaintext = ownedBuffer(accountMemoryKey);
+  try {
+    const wrappingKey = await deriveWrappingKey(ephemeralPrivate, recipient, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(envelopeAad(accountId, recipientDeviceId, keyVersion, ephemeralPublic, saltText)), tagLength: 128 }, wrappingKey, plaintext);
+    try {
+      return { protocol: "neo-memory-envelope/v1", algorithm: KEY_AGREEMENT_ALGORITHM, account_id: accountId, recipient_device_id: recipientDeviceId, key_version: keyVersion, ephemeral_public_key_jwk: ephemeralPublic, hkdf_salt: saltText, nonce: toB64u(nonce), ciphertext: toB64u(new Uint8Array(ciphertext)) };
+    } finally { new Uint8Array(ciphertext).fill(0); }
+  } finally {
+    new Uint8Array(plaintext).fill(0);
+    salt.fill(0);
+    nonce.fill(0);
+  }
 }
 export async function unwrapAccountMemoryKey(envelope: AccountKeyEnvelope, recipientPrivateKey: CryptoKey, expectedAccountId: string, expectedDeviceId: string, expectedKeyVersion: number): Promise<Uint8Array> {
   if (envelope.protocol !== "neo-memory-envelope/v1" || envelope.algorithm !== KEY_AGREEMENT_ALGORITHM || envelope.account_id !== expectedAccountId || envelope.recipient_device_id !== expectedDeviceId || envelope.key_version !== expectedKeyVersion) throw new Error("Key envelope identity mismatch");
-  const salt = fromB64u(envelope.hkdf_salt), nonce = fromB64u(envelope.nonce), ciphertext = fromB64u(envelope.ciphertext);
-  if (salt.byteLength !== 32 || nonce.byteLength !== 12 || ciphertext.byteLength !== 48) throw new Error("Malformed account key envelope");
-  const wrappingKey = await deriveWrappingKey(recipientPrivateKey, envelope.ephemeral_public_key_jwk, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion));
-  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(envelopeAad(expectedAccountId, expectedDeviceId, expectedKeyVersion, envelope.ephemeral_public_key_jwk, envelope.hkdf_salt)), tagLength: 128 }, wrappingKey, ownedBuffer(ciphertext));
-  const result = new Uint8Array(clear);
-  if (result.byteLength !== 32) { result.fill(0); throw new Error("Unwrapped account key has an invalid length"); }
-  return result;
+  const salt = fromB64u(envelope.hkdf_salt);
+  let nonce: Uint8Array | null = null;
+  let ciphertext: Uint8Array | null = null;
+  try {
+    nonce = fromB64u(envelope.nonce);
+    ciphertext = fromB64u(envelope.ciphertext);
+    if (salt.byteLength !== 32 || nonce.byteLength !== 12 || ciphertext.byteLength !== 48) throw new Error("Malformed account key envelope");
+    const wrappingKey = await deriveWrappingKey(recipientPrivateKey, envelope.ephemeral_public_key_jwk, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion));
+    const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: ownedBuffer(nonce), additionalData: ownedBuffer(envelopeAad(expectedAccountId, expectedDeviceId, expectedKeyVersion, envelope.ephemeral_public_key_jwk, envelope.hkdf_salt)), tagLength: 128 }, wrappingKey, ownedBuffer(ciphertext));
+    const clearBytes = new Uint8Array(clear);
+    try {
+      const result = new Uint8Array(clearBytes);
+      if (result.byteLength !== 32) { result.fill(0); throw new Error("Unwrapped account key has an invalid length"); }
+      return result;
+    } finally { clearBytes.fill(0); }
+  } finally {
+    salt.fill(0);
+    nonce?.fill(0);
+    ciphertext?.fill(0);
+  }
 }

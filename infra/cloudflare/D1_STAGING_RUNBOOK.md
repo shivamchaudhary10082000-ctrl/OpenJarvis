@@ -23,7 +23,7 @@ Do not:
 - put plaintext SQL, database rows, credentials, signed URLs, or private recovery keys in Git, issues, PRs, Actions logs/artifacts, or chat;
 - use a broad account-wide D1 Write token merely to bypass the recovery gate.
 
-The legacy D1 Edit token available during the earlier investigation was account-wide and is not approved for use. Cloudflare's newer Developer Platform Content Read-Only roles may provide a narrower read path, but individual-D1 resource scoping and authorization for the D1 SQL query endpoint have not yet been proven. Follow `infra/cloudflare/D1_RECOVERY_DESIGN.md`; do not create a token unless the exact source database can be selected with read-only permissions and write/export/migration capabilities are excluded. Remote recovery remains blocked until that is independently verified.
+The legacy D1 Edit token available during the earlier investigation was account-wide and is not approved for use. Cloudflare's published Developer Platform roles currently support D1 product-level scope (all D1 databases in the account), but do not document individual-D1 resource scope; Cloudflare's September 2026 announcement described D1 resource-level permissions as planned. Legacy D1 Read is account-scoped. Neither is single-database access. Do not create either token under the current boundary. Follow `infra/cloudflare/D1_RECOVERY_DESIGN.md` for the owner decision gate. Remote recovery remains blocked until that is independently verified.
 
 ## Migration inventory
 
@@ -53,7 +53,7 @@ See [`D1_RECOVERY_DESIGN.md`](./D1_RECOVERY_DESIGN.md) for the current owner-con
 ## Required recovery sequence before 0014
 
 1. **Currently blocked — do not dispatch the existing backup workflow.** Its Wrangler export requires account-wide D1 Write and may temporarily lock the source. `D1_BACKUP_EXECUTION_APPROVAL.txt` is `NO`; the manual dispatch input is not permission to bypass the owner's credential boundary. See `D1_RECOVERY_DESIGN.md` for the exact workflow/script review.
-2. First obtain an owner-approved source extraction credential whose D1 read scope and database boundary are proven. Do not create or use account-wide D1 Read/Write credentials without a separate informed approval.
+2. Currently blocked: Cloudflare's published permissions do not offer a documented individual-D1 resource scope. Do not create or use a D1 product-level/all-databases read token or legacy account-scoped D1 Read unless the owner explicitly approves that broader visibility after understanding the trade-off.
 3. Implement and test a bounded, full-fidelity extraction and integrity manifest against synthetic fixtures (including BLOB, NULL, empty text, Unicode, large rows and composite keys). Prove source consistency before calling the artifact a backup.
 4. Only after a real source artifact is safely captured, download it to the owner's device and run `verify-d1-backup-offline.sh` with the owner-held age identity. This is an offline artifact check, not a restore attestation.
 5. Independently restore into the separate recovery D1 only after a separately approved target-write credential and the restore verifier's full-fidelity comparison gaps are closed. Reinspect the target after any failed/interrupted import; never assume it is unchanged.

@@ -71,8 +71,9 @@ class NeoDeviceKeyAgreement(private val alias: String = "neo-device-ecdh-p256") 
             val salt = ByteArray(32).also { SecureRandom().nextBytes(it) }
             val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
             val shared = sharedSecret(ephemeral.private, recipient)
-            val wrappingKey = hkdf(shared, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion))
-            shared.fill(0)
+            val wrappingKey = try {
+                hkdf(shared, salt, envelopeInfo(accountId, recipientDeviceId, keyVersion))
+            } finally { shared.fill(0) }
             try {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(wrappingKey, "AES"), GCMParameterSpec(128, nonce))
@@ -97,8 +98,9 @@ class NeoDeviceKeyAgreement(private val alias: String = "neo-device-ecdh-p256") 
             require(salt.size == 32 && nonce.size == 12 && ciphertext.size == 48) { "Malformed account key envelope" }
             val ephemeralJwk = envelope.getJSONObject("ephemeral_public_key_jwk")
             val shared = sharedSecret(recipientPrivateKey, publicKey(ephemeralJwk))
-            val wrappingKey = hkdf(shared, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion))
-            shared.fill(0)
+            val wrappingKey = try {
+                hkdf(shared, salt, envelopeInfo(expectedAccountId, expectedDeviceId, expectedKeyVersion))
+            } finally { shared.fill(0) }
             try {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(wrappingKey, "AES"), GCMParameterSpec(128, nonce))

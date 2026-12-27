@@ -105,6 +105,16 @@ jobs:
           gradle assembleDebug assembleDebugAndroidTest \
             -PgoogleWebClientId="$NEO_GOOGLE_WEB_CLIENT_ID" \
             -PneoApiBaseUrl="$base_url"
+      - name: Report Android APK signing certificate fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$apk"
+          apksigner verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/neo-apk-cert.txt"
+          sha1="$(sed -n 's/^Signer #1 certificate SHA-1 digest: //p' "$RUNNER_TEMP/neo-apk-cert.txt" | head -n 1)"
+          test -n "$sha1" || { echo "::error::Could not extract APK signer SHA-1 fingerprint."; exit 1; }
+          echo "::notice title=Android APK signer SHA-1::$sha1"
       - name: Upload Android instrumentation APKs
         uses: actions/upload-artifact@v4
         with:

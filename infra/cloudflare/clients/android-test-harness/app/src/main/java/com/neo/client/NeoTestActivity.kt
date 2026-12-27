@@ -14,8 +14,10 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
 import com.neo.client.testharness.BuildConfig
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +89,7 @@ class NeoTestActivity : Activity() {
         }
         output.text = "Opening Google Credential Manager…"
         activityScope.launch {
+            var stage = "requesting NEO sign-in challenge"
             try {
                 val challengeRequest = Request.Builder().url(BuildConfig.NEO_API_BASE_URL.trimEnd('/') + "/v1/auth/challenge").get().build()
                 val nonce = withContext(Dispatchers.IO) {
@@ -96,15 +99,36 @@ class NeoTestActivity : Activity() {
                         require(value.length >= 32) { "NEO returned an invalid sign-in challenge" }; value
                     }
                 }
+                stage = "requesting Google account credential"
                 val option = GetGoogleIdOption.Builder().setFilterByAuthorizedAccounts(false)
                     .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID).setNonce(nonce).setAutoSelectEnabled(false).build()
                 val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-                val result = credentialManager.getCredential(this@NeoTestActivity, request)
+                val result = try {
+                    credentialManager.getCredential(this@NeoTestActivity, request)
+                } catch (_: NoCredentialException) {
+                    // An account may exist without an eligible credential for the standard ID option.
+                    // Offer Google's explicit Sign in with Google UI before failing.
+                    stage = "opening explicit Google sign-in"
+                    val signInOption = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                        .setNonce(nonce)
+                        .build()
+                    val signInRequest = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
+                    try {
+                        credentialManager.getCredential(this@NeoTestActivity, signInRequest)
+                    } catch (fallbackError: NoCredentialException) {
+                        throw IllegalStateException(
+                            "Google Credential Manager found no eligible account. Check that Google Play Services is enabled and updated, then try again.",
+                            fallbackError
+                        )
+                    }
+                }
+                stage = "validating Google ID token"
                 val credential = result.credential
                 if (credential !is CustomCredential || credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
                     throw IllegalStateException("Google Credential Manager returned an unsupported credential type")
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 googleIdTokenStore.replace(token)
+                stage = "connecting to NEO staging and enrolling device"
                 // This controller centralizes token availability and fail-closed state.
                 // Credential Manager acquisition is UI-driven; this source returns the token for the current
                 // sign-in session and does not claim to silently refresh an expired token.
@@ -130,7 +154,7 @@ class NeoTestActivity : Activity() {
                 session?.signOut(); session = null; googleIdTokenStore.clear(); appCoordinator = null
                 connectedClient?.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
                 connectedClient = null; lifecycleController = null
-                output.text = "Google sign-in / NEO staging connection failed.\n${error.javaClass.simpleName}: ${error.message}"
+                output.text = "Google sign-in / NEO staging connection failed.\nStage: $stage\n${error.javaClass.simpleName}: ${error.message}"
             }
         }
     }

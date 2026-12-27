@@ -52,6 +52,29 @@ jobs:
           echo "NEO_SIGNING_KEY_PASSWORD=$NEO_ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
           echo "NEO_GOOGLE_WEB_CLIENT_ID=$NEO_GOOGLE_WEB_CLIENT_ID" >> "$GITHUB_ENV"
           echo "NEO_API_BASE_URL=https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev" >> "$GITHUB_ENV"
+      - name: Validate private key and normalize PKCS12 for Android signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          p12="$NEO_SIGNING_STORE_FILE"
+          jks="$RUNNER_TEMP/neo-signing/neo-test-signing.jks"
+          keytool -list -storetype PKCS12 -keystore "$p12" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS" >/dev/null
+          keytool -importkeystore \\
+            -srckeystore "$p12" \\
+            -srcstoretype PKCS12 \\
+            -srcstorepass "$NEO_SIGNING_STORE_PASSWORD" \\
+            -srckeypass "$NEO_SIGNING_KEY_PASSWORD" \\
+            -srcalias "$NEO_SIGNING_KEY_ALIAS" \\
+            -destkeystore "$jks" \\
+            -deststoretype JKS \\
+            -deststorepass "$NEO_SIGNING_STORE_PASSWORD" \\
+            -destkeypass "$NEO_SIGNING_KEY_PASSWORD" \\
+            -destalias "$NEO_SIGNING_KEY_ALIAS" \\
+            -noprompt
+          keytool -list -storetype JKS -keystore "$jks" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS" >/dev/null
+          echo "NEO_SIGNING_STORE_FILE=$jks" >> "$GITHUB_ENV"
+          echo "::notice::Private key validated; temporary JKS created for Android Gradle signing."
       - name: Build APKs with persistent owner signing identity
         shell: bash
         run: |

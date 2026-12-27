@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle assemblePhysicalTest assemblePhysicalTestAndroidTest \
+          gradle :app:assemblePhysicalTest \
             -PneoSigningStoreFile="$NEO_SIGNING_STORE_FILE" \
             -PneoSigningStorePassword="$NEO_SIGNING_STORE_PASSWORD" \
             -PneoSigningKeyAlias="$NEO_SIGNING_KEY_ALIAS" \
@@ -84,6 +84,5 @@ jobs:
           name: neo-android-stable-signed-physical-test-apks
           path: |
             infra/cloudflare/clients/android-test-harness/app/build/outputs/apk/physicalTest/app-physicalTest.apk
-            infra/cloudflare/clients/android-test-harness/app/build/outputs/apk/androidTest/physicalTest/app-physicalTest-androidTest.apk
           if-no-files-found: error
           retention-days: 7

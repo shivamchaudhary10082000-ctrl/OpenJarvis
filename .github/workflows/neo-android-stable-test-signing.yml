@@ -80,7 +80,7 @@ jobs:
           run_keytool "Expected private-key alias validation" \
             keytool -list -storetype PKCS12 -keystore "$p12" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS"
 
-          if ! keytool -importkeystore \
+          if keytool -importkeystore \
             -srckeystore "$p12" \
             -srcstoretype PKCS12 \
             -srcstorepass "$NEO_SIGNING_STORE_PASSWORD" \
@@ -90,12 +90,13 @@ jobs:
             -deststorepass "$NEO_SIGNING_STORE_PASSWORD" \
             -destalias "$NEO_SIGNING_KEY_ALIAS" \
             -noprompt >"$log" 2>&1; then
+            echo "::notice::PKCS12-to-JKS conversion passed."
+          else
             status=$?
             echo "::error::PKCS12-to-JKS conversion failed (exit $status). Keytool diagnostic:"
             cat "$log"
-            exit 1
+            exit "$status"
           fi
-          echo "::notice::PKCS12-to-JKS conversion passed."
           run_keytool "Converted JKS private-key alias validation" \
             keytool -list -storetype JKS -keystore "$jks" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS"
           echo "NEO_SIGNING_STORE_FILE=$jks" >> "$GITHUB_ENV"

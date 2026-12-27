@@ -59,19 +59,20 @@ jobs:
           set +x
           p12="$NEO_SIGNING_STORE_FILE"
           jks="$RUNNER_TEMP/neo-signing/neo-test-signing.jks"
+          log="$RUNNER_TEMP/neo-signing/keytool-conversion.log"
           keytool -list -storetype PKCS12 -keystore "$p12" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS" >/dev/null
-          keytool -importkeystore \\
-            -srckeystore "$p12" \\
-            -srcstoretype PKCS12 \\
-            -srcstorepass "$NEO_SIGNING_STORE_PASSWORD" \\
-            -srckeypass "$NEO_SIGNING_KEY_PASSWORD" \\
-            -srcalias "$NEO_SIGNING_KEY_ALIAS" \\
-            -destkeystore "$jks" \\
-            -deststoretype JKS \\
-            -deststorepass "$NEO_SIGNING_STORE_PASSWORD" \\
-            -destkeypass "$NEO_SIGNING_KEY_PASSWORD" \\
-            -destalias "$NEO_SIGNING_KEY_ALIAS" \\
-            -noprompt
+          if ! keytool -importkeystore \
+            -srckeystore "$p12" \
+            -srcstoretype PKCS12 \
+            -srcstorepass "$NEO_SIGNING_STORE_PASSWORD" \
+            -destkeystore "$jks" \
+            -deststoretype JKS \
+            -deststorepass "$NEO_SIGNING_STORE_PASSWORD" \
+            -noprompt >"$log" 2>&1; then
+            echo "::error::PKCS12-to-JKS conversion failed. Sanitized keytool diagnostic follows:"
+            cat "$log"
+            exit 1
+          fi
           keytool -list -storetype JKS -keystore "$jks" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS" >/dev/null
           echo "NEO_SIGNING_STORE_FILE=$jks" >> "$GITHUB_ENV"
           echo "::notice::Private key validated; temporary JKS created for Android Gradle signing."

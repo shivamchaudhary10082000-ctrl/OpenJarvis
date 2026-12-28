@@ -150,3 +150,39 @@ The runbook's former instruction to start the existing backup workflow is condit
 The existing workflow can remain as a future, separately approved backup option only if the owner knowingly accepts its account-wide D1 Write scope and temporary source lock, explicitly authorizes one capture, and separately plans immediate token revocation. That is not the currently selected read-only design. The preferred next step remains proving a genuinely source-database-scoped read-only extraction permission; if Cloudflare cannot provide it, stop for an explicit owner decision rather than weakening the boundary.
 
 The PR #12 Android CI pass and synthetic backup-artifact rehearsal are not D1 backup or restore evidence. No source database was queried/exported, no recovery database was written, and cloud memory writes remain disabled.
+
+## Permission-scope revalidation — 2026-12-28
+
+Rechecked against Cloudflare's current official documentation, including the Workers Roles and permissions page last updated 2026-11-28 and the current D1 Export API reference.
+
+### Finding: no documented individual-D1 API-token scope
+
+Cloudflare now documents Developer Platform permission scopes at three levels:
+
+- Platform: all Developer Platform products on the account.
+- Product: all resources in one product; the documentation explicitly gives **all D1 databases** as the D1 product-scope example.
+- Resource: one resource inside a product; the examples and supported granular Wrangler patterns identify an individual Worker or R2 bucket. The current role documentation does not list an individual D1 database as a supported resource-scope target.
+
+The D1 export endpoint explicitly accepts **D1 Write** permission. It does not document a separate per-database export permission or a D1 database resource scope. Therefore, based on currently published Cloudflare documentation, a token that can call native D1 export must receive D1 Write at a scope broader than one D1 database. The existing account-wide D1 Edit token is not acceptable under the owner's boundary.
+
+This is a statement about documented/supported API-token scopes, not proof that Cloudflare has no private preview or account-specific feature. Do not infer such support from the endpoint's `database_id` path parameter: resource addressing is not resource authorization.
+
+### Official references rechecked 2026-12-28
+
+- [Workers roles and permissions](https://developers.cloudflare.com/workers/authorization/) — updated 2026-11-28; product scope covers all D1 databases, while resource scope examples include an individual Worker or R2 bucket.
+- [D1 Export API](https://developers.cloudflare.com/api/d1/methods/export/) — requires D1 Write; returns a fixed `at_bookmark` for the export task; export can temporarily make the database unavailable.
+- [D1 import/export guidance](https://developers.cloudflare.com/d1/best-practices/import-export-data/) — directs users to Account > D1 > Edit for API export.
+- [D1 release notes](https://developers.cloudflare.com/d1/platform/release-notes/) — D1 Read is read-only for query API writes; D1 Write is required for HTTP API modifications.
+
+### Decision
+
+**NO-GO for native D1 export using the currently available account-wide D1 Edit token.** No new token should be created under the current user boundary. A D1 product-level Content Read-Only token would still expose all D1 database content and would not authorize the native export endpoint, which requires D1 Write.
+
+### Approved-architecture candidates (not yet implemented or authorized)
+
+1. **Cloudflare support confirmation:** ask Cloudflare whether this account can be granted a supported individual-D1 resource scope for D1 Write/native export, including whether it is generally available or private preview. Do not create credentials until the exact scope is visible in the official token policy UI or documented by Cloudflare Support.
+2. **Owner-operated export through an explicitly accepted role:** only if the owner later explicitly accepts the wider D1 Write scope and export-induced database unavailability, with a short-lived token, a tightly controlled one-time run and immediate owner revocation. This is not currently approved and must not be assumed.
+3. **Separate Worker-bound extraction architecture:** could avoid giving GitHub an account-wide D1 API token by using a D1 binding, but creates a data-exfiltration endpoint and does not inherit native export's fixed export bookmark automatically. It needs a separate threat model, owner approval, approved-device authorization, one-use capability, fixed SELECT allow-list, bounded streaming, local encryption, logging/cache/CORS protections, and a defensible consistency proof. Sessions/bookmarks provide sequential consistency; do not call that a frozen snapshot without evidence.
+4. **Remain blocked:** if Cloudflare cannot offer database-scoped D1 Write and the owner does not approve broader account access or a separately reviewed Worker architecture, do not export. Keep cloud memory writes and migration 0014 blocked.
+
+No API token was created, inspected beyond user-provided dashboard evidence, or used in this revalidation. No D1 query/export/restore, Worker deployment, or migration was performed.

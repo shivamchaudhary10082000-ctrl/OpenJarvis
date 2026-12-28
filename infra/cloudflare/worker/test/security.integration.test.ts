@@ -763,13 +763,25 @@ describe("D1-backed Access and device proof", () => {
     expect(revokedHeartbeat.status).toBe(401);
   });
 
-  it("does not auto-approve a replacement device when an account has prior revoked-device history", async () => {
-    mockGoogleKeys();
+  it("does not auto-approve a new device when an account has a pre-existing pending device", async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input) === "https://www.googleapis.com/oauth2/v3/certs") {
+        return new Response(JSON.stringify({ keys: [googlePublicJwk] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (String(input) === issuer + "/cdn-cgi/access/certs") {
+        return new Response(JSON.stringify({ keys: [accessPublicJwk] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
     const subject = "device-history-" + crypto.randomUUID();
     const account = "google:" + subject;
-    const previous = await enrolDevice(account, "Previously trusted device");
-    await bindings.DB.prepare("UPDATE devices SET revoked_at=? WHERE device_id=? AND account_id=?")
-      .bind(Math.floor(Date.now() / 1000), previous.id, account).run();
+    const previous = await enrolDevice(account, "Previously pending device");
+    await bindings.DB.prepare("UPDATE devices SET approval_status='pending',approved_at=NULL WHERE device_id=? AND account_id=?")
+      .bind(previous.id, account).run();
 
     const googleBindings = { ...bindings, GOOGLE_OAUTH_CLIENT_IDS: clientId } as Env;
     const challengeResponse = await worker.fetch(new Request(baseUrl + "/v1/auth/challenge", {

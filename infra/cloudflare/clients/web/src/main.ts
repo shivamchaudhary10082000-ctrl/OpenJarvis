@@ -86,9 +86,15 @@ function addNotification(message: string) {
   notificationCount.hidden = false;
 }
 function showError(message: string) {
-  errorPanel.hidden = true;
-  errorPanel.textContent = "";
-  addNotification(message);
+  // Login failures must remain visible before the authenticated workspace exists.
+  // Keep diagnostics text-only and redact common credential formats defensively.
+  const safeMessage = message
+    .replace(/Bearer\\s+[A-Za-z0-9._~-]+/gi, "Bearer [redacted]")
+    .replace(/\\beyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b/g, "[redacted token]")
+    .slice(0, 800);
+  errorPanel.textContent = "NEO diagnostic: " + safeMessage;
+  errorPanel.hidden = false;
+  addNotification(safeMessage);
 }
 function clearError() { errorPanel.hidden = true; errorPanel.textContent = ""; }
 notificationsButton.addEventListener("click", () => {

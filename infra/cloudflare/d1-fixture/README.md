@@ -23,3 +23,23 @@ INSERT INTO neo_synthetic_fixture_metadata VALUES ('synthetic', 1, 'fixture-your
 ```
 
 The marker table itself is included in the exported records.
+
+## Concurrent-write snapshot test
+
+The test suite includes a coordinated WAL-mode writer test. The exporter first performs its marker-table read, which establishes the SQLite read snapshot; a second connection then commits an update and insert while extraction is still inside that read transaction. The exported fixture must contain only the pre-write rows and values, while a fresh connection must observe the committed changes. This tests local SQLite snapshot behavior only; it does not emulate Cloudflare's remote D1 API.
+
+## Cloudflare D1 behavior relevant to future extraction
+
+Verified against Cloudflare documentation on 2026-12-28:
+
+- The D1 REST Query API is a SQL execution endpoint addressed by account ID and database UUID. The Cloudflare SDK's iterator example automatically fetches additional pages, but this is client pagination behavior, not a documented multi-request point-in-time export guarantee. A multi-page backup must not assume that separate page requests observe one immutable snapshot. See [D1 Query API](https://developers.cloudflare.com/api/d1/methods/query/).
+- D1 Sessions API bookmarks provide sequential consistency across queries in a session. Cloudflare documents Sessions API as available through the Worker D1 binding, not the REST API. Sequential consistency is not the same thing as pinning a multi-query export to one frozen snapshot: other writes may be observed as the session advances. See [Global read replication](https://developers.cloudflare.com/d1/best-practices/read-replication/).
+- D1 read replicas receive changes asynchronously. Without a session/bookmark constraint, a read may be served by a replica that is behind the primary. Sessions/bookmarks address monotonic, sequentially consistent reads, not a portable snapshot export.
+- D1 Time Travel provides point-in-time restore using bookmarks and retention windows (7 days Free, 30 days Paid according to current docs). Restore overwrites the target database in place and cancels in-flight queries; it is not a portable encrypted export artifact. See [Time Travel and backups](https://developers.cloudflare.com/d1/reference/time-travel/).
+
+### Extraction design constraints
+
+1. A future real-source extractor needs an explicitly defined consistency contract. Keyset pagination with a stable unique key prevents offset-shift duplicates/skips from inserts/deletes before an offset, but by itself does not freeze row values or table membership across requests.
+2. A Worker-bound D1 Session can provide sequential consistency, but it must not be described as a single point-in-time snapshot without additional documented or experimentally proven guarantees.
+3. For a true point-in-time export, prefer a Cloudflare-supported snapshot/export mechanism or a controlled quiescence/maintenance window with independently verified invariants. Do not use Time Travel restore as if it were a backup download.
+4. No live D1 API call, binding query, token use, remote export, restore, deployment, or migration was performed for this investigation.

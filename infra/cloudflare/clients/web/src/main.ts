@@ -90,7 +90,7 @@ function showError(message: string) {
   // Keep diagnostics text-only and redact common credential formats defensively.
   const safeMessage = message
     .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, "Bearer [redacted]")
-    .replace(/\beyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\b/g, "[redacted token]")
+    .replace(/\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[redacted token]")
     .slice(0, 800);
   errorPanel.textContent = "NEO diagnostic: " + safeMessage;
   errorPanel.hidden = false;

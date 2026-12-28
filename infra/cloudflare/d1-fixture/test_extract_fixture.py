@@ -50,6 +50,69 @@ class FixtureExtractorTests(unittest.TestCase):
         with self.assertRaises(sqlite3.OperationalError): db.execute("DELETE FROM duplicate_rows")
         db.close()
 
+    def test_export_is_one_snapshot_during_concurrent_wal_writer(self):
+        import threading
+        from unittest.mock import patch
+        import extract_fixture
+
+        setup = sqlite3.connect(self.source)
+        setup.execute("PRAGMA journal_mode=WAL")
+        setup.close()
+
+        snapshot_ready = threading.Event()
+        writer_done = threading.Event()
+        failures = []
+        original_validate = extract_fixture.validate_fixture
+
+        def coordinated_validate(db):
+            fixture_id = original_validate(db)  # first SELECT establishes the read snapshot
+            snapshot_ready.set()
+            if not writer_done.wait(timeout=10):
+                raise AssertionError("concurrent writer did not finish")
+            return fixture_id
+
+        def writer():
+            try:
+                if not snapshot_ready.wait(timeout=10):
+                    raise AssertionError("exporter did not establish its read snapshot")
+                conn = sqlite3.connect(self.source, timeout=5)
+                try:
+                    conn.execute("UPDATE composite_records SET unicode_text='writer-updated' WHERE tenant='alpha' AND record_no=1")
+                    conn.execute("INSERT INTO composite_records VALUES('gamma',1,'new', '', X'CAFE', 'concurrent', 'new-row')")
+                    conn.commit()
+                finally:
+                    conn.close()
+            except BaseException as error:
+                failures.append(error)
+            finally:
+                writer_done.set()
+
+        thread = threading.Thread(target=writer, daemon=True)
+        thread.start()
+        output = self.root / "concurrent-snapshot"
+        try:
+            with patch.object(extract_fixture, "validate_fixture", side_effect=coordinated_validate):
+                manifest = export_fixture(self.source, output, page_size=1)
+        finally:
+            thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive(), "writer thread did not terminate")
+        self.assertEqual(failures, [])
+        self.assertEqual(manifest["tables"][1]["row_count"] if manifest["tables"][1]["table"] == "composite_records" else next(t["row_count"] for t in manifest["tables"] if t["table"] == "composite_records"), 3)
+
+        exported = [json.loads(line) for line in (output / "records.jsonl").read_text(encoding="utf-8").splitlines()]
+        exported_rows = [row for row in exported if row.get("kind") == "row" and row.get("table") == "composite_records"]
+        self.assertEqual(len(exported_rows), 3)
+        self.assertIn({"t":"text","v":"नमस्ते 🌏"}, exported_rows[0]["values"])
+        self.assertNotIn({"t":"text","v":"writer-updated"}, [value for row in exported_rows for value in row["values"]])
+
+        verify = sqlite3.connect(self.source)
+        try:
+            self.assertEqual(verify.execute("SELECT COUNT(*) FROM composite_records").fetchone()[0], 4)
+            self.assertEqual(verify.execute("SELECT unicode_text FROM composite_records WHERE tenant='alpha' AND record_no=1").fetchone()[0], "writer-updated")
+        finally:
+            verify.close()
+
     def test_unmarked_database_rejected(self):
         path=self.root/"unmarked.sqlite"; db=sqlite3.connect(path)
         db.execute("CREATE TABLE ordinary_data(value TEXT)"); db.commit(); db.close()

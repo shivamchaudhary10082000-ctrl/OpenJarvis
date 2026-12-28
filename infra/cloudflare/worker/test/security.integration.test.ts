@@ -763,6 +763,56 @@ describe("D1-backed Access and device proof", () => {
     expect(revokedHeartbeat.status).toBe(401);
   });
 
+  it("does not auto-approve a replacement device when an account has prior revoked-device history", async () => {
+    mockGoogleKeys();
+    const subject = "device-history-" + crypto.randomUUID();
+    const account = "google:" + subject;
+    const previous = await enrolDevice(account, "Previously trusted device");
+    await bindings.DB.prepare("UPDATE devices SET revoked_at=? WHERE device_id=? AND account_id=?")
+      .bind(Math.floor(Date.now() / 1000), previous.id, account).run();
+
+    const googleBindings = { ...bindings, GOOGLE_OAUTH_CLIENT_IDS: clientId } as Env;
+    const challengeResponse = await worker.fetch(new Request(baseUrl + "/v1/auth/challenge", {
+      headers: { "cf-connecting-ip": "198.51.100." + crypto.randomUUID() },
+    }), googleBindings);
+    expect(challengeResponse.status).toBe(200);
+    const challenge = await challengeResponse.json() as { nonce: string };
+    const identityToken = await token({ sub: subject, nonce: challenge.nonce });
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+    );
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    const deviceId = crypto.randomUUID().replace(/-/g, "");
+    const pairingChallenge = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const response = await worker.fetch(new Request(baseUrl + "/v1/devices", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + identityToken,
+        "content-type": "application/json",
+        "x-neo-device-id": deviceId,
+        origin: baseUrl,
+        "sec-fetch-site": "same-origin",
+      },
+      body: JSON.stringify({
+        label: "Replacement device",
+        platform: "browser",
+        public_key_jwk: publicJwk,
+        pairing_challenge: pairingChallenge,
+        capabilities: ["chat"],
+      }),
+    }), googleBindings);
+
+    expect(response.status).toBe(200);
+    const result = await response.json() as { status: string; pairing_challenge_id?: string };
+    expect(result.status).toBe("pending");
+    expect(result.pairing_challenge_id).toBeTruthy();
+    expect(response.headers.get("set-cookie")).toBeNull();
+    const stored = await bindings.DB.prepare(
+      "SELECT approval_status,revoked_at FROM devices WHERE device_id=? AND account_id=?",
+    ).bind(deviceId, account).first<{ approval_status: string; revoked_at: number | null }>();
+    expect(stored).toMatchObject({ approval_status: "pending", revoked_at: null });
+  });
+
   it("rolls back first-device enrollment when its audit event insert fails", async () => {
     const kid = "neo-google-enrollment-audit-" + crypto.randomUUID();
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {

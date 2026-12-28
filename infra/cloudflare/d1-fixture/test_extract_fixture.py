@@ -98,7 +98,7 @@ class FixtureExtractorTests(unittest.TestCase):
 
         self.assertFalse(thread.is_alive(), "writer thread did not terminate")
         self.assertEqual(failures, [])
-        self.assertEqual(manifest["tables"][1]["row_count"] if manifest["tables"][1]["table"] == "composite_records" else next(t["row_count"] for t in manifest["tables"] if t["table"] == "composite_records"), 3)
+        self.assertEqual(next(table["row_count"] for table in manifest["tables"] if table["table"] == "composite_records"), 3)
 
         exported = [json.loads(line) for line in (output / "records.jsonl").read_text(encoding="utf-8").splitlines()]
         exported_rows = [row for row in exported if row.get("kind") == "row" and row.get("table") == "composite_records"]

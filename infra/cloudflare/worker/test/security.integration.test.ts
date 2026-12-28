@@ -814,7 +814,7 @@ describe("D1-backed Access and device proof", () => {
       }),
     }), googleBindings);
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(201);
     const result = await response.json() as { status: string; pairing_challenge_id?: string };
     expect(result.status).toBe("pending");
     expect(result.pairing_challenge_id).toBeTruthy();

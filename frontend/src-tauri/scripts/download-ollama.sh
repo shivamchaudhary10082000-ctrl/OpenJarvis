@@ -106,7 +106,11 @@ OLLAMA_TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$OLLAMA_TMP_DIR"' EXIT
 
 echo "Downloading: $ASSET_URL"
-ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive"
+case "$ARCHIVE_TYPE" in
+    zip) ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive.zip" ;;
+    tgz) ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive.tgz" ;;
+    zst) ARCHIVE_FILE="$OLLAMA_TMP_DIR/ollama-archive.tar.zst" ;;
+esac
 curl -fSL --progress-bar "$ASSET_URL" -o "$ARCHIVE_FILE"
 
 echo "Extracting..."
@@ -124,7 +128,23 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        elif command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+            # GitHub's Windows ARM64 runner provides PowerShell but not unzip.
+            # Convert Git Bash paths before passing them through the process
+            # environment; this avoids shell quoting and MSYS path ambiguity.
+            ARCHIVE_WIN="$(cygpath -w "$ARCHIVE_FILE")"
+            DEST_WIN="$(cygpath -w "$OLLAMA_TMP_DIR")"
+            # Embed the generated runner paths in PowerShell single-quoted
+            # literals. Git Bash does not reliably forward ad-hoc environment
+            # assignments to powershell.exe on all hosted Windows images.
+            powershell.exe -NoProfile -NonInteractive -Command \
+                "Expand-Archive -LiteralPath '$ARCHIVE_WIN' -DestinationPath '$DEST_WIN' -Force"
+        else
+            echo "zip extraction requires unzip, or PowerShell with cygpath on Windows"
+            exit 1
+        fi
         ;;
 esac
 

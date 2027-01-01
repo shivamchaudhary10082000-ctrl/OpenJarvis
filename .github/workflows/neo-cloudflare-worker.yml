@@ -30,29 +30,23 @@ jobs:
       - name: Verify complete installed dependency tree
         run: |
           set -euo pipefail
-          npm ls --all --json > /tmp/neo-npm-dependency-tree.json
+          npm ls --all
+          npm ls ws --all --json > /tmp/neo-ws-tree.json
           node --input-type=module <<'NODE'
           import fs from "node:fs";
-          const tree = JSON.parse(fs.readFileSync("/tmp/neo-npm-dependency-tree.json", "utf8"));
-          let count = 0;
-          const anomalies = [];
-          const walk = (node, parent = "root") => {
-            for (const [name, child] of Object.entries(node.dependencies || {})) {
-              count++;
-              if (child.missing || child.invalid || child.extraneous) {
-                anomalies.push({ parent, name, version: child.version ?? null, missing: child.missing ?? false, invalid: child.invalid ?? false, extraneous: child.extraneous ?? false, problems: child.problems ?? [] });
-              }
-              walk(child, name);
-            }
+          const tree = JSON.parse(fs.readFileSync("/tmp/neo-ws-tree.json", "utf8"));
+          const versions = [];
+          const walk = (node) => {
+            if (node.name === "ws" || node.path?.endsWith("/node_modules/ws")) versions.push(node.version);
+            for (const child of Object.values(node.dependencies || {})) walk(child);
           };
           walk(tree);
-          const ws = tree.dependencies?.ws;
-          if (ws?.version !== "8.23.4") throw new Error("The resolved ws dependency is not the approved 8.23.4 override");
-          console.log(JSON.stringify({ packageNodes: count, ws: ws.version, anomalies }, null, 2));
-          if (anomalies.length) throw new Error("Installed dependency tree contains unresolved or invalid entries; see exact package diagnostics above.");
-          console.log("Installed dependency tree is complete with no missing, invalid, or extraneous packages.");
+          if (versions.length !== 1 || versions[0] !== "8.23.4") {
+            throw new Error("Expected exactly one resolved ws version at 8.23.4; found " + JSON.stringify(versions));
+          }
+          console.log("Full npm dependency tree valid; ws resolved exactly once at 8.23.4.");
           NODE
-          rm -f /tmp/neo-npm-dependency-tree.json
+          rm -f /tmp/neo-ws-tree.json
       - run: npm audit --audit-level=moderate
       - run: npx --yes @redocly/cli@2.82.0 lint ../openapi.yaml
       - run: npm run check

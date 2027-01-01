@@ -35,19 +35,22 @@ jobs:
           import fs from "node:fs";
           const tree = JSON.parse(fs.readFileSync("/tmp/neo-npm-dependency-tree.json", "utf8"));
           let count = 0;
-          const walk = (node) => {
-            for (const child of Object.values(node.dependencies || {})) {
+          const anomalies = [];
+          const walk = (node, parent = "root") => {
+            for (const [name, child] of Object.entries(node.dependencies || {})) {
               count++;
               if (child.missing || child.invalid || child.extraneous) {
-                throw new Error("Dependency tree contains an unresolved, invalid, or extraneous package");
+                anomalies.push({ parent, name, version: child.version ?? null, missing: child.missing ?? false, invalid: child.invalid ?? false, extraneous: child.extraneous ?? false, problems: child.problems ?? [] });
               }
-              walk(child);
+              walk(child, name);
             }
           };
           walk(tree);
           const ws = tree.dependencies?.ws;
           if (ws?.version !== "8.23.4") throw new Error("The resolved ws dependency is not the approved 8.23.4 override");
-          console.log(`Installed dependency tree is complete: ${count} package nodes; ws=${ws.version}; no missing, invalid, or extraneous packages.`);
+          console.log(JSON.stringify({ packageNodes: count, ws: ws.version, anomalies }, null, 2));
+          if (anomalies.length) throw new Error("Installed dependency tree contains unresolved or invalid entries; see exact package diagnostics above.");
+          console.log("Installed dependency tree is complete with no missing, invalid, or extraneous packages.");
           NODE
           rm -f /tmp/neo-npm-dependency-tree.json
       - run: npm audit --audit-level=moderate

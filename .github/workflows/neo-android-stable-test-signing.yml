@@ -1,0 +1,112 @@
+name: NEO stable Android physical-test APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed-physical-test-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: infra/cloudflare/clients/android-test-harness
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: neo/encrypted-memory-payload-v1
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "8.13"
+      - name: Validate signing and staging configuration
+        env:
+          NEO_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEO_ANDROID_KEYSTORE_BASE64 }}
+          NEO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NEO_ANDROID_KEYSTORE_PASSWORD }}
+          NEO_ANDROID_KEY_ALIAS: ${{ secrets.NEO_ANDROID_KEY_ALIAS }}
+          NEO_ANDROID_KEY_PASSWORD: ${{ secrets.NEO_ANDROID_KEY_PASSWORD }}
+          NEO_GOOGLE_WEB_CLIENT_ID: ${{ vars.NEO_GOOGLE_WEB_CLIENT_ID }}
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NEO_ANDROID_KEYSTORE_BASE64" || { echo "::error::Missing NEO_ANDROID_KEYSTORE_BASE64 repository secret."; exit 1; }
+          test -n "$NEO_ANDROID_KEYSTORE_PASSWORD" || { echo "::error::Missing NEO_ANDROID_KEYSTORE_PASSWORD repository secret."; exit 1; }
+          test -n "$NEO_ANDROID_KEY_ALIAS" || { echo "::error::Missing NEO_ANDROID_KEY_ALIAS repository secret."; exit 1; }
+          test -n "$NEO_ANDROID_KEY_PASSWORD" || { echo "::error::Missing NEO_ANDROID_KEY_PASSWORD repository secret."; exit 1; }
+          test -n "$NEO_GOOGLE_WEB_CLIENT_ID" || { echo "::error::Missing NEO_GOOGLE_WEB_CLIENT_ID repository variable."; exit 1; }
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::Missing CLOUDFLARE_WORKERS_SUBDOMAIN repository variable."; exit 1; }
+          [[ "$NEO_GOOGLE_WEB_CLIENT_ID" == *.apps.googleusercontent.com ]] || { echo "::error::Google Web OAuth client ID format is invalid."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/neo-signing"
+          printf '%s' "$NEO_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/neo-signing/neo-test-signing.p12"
+          test -s "$RUNNER_TEMP/neo-signing/neo-test-signing.p12"
+          echo "NEO_SIGNING_STORE_FILE=$RUNNER_TEMP/neo-signing/neo-test-signing.p12" >> "$GITHUB_ENV"
+          echo "NEO_SIGNING_STORE_PASSWORD=$NEO_ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "NEO_SIGNING_KEY_ALIAS=$NEO_ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "NEO_SIGNING_KEY_PASSWORD=$NEO_ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "NEO_GOOGLE_WEB_CLIENT_ID=$NEO_GOOGLE_WEB_CLIENT_ID" >> "$GITHUB_ENV"
+          echo "NEO_API_BASE_URL=https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev" >> "$GITHUB_ENV"
+      - name: Validate private key and normalize PKCS12 for Android signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          p12="$NEO_SIGNING_STORE_FILE"
+          jks="$RUNNER_TEMP/neo-signing/neo-test-signing.jks"
+          log="$RUNNER_TEMP/neo-signing/keytool-conversion.log"
+          keytool -list -storetype PKCS12 -keystore "$p12" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS" >/dev/null
+          if ! keytool -importkeystore \
+            -srckeystore "$p12" \
+            -srcstoretype PKCS12 \
+            -srcstorepass "$NEO_SIGNING_STORE_PASSWORD" \
+            -destkeystore "$jks" \
+            -deststoretype JKS \
+            -deststorepass "$NEO_SIGNING_STORE_PASSWORD" \
+            -noprompt >"$log" 2>&1; then
+            echo "::error::PKCS12-to-JKS conversion failed. Sanitized keytool diagnostic follows:"
+            cat "$log"
+            exit 1
+          fi
+          keytool -list -storetype JKS -keystore "$jks" -storepass "$NEO_SIGNING_STORE_PASSWORD" -alias "$NEO_SIGNING_KEY_ALIAS" >/dev/null
+          echo "NEO_SIGNING_STORE_FILE=$jks" >> "$GITHUB_ENV"
+          echo "::notice::Private key validated; temporary JKS created for Android Gradle signing."
+      - name: Build APKs with persistent owner signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle :app:assemblePhysicalTest \
+            -PneoSigningStoreFile="$NEO_SIGNING_STORE_FILE" \
+            -PneoSigningStorePassword="$NEO_SIGNING_STORE_PASSWORD" \
+            -PneoSigningKeyAlias="$NEO_SIGNING_KEY_ALIAS" \
+            -PneoSigningKeyPassword="$NEO_SIGNING_KEY_PASSWORD" \
+            -PgoogleWebClientId="$NEO_GOOGLE_WEB_CLIENT_ID" \
+            -PneoApiBaseUrl="$NEO_API_BASE_URL"
+      - name: Verify APK signer and report OAuth fingerprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/physicalTest/app-physicalTest.apk"
+          test -f "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/neo-physical-apk-cert.txt"
+          sha1="$(sed -n 's/^Signer #1 certificate SHA-1 digest: //p' "$RUNNER_TEMP/neo-physical-apk-cert.txt" | head -n 1)"
+          sha256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/neo-physical-apk-cert.txt" | head -n 1)"
+          test -n "$sha1" && test -n "$sha256"
+          echo "::notice title=NEO Android OAuth SHA-1::$sha1"
+          echo "::notice title=NEO Android signing SHA-256::$sha256"
+          echo "Package: com.neo.client.testharness"
+          echo "SHA-1: $sha1"
+          echo "SHA-256: $sha256"
+      - name: Upload stable-signed APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: neo-android-stable-signed-physical-test-apks
+          path: |
+            infra/cloudflare/clients/android-test-harness/app/build/outputs/apk/physicalTest/app-physicalTest.apk
+          if-no-files-found: error
+          retention-days: 7

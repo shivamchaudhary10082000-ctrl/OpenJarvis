@@ -22,13 +22,10 @@ class AndroidNeoDeviceRepository(private val client: NeoAndroidClient) : NeoDevi
     override suspend fun enroll(label: String, capabilities: List<String>): NeoDeviceApprovalState {
         client.updateApprovalState(NeoDeviceApprovalState.UNKNOWN)
         try {
-            client.enrol(label, capabilities).use { response ->
-                if (!response.isSuccessful) throw IllegalStateException("Enrollment failed: HTTP ${response.code}")
-                val payload = JSONObject(response.body?.string() ?: "{}")
-                val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
-                client.updateApprovalState(state)
-                return state
-            }
+            val payload = client.enrolForPairing(label, capabilities)
+            val state = parseNeoDeviceApprovalState(payload.optString("approval_status", payload.optString("status")))
+            client.updateApprovalState(state)
+            return state
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

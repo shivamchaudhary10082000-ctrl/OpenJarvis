@@ -40,6 +40,15 @@ class NeoDeviceIdentity(private val alias: String = "neo-device-p256") {
         )
     }
 
+    /** Sign a domain-separated enrollment binding with the device ECDSA key. */
+    fun signPayload(payload: ByteArray): String {
+        ensureKey()
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(store.getKey(alias, null) as java.security.PrivateKey)
+        signer.update(payload)
+        return base64Url(derToRawP256(signer.sign()))
+    }
+
     fun sign(method: String, host: String, pathAndQuery: String, timestamp: Long, nonce: String, bodySha256Hex: String): String {
         ensureKey()
         val canonical = listOf(method.uppercase(), host, pathAndQuery, timestamp.toString(), nonce, bodySha256Hex).joinToString("\n")

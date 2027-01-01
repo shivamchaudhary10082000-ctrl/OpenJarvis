@@ -2,7 +2,7 @@ name: NEO Cloudflare Worker
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, neo/foundation-architecture]
+    branches: [main, neo/foundation-architecture, neo/gemini-free-tier-staging]
     paths:
       - "infra/cloudflare/**"
       - ".github/workflows/neo-cloudflare-worker.yml"
@@ -27,6 +27,28 @@ jobs:
           cache: npm
           cache-dependency-path: infra/cloudflare/worker/package.json
       - run: npm ci --ignore-scripts
+      - name: Verify complete installed dependency tree
+        run: |
+          set -euo pipefail
+          npm ls --all
+          npm ls ws --all --json > /tmp/neo-ws-tree.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const tree = JSON.parse(fs.readFileSync("/tmp/neo-ws-tree.json", "utf8"));
+          const versions = [];
+          const walk = (node) => {
+            for (const [name, child] of Object.entries(node.dependencies || {})) {
+              if (name === "ws") versions.push(child.version);
+              walk(child);
+            }
+          };
+          walk(tree);
+          if (versions.length !== 1 || versions[0] !== "8.23.4") {
+            throw new Error("Expected exactly one resolved ws version at 8.23.4; found " + JSON.stringify(versions));
+          }
+          console.log("Full npm dependency tree valid; ws resolved exactly once at 8.23.4.");
+          NODE
+          rm -f /tmp/neo-ws-tree.json
       - run: npm audit --audit-level=moderate
       - run: npx --yes @redocly/cli@2.82.0 lint ../openapi.yaml
       - run: npm run check
@@ -34,3 +56,8 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
+      - name: Build NEO browser client
+        working-directory: infra/cloudflare/clients/web
+        run: |
+          npm install --ignore-scripts
+          npm run build

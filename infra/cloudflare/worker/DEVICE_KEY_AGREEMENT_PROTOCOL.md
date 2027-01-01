@@ -1,9 +1,9 @@
 # NEO device ECDH and account-key envelope protocol
 
-**Status:** browser ECDH primitives and authenticated public-key fingerprint binding are implemented on the engineering branch. This is not yet a complete device-pairing workflow.
+**Status:** browser and Android ECDH primitives, signed enrollment binding, one-use pairing challenges, trusted-device approval, and AMK envelope persistence are implemented in the draft engineering branch. Host QR UI and full revocation rotation remain incomplete.
 **Versions:** `neo-device-key-agreement/v1`, `neo-memory-envelope/v1`.
 **Suite:** P-256 ECDH, HKDF-SHA-256, AES-256-GCM (12-byte nonce, 128-bit tag).
-**Boundary:** no D1 schema change/migration, production deployment, or account memory key creation.
+**Boundary:** migration 0014 is committed as code only; it has not been applied to remote D1. No production deployment or remote account memory-key initialization has occurred.
 
 ## Device key separation
 
@@ -68,6 +68,26 @@ Browser and Android must both: decrypt the deterministic fixture to bytes `00..1
 
 The browser suite tests generation/non-extractability, round-trip, identity substitution, wrong key, salt/ciphertext tampering, malformed inputs, and the deterministic fixture. Android JVM tests consume the same fixture, check fingerprint parity, and exercise round-trip/tampering; an instrumentation test checks Keystore non-exportability. Worker integration tests exercise signed binding, idempotence, replacement conflict, and private/unauthenticated submission rejection.
 
-## Not implemented
+## Implemented in the draft engineering branch
 
-Pairing challenges, explicit trusted-device approval UX, envelope persistence/distribution, AMK initialization/recovery, memory payload encryption, revocation-triggered AMK rotation and approved-memory recall remain out of scope. Do not describe cross-device memory sharing as active until those lifecycle steps are implemented and tested.
+- Signed ECDH enrollment binding for browser and Android clients.
+- Five-minute, one-use pairing challenge; only the challenge hash is stored.
+- Trusted-device approval verifies the challenge and atomically persists the new device's AMK envelope when the account key is active.
+- First-device AMK initialization with a user-held recovery key and encrypted recovery envelope; the client requires a separate confirmation call.
+- Browser and Android AES-256-GCM memory codecs, encrypted Worker memory writes, approved-only client decryption, revision compare-and-swap, and provider privacy gating.
+- Revocation-triggered rotation start/item/finalize endpoints. They re-encrypt the latest approved revision per memory, distribute the new key to all remaining approved devices, and allow interrupted rotation to resume through versioned envelope retrieval. Pending revisions must be resolved first.
+
+Older immutable revisions remain ciphertext under the retired key and are not recallable after rotation. Do not describe the live staging app as having cloud memory enabled: migration 0014 is code-only and has not been applied.
+
+## Trusted pairing and envelope persistence
+
+Pending enrollment creates a random 256-bit pairing challenge with a five-minute expiry; only its SHA-256 hash is stored. The pending client exposes the challenge token and ID for a QR payload. A trusted device signs the approval request and, when an account AMK is active, wraps that AMK to the pending device's authenticated ECDH public key. The Worker validates the challenge and inserts the device approval, consumes the challenge, stores the recipient envelope, and records the audit event in one D1 batch. Replayed, expired, wrong-device, or mismatched challenges fail closed.
+
+POST /memory/keys/initialize stores the first device envelope and recovery envelope only after a client confirmation flag. GET /memory/keys returns only the requesting approved device's envelope. POST /memory/keys/envelopes is used for trusted rewrapping/recovery. Server-side storage is ciphertext-only.
+
+## Remaining release blockers
+
+- A QR/recovery UI must render the client-returned challenge/recovery material and collect user confirmation.
+- The host UI still needs to render the returned recovery key and pairing QR and collect the user's confirmation/scan interaction.
+- Full account recovery after loss of every trusted device is not supported by the symmetric user-held recovery code alone.
+- Migration 0014 is not applied to any remote database.

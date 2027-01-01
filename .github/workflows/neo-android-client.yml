@@ -1,7 +1,7 @@
 name: NEO Android client harness
 on:
   pull_request:
-    branches: [main]
+    branches: [main, neo/gemini-free-tier-staging]
     paths:
       - "infra/cloudflare/clients/android/**"
       - "infra/cloudflare/clients/android-test-harness/**"
@@ -91,8 +91,35 @@ jobs:
             exit 1
           fi
       - run: gradle connectedDebugAndroidTest
-      - name: Build installable instrumentation APKs
-        run: gradle assembleDebug assembleDebugAndroidTest
+      - name: Build staging-configured Android APKs for physical-device acceptance
+        env:
+          NEO_GOOGLE_WEB_CLIENT_ID: ${{ vars.NEO_GOOGLE_WEB_CLIENT_ID }}
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NEO_GOOGLE_WEB_CLIENT_ID" || { echo "::error::NEO_GOOGLE_WEB_CLIENT_ID repository variable is required to build the physical-test APK."; exit 1; }
+          test -n "$CLOUDFLARE_WORKERS_SUBDOMAIN" || { echo "::error::CLOUDFLARE_WORKERS_SUBDOMAIN repository variable is required to build the physical-test APK."; exit 1; }
+          [[ "$NEO_GOOGLE_WEB_CLIENT_ID" == *.apps.googleusercontent.com ]] || { echo "::error::Google Web OAuth client ID format is invalid."; exit 1; }
+          base_url="https://neo-api-disposable-staging.$CLOUDFLARE_WORKERS_SUBDOMAIN.workers.dev"
+          gradle assembleDebug assembleDebugAndroidTest \
+            -PgoogleWebClientId="$NEO_GOOGLE_WEB_CLIENT_ID" \
+            -PneoApiBaseUrl="$base_url"
+      - name: Report Android APK signing certificate fingerprints
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$apk"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [ ! -x "$apksigner" ]; then
+            sdkmanager "build-tools;36.0.0"
+          fi
+          test -x "$apksigner" || { echo "::error::Android SDK Build Tools apksigner is missing."; exit 1; }
+          "$apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/neo-apk-cert.txt"
+          sha1="$(sed -n 's/^Signer #1 certificate SHA-1 digest: //p' "$RUNNER_TEMP/neo-apk-cert.txt" | head -n 1)"
+          test -n "$sha1" || { echo "::error::Could not extract APK signer SHA-1 fingerprint."; exit 1; }
+          echo "::notice title=Android APK signer SHA-1::$sha1"
       - name: Upload Android instrumentation APKs
         uses: actions/upload-artifact@v4
         with:

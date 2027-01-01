@@ -1,0 +1,29 @@
+name: NEO synthetic D1 fixture extractor
+
+on:
+  pull_request:
+    paths:
+      - "infra/cloudflare/d1-fixture/**"
+      - ".github/workflows/neo-d1-fixture-extractor.yml"
+  push:
+    branches:
+      - "neo/d1-local-fixture-extractor"
+    paths:
+      - "infra/cloudflare/d1-fixture/**"
+      - ".github/workflows/neo-d1-fixture-extractor.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  fixture-extractor-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run local-only fixture tests
+        working-directory: infra/cloudflare/d1-fixture
+        run: python -m unittest -v test_extract_fixture.py

@@ -37,8 +37,10 @@ jobs:
           const tree = JSON.parse(fs.readFileSync("/tmp/neo-ws-tree.json", "utf8"));
           const versions = [];
           const walk = (node) => {
-            if (node.name === "ws" || node.path?.endsWith("/node_modules/ws")) versions.push(node.version);
-            for (const child of Object.values(node.dependencies || {})) walk(child);
+            for (const [name, child] of Object.entries(node.dependencies || {})) {
+              if (name === "ws") versions.push(child.version);
+              walk(child);
+            }
           };
           walk(tree);
           if (versions.length !== 1 || versions[0] !== "8.23.4") {

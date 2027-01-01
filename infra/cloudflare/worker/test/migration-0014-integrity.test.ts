@@ -33,8 +33,12 @@ describe("migration 0014 account/device referential integrity", () => {
     ).bind(accountA, deviceA, timestamp).run();
 
     await expect(db.prepare(
-      "INSERT INTO account_memory_keys(account_id,key_version,state,created_by_device_id,created_at) VALUES(?,2,'active',?,?)",
+      "INSERT INTO account_memory_keys(account_id,key_version,state,created_by_device_id,created_at) VALUES(?,2,'rotating',?,?)",
     ).bind(accountA, deviceB, timestamp).run()).rejects.toThrow();
+
+    await db.prepare(
+      "INSERT INTO account_memory_keys(account_id,key_version,state,created_by_device_id,created_at) VALUES(?,2,'rotating',?,?)",
+    ).bind(accountA, deviceA, timestamp).run();
 
     await db.prepare(
       "INSERT INTO device_key_agreement_public_keys(account_id,device_id,protocol,algorithm,public_key_jwk,fingerprint,created_at) VALUES(?,?,'neo-device-key-agreement/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM','{}','fingerprint-a',?)",
@@ -58,7 +62,7 @@ describe("migration 0014 account/device referential integrity", () => {
     ).bind(accountA, deviceB, new Uint8Array(12), new Uint8Array(48), deviceA, timestamp).run()).rejects.toThrow();
 
     await expect(db.prepare(
-      "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?, ?, 1, 'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM','{}','salt',?,?,?,?)",
+      "INSERT INTO memory_key_envelopes(account_id,recipient_device_id,key_version,protocol,algorithm,ephemeral_public_key_jwk,hkdf_salt,nonce,ciphertext,created_by_device_id,created_at) VALUES(?, ?, 2, 'neo-memory-envelope/v1','ECDH-P256/HKDF-SHA256/AES-256-GCM','{}','salt',?,?,?,?)",
     ).bind(accountA, deviceA, new Uint8Array(12), new Uint8Array(48), deviceB, timestamp).run()).rejects.toThrow();
 
     await db.prepare(

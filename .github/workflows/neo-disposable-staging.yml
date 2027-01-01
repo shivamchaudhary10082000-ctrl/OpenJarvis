@@ -269,7 +269,7 @@ jobs:
 
 
   verify-existing-disposable-staging:
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging != true
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.confirm_disposable_staging != true)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
